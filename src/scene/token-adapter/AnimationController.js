@@ -817,6 +817,7 @@ function _startPreparedTokenAction(
   const played = this.playTokenAnimation(tokenEntry, key, playback);
   if (!played || data.current !== key) throw new Error(`Unable to start action: ${definition.id}`);
   const manual = this._manualAnimationStates.get(tokenEntry);
+  manual.aimHeading = this._combatAimFacings?.get(tokenEntry);
   if (playback.prepareDuration) {
     // Finish the opening-pose blend before consuming authored strike frames.
     const action = data.actions[key];
@@ -857,6 +858,8 @@ function _startPreparedTokenAction(
     manual.onRelease = () => {
       data.mixer.removeEventListener('finished', finished);
       if (contact) this._releaseCombatContact(contact);
+      else if (manual.aimHeading !== undefined)
+        this._applyOrientationImmediate(tokenEntry, tokenEntry.facingAngle ?? 0);
     };
   }
   return true;

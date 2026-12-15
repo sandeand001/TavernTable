@@ -10,6 +10,10 @@ import data from '../../../assets/data/resources/srd-2024-5.2.1-seed.1.json';
 import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
+import {
+  LIGHT_SWORD_ACTIONS,
+  UNARMED_PUNCH_ACTIONS,
+} from '../../../src/config/HumanoidActionCatalog.js';
 
 jest.mock('../../../src/systems/dice/dice.js', () => ({ rollDiceExpression: jest.fn() }));
 
@@ -112,6 +116,24 @@ test('only one overlay is created by concurrent requests, and no idle frame scan
   expect(gm.getTerrainHeight).not.toHaveBeenCalled();
 });
 
+test('switching a selected attack target updates the preview before a roll and cancels cleanly', async () => {
+  const second = { ...target, id: 'flank', world: { x: 1.5, y: 0, z: 3.5 } };
+  gm.placedTokens.push(second);
+  const original = caster.facingAngle;
+  const face = (gm.token3DAdapter.previewCombatFacing = jest.fn());
+  const { result } = await choose(addSpell('spell:fire-bolt'));
+  controller.root.querySelector('[data-target-token="target"]').click();
+  expect(face).toHaveBeenLastCalledWith(caster, target, null);
+  controller.root.querySelector('[data-target-token="target"]').click();
+  controller.root.querySelector('[data-target-token="flank"]').click();
+  expect(face).toHaveBeenLastCalledWith(caster, second, null);
+  expect(caster.facingAngle).toBe(original);
+  expect(rollDiceExpression).not.toHaveBeenCalled();
+  controller.cancel();
+  await expect(result).resolves.toMatchObject({ cancelled: true });
+  expect(face).toHaveBeenLastCalledWith(caster);
+});
+
 test('a dagger prefers a viable adjacent melee target over an earlier distant thrown candidate', async () => {
   const dagger = library.add(caster.characterSheetId, 'item:dagger', { equip: true });
   gm.placedTokens.unshift({
@@ -146,17 +168,23 @@ test('only committed attacks and spells start their corresponding creature visua
   expect(gm.token3DAdapter.playTokenAction).not.toHaveBeenCalled();
   commit.mockRestore();
   const unarmed = await performPlayAction(context, 'attack:unarmed');
-  expect(unarmed.visual.actionId).toBe('combat-unarmed-right');
+  expect(UNARMED_PUNCH_ACTIONS).toContain(unarmed.visual.actionId);
   expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(
     caster,
-    'combat-unarmed-right',
+    unarmed.visual.actionId,
     {
       animationKey: unarmed.visual.animationKey,
     }
   );
   const sword = library.add(caster.characterSheetId, 'item:longsword', { equip: true });
   const blade = await performPlayAction(context, `attack:${sword}`);
-  expect(blade.visual.actionId).toMatch(/^combat-blade-(?:cycle-[ab]|[abc])$/);
+  expect([
+    'combat-blade-cycle-a',
+    'combat-blade-cycle-b',
+    'combat-blade-b',
+    'combat-blade-c',
+    ...LIGHT_SWORD_ACTIONS.map(({ id }) => id),
+  ]).toContain(blade.visual.actionId);
   expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(
     caster,
     blade.visual.actionId,

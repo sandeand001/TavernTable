@@ -158,6 +158,27 @@ function updateTokenOrientation(tokenEntry, { record = true } = {}) {
   }
 }
 
+function previewCombatFacing(token, target = null, viewPoint = null) {
+  if (!token?.__threeMesh) return;
+  const point = target ? this.getTokenViewPosition(target) : viewPoint;
+  const previous = this._combatAimFacings?.get(token);
+  let heading;
+  if (point) {
+    const origin = this.getTokenViewPosition(token);
+    const dx = point.x - origin.x;
+    const dz = point.z - origin.z;
+    if (!Number.isFinite(dx) || !Number.isFinite(dz))
+      throw new Error('The preview target has no valid direction');
+    if (Math.hypot(dx, dz) > 1e-8) heading = Math.atan2(dz, dx);
+  }
+  if (heading === previous) return;
+  this._combatAimFacings ??= new WeakMap();
+  if (heading === undefined) this._combatAimFacings.delete(token);
+  else this._combatAimFacings.set(token, heading);
+  if (!this.isMovementInProgress(token) && !this.isWallAttached(token))
+    this._applyOrientationImmediate(token, token.facingAngle ?? 0);
+}
+
 function _shouldDeferOrientation(state) {
   if (!state) return false;
   if (state.phase === 'stop') return false;
@@ -180,9 +201,15 @@ function _applyOrientationImmediate(tokenEntry, angle) {
   const is3DToken = !!mesh?.userData?.__tt3DToken;
   if (mesh && is3DToken) {
     const baseYaw = mesh.userData.__ttBaseYaw || 0;
+    const aim =
+      !this.isMovementInProgress(tokenEntry) && !this.isWallAttached(tokenEntry)
+        ? (this._combatAimFacings?.get(tokenEntry) ??
+          this._manualAnimationStates.get(tokenEntry)?.aimHeading)
+        : undefined;
     const yaw =
       mesh.userData.__ttFurnitureYaw ??
-      baseYaw + globalFlip + this.getTokenViewFacing(tokenEntry, angle);
+      baseYaw +
+        (aim === undefined ? globalFlip + this.getTokenViewFacing(tokenEntry, angle) : -aim);
     try {
       if (mesh.rotation) {
         mesh.rotation.y = yaw;
@@ -192,6 +219,7 @@ function _applyOrientationImmediate(tokenEntry, angle) {
     } catch (_) {
       /* ignore mesh rotation errors */
     }
+    this._applyBowFacing?.(tokenEntry);
   } else if (mesh) {
     this._applyBillboardFacing(mesh, globalFlip);
   }
@@ -542,6 +570,7 @@ function installSelectionMethods(prototype) {
   prototype.setHoverToken = setHoverToken;
   prototype.setSelectedToken = setSelectedToken;
   prototype.updateTokenOrientation = updateTokenOrientation;
+  prototype.previewCombatFacing = previewCombatFacing;
   prototype._shouldDeferOrientation = _shouldDeferOrientation;
   prototype._applyPendingOrientation = _applyPendingOrientation;
   prototype._applyOrientationImmediate = _applyOrientationImmediate;

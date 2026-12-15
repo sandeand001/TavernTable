@@ -1,4 +1,8 @@
-import { targetingBoard, targetingPositions } from '../../coordinators/TargetingBoard.js';
+import {
+  previewTargetingFacing,
+  targetingBoard,
+  targetingPositions,
+} from '../../coordinators/TargetingBoard.js';
 import { DEFAULT_LOCATION_ID } from '../../campaigns/CampaignLocations.js';
 import {
   targetingAvailability,
@@ -270,6 +274,8 @@ export default class TargetingController {
   }
 
   finish() {
+    const token = (this.active || this.preview)?.token;
+    if (token) this.gameManager.token3DAdapter?.previewCombatFacing?.(token);
     this.active = null;
     this.preview = null;
     this.root.hidden = true;
@@ -801,6 +807,12 @@ export default class TargetingController {
       this.beginQuery();
     const board = this.board();
     const actor = state && this.actorFor(state.token, state.action, board);
+    previewTargetingFacing(
+      gm,
+      state.token,
+      state.selection.targets,
+      state.selection.placed ? (state.selection.aim ?? state.selection.origin) : null
+    );
     this.overlay.update(board, actor, state?.profile, state?.selection, effects);
   }
 
@@ -947,6 +959,7 @@ export default class TargetingController {
     this.disposed = true;
     this.selectionRequests.dispose();
     this.cancel();
+    if (this.preview) this.finish();
     this.unsubscribe();
     window.removeEventListener('mousedown', this.mouseDown, true);
     window.removeEventListener('pointerdown', this.pointerDown, true);

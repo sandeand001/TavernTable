@@ -15,6 +15,10 @@ import {
   weaponVisualForEntry,
 } from '../../../config/WeaponVisualCatalog.js';
 import { copyAttackResolution, isAttackResolution } from './AttackResolution.js';
+import {
+  isSpellProjectileDamage,
+  isThrownProjectileStyle,
+} from '../../../config/CombatProjectileCatalog.js';
 
 const BLADE_ACTIONS = [
   'combat-blade-cycle-a',
@@ -57,12 +61,18 @@ function isStrikePlacement(contact, result, additionalKeys = []) {
         'weapon',
         'limb',
         'projectile',
+        'projectileWeapon',
+        'damageType',
         ...additionalKeys,
       ].includes(key)
     ) &&
     identifier(contact.targetId) &&
     identifier(contact.mapId) &&
     contact.result === result &&
+    (contact.projectileWeapon === undefined ||
+      (contact.projectile === 'thrown' && isThrownProjectileStyle(contact.projectileWeapon))) &&
+    (contact.damageType === undefined ||
+      (contact.projectile === 'bolt' && isSpellProjectileDamage(contact.damageType))) &&
     (contact.projectile !== undefined
       ? contact.weapon === undefined &&
         contact.limb === undefined &&

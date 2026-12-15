@@ -35,10 +35,12 @@ test('the real projected Fly action selects visible canonical targets without gu
       (entry) => entry.targeting?.requiresWilling
     );
     expect(action).toBeDefined();
+    const previewFacing = (gameManager.token3DAdapter.previewCombatFacing = jest.fn());
     picker = new PlayerTargetingController({ gameManager, getState: () => app.state });
     const choosing = picker.choose(own, action, { slotLevel: 3 });
     expect(document.querySelector('[data-target-willing]')).toBeNull();
     document.querySelector('[data-target-token="token-2"]').click();
+    expect(previewFacing).toHaveBeenLastCalledWith(own, foreign, null);
     document.querySelector('[data-target-action="confirm"]').click();
     const intent = await choosing;
     expect(intent).toMatchObject({
@@ -46,6 +48,9 @@ test('the real projected Fly action selects visible canonical targets without gu
       targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
     });
     expect(intent.targeting).not.toHaveProperty('willingConfirmed');
+    expect(previewFacing).toHaveBeenLastCalledWith(own, foreign, null);
+    picker.finish();
+    expect(previewFacing).toHaveBeenLastCalledWith(own);
     expect(app.input.movementBudget(own).spentFeet).toBe(0);
     expect(own.id).toBe('token-1');
     expect(app.state.observerTokenId).toBe('token-1');

@@ -6,6 +6,10 @@ import {
 } from '../../../config/WeaponVisualCatalog.js';
 import { copyRollSummary } from '../../../systems/dice/rollSummary.js';
 import { getManualAction } from '../../../config/HumanoidActionCatalog.js';
+import {
+  spellProjectileDamage,
+  thrownProjectileForEntry,
+} from '../../../config/CombatProjectileCatalog.js';
 
 export function isAttackResolution(value) {
   return !!(
@@ -127,6 +131,13 @@ export function resolveMeleeAttack({
   const attacker = library.get(actor.characterSheetId);
   const limb = definition?.strike?.limb;
   const weapon = limb ? null : equippedWeaponVisual(attacker, library.catalog);
+  const thrown =
+    projectile === 'thrown'
+      ? attacker.equipment.find(({ id, equipped }) => id === action.itemId && equipped)
+      : null;
+  const projectileWeapon = thrown && thrownProjectileForEntry(library.catalog.get(thrown.entryId));
+  const damageType =
+    projectile === 'bolt' ? spellProjectileDamage(library.catalog.get(action.spellEntryId)) : null;
   if (
     (target.mapId ?? 'map-main') !== mapId ||
     actor.flightActive ||
@@ -140,6 +151,7 @@ export function resolveMeleeAttack({
       ['prone', 'unconscious', 'petrified', 'paralyzed'].includes(condition)
     ) ||
     (!projectile && !limb && !isMeleeBladeVisual(weapon)) ||
+    (projectile === 'thrown' && !projectileWeapon) ||
     (projectile === 'arrow' && weapon !== 'bow') ||
     (definition?.strike?.weapons && !definition.strike.weapons.includes(weapon))
   )
@@ -153,6 +165,8 @@ export function resolveMeleeAttack({
     mapId,
     facingAngle: target.facingAngle ?? 0,
     ...(projectile ? { projectile } : limb ? { limb } : { weapon }),
+    ...(projectileWeapon ? { projectileWeapon } : {}),
+    ...(damageType ? { damageType } : {}),
   };
   return {
     ...result,

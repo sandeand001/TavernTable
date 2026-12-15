@@ -1,4 +1,9 @@
 import * as three from 'three';
+import {
+  isThrownProjectileStyle,
+  SPELL_PROJECTILE_COLORS,
+  THROWN_PROJECTILES,
+} from '../../config/CombatProjectileCatalog.js';
 import { handGripFrame, setWorldRotation } from './LimbPose.js';
 
 function finishProp(group, name) {
@@ -89,7 +94,7 @@ export function makeWard(size) {
   return ward;
 }
 
-export function makeBow(size) {
+export function makeBow(size, grip) {
   const bow = new three.Group();
   const points = [
     new three.Vector3(0, -0.46, -0.11),
@@ -107,11 +112,29 @@ export function makeBow(size) {
     new three.LineBasicMaterial({ color: 0xe7dcbf })
   );
   string.name = 'BowString';
+  const curve = new three.CatmullRomCurve3(points);
+  const segments = 32;
+  const sides = 8;
+  const radius = 0.018 * size;
+  const wood = new three.TubeGeometry(curve, segments, radius, sides);
+  if (grip) {
+    const vertices = wood.getAttribute('position');
+    const offset = new three.Vector3();
+    const half = grip.span * 0.5;
+    for (let ring = 0; ring <= segments; ring++) {
+      const center = curve.getPointAt(ring / segments);
+      const taper = three.MathUtils.smoothstep(Math.abs(center.y), half, half + 0.07 * size);
+      const scale = three.MathUtils.lerp(grip.radius, radius, taper) / radius;
+      for (let side = 0; side <= sides; side++) {
+        const index = ring * (sides + 1) + side;
+        offset.fromBufferAttribute(vertices, index).sub(center).multiplyScalar(scale).add(center);
+        vertices.setXYZ(index, offset.x, offset.y, offset.z);
+      }
+    }
+    wood.computeVertexNormals();
+  }
   bow.add(
-    new three.Mesh(
-      new three.TubeGeometry(new three.CatmullRomCurve3(points), 16, 0.018 * size, 6),
-      new three.MeshStandardMaterial({ color: 0x9b622f, roughness: 0.72 })
-    ),
+    new three.Mesh(wood, new three.MeshStandardMaterial({ color: 0x9b622f, roughness: 0.72 })),
     string
   );
   return finishProp(bow, 'EquippedWeapon');
@@ -132,17 +155,72 @@ export function positionBowString(bow, nock = null) {
   vertices.needsUpdate = true;
 }
 
-export function makeProjectile(kind, size) {
+export function makeThrownProjectile(style, size, template) {
+  if (!isThrownProjectileStyle(style))
+    throw new Error('The thrown weapon has no matching projectile visual');
+  const definition = THROWN_PROJECTILES[style];
+  const prop = new three.Group();
+  prop.userData.weaponVisual = style;
+  const length = definition.length * size;
+  if (definition.path) {
+    if (!template) throw new Error('The thrown weapon model is unavailable');
+    const model = template.clone(true);
+    model.rotation.y = definition.rotationY ?? 0;
+    const bounds = new three.Box3().setFromObject(model);
+    const height = bounds.max.y - bounds.min.y;
+    if (!(height > 0)) throw new Error('The thrown weapon model has no usable length');
+    model.traverse((part) => {
+      if (!part.isMesh) return;
+      part.geometry = part.geometry.clone();
+      part.material = Array.isArray(part.material)
+        ? part.material.map((material) => material.clone())
+        : part.material.clone();
+    });
+    model.position.sub(bounds.getCenter(new three.Vector3()));
+    prop.scale.setScalar(length / height);
+    prop.add(model);
+  } else {
+    const metal = new three.MeshStandardMaterial({ color: 0xbfc7cf, metalness: 0.32 });
+    const wood = new three.MeshStandardMaterial({ color: 0x86603e });
+    const shaft = new three.Mesh(
+      new three.CylinderGeometry(0.012 * size, 0.012 * size, 0.82 * length, 8),
+      wood
+    );
+    shaft.position.y = -0.07 * length;
+    prop.add(shaft);
+    if (style === 'light-hammer') {
+      const head = new three.Mesh(
+        new three.BoxGeometry(0.63 * length, 0.22 * length, 0.3 * length),
+        metal
+      );
+      head.position.y = 0.36 * length;
+      prop.add(head);
+    } else {
+      for (const x of style === 'trident' ? [-0.045, 0, 0.045] : [0]) {
+        const tip = new three.Mesh(new three.ConeGeometry(0.014 * size, 0.21 * length, 6), metal);
+        tip.position.set(x * size, 0.39 * length, 0);
+        prop.add(tip);
+      }
+      if (style === 'trident') {
+        const crosspiece = new three.Mesh(
+          new three.BoxGeometry(0.1 * size, 0.02 * size, 0.02 * size),
+          metal
+        );
+        crosspiece.position.y = 0.28 * length;
+        prop.add(crosspiece);
+      }
+    }
+  }
+  return finishProp(prop, 'CombatThrownWeapon');
+}
+
+export function makeProjectile(kind, size, damageType) {
   if (kind === 'bolt')
     return new three.Mesh(
       new three.SphereGeometry(size * 0.045, 10, 8),
-      new three.MeshBasicMaterial({ color: 0xa1cfff })
+      new three.MeshBasicMaterial({ color: SPELL_PROJECTILE_COLORS[damageType] ?? 0xe7dfff })
     );
-  if (kind === 'thrown')
-    return new three.Mesh(
-      new three.IcosahedronGeometry(size * 0.055, 0),
-      new three.MeshStandardMaterial({ color: 0xaeb4be, metalness: 0.3 })
-    );
+  if (kind !== 'arrow') throw new Error('The projectile has no matching visual');
   const arrow = new three.Group();
   const shaft = new three.Mesh(
     new three.CylinderGeometry(size * 0.007, size * 0.007, size * 0.35, 6),

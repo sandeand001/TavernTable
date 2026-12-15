@@ -65,27 +65,26 @@ function containsSkin(surfaces, point, three) {
   });
 }
 
-function solveWeaponGrip(root, pose, three) {
+function solveWeaponGrip(root, hand, pose, three) {
   const previous = pose.map(({ bone }) => bone.quaternion.clone());
   try {
     for (const { bone, grip } of pose) bone.quaternion.copy(grip);
     root.updateMatrixWorld(true);
-    const hand = root.getObjectByName('mixamorigRightHand');
+    const joint = (part) => hand.getObjectByName(hand.name + part);
     const local = (bone) => hand.worldToLocal(bone.getWorldPosition(new three.Vector3()));
-    const index = local(root.getObjectByName('mixamorigRightHandIndex1'));
-    const outer = local(
-      root.getObjectByName('mixamorigRightHandPinky1') ||
-        root.getObjectByName('mixamorigRightHandRing1')
-    );
+    const leading = joint('Index1');
+    const trailing = joint('Pinky1') || joint('Ring1');
+    if (!leading?.isBone || !trailing?.isBone)
+      throw new Error('The equipped hand has no compatible knuckle joints');
+    const index = local(leading);
+    const outer = local(trailing);
     const span = index.distanceTo(outer);
     const axis = index.clone().sub(outer).normalize();
     const centers = [];
     const curlAxes = [];
     for (const finger of ['Index', 'Middle', 'Ring', 'Pinky']) {
-      const joints = [2, 3, 4].map((part) =>
-        root.getObjectByName(`mixamorigRightHand${finger}${part}`)
-      );
-      if (joints.some((joint) => !joint?.isBone)) continue;
+      const joints = [2, 3, 4].map((part) => joint(finger + part));
+      if (joints.some((bone) => !bone?.isBone)) continue;
       const [a, b, c] = joints.map(local);
       const ab = b.clone().sub(a);
       const ac = c.clone().sub(a);
@@ -204,12 +203,14 @@ function solveWeaponGrip(root, pose, three) {
   }
 }
 
-export function fitWeaponGrip(root, pose, template, three) {
+export function fitWeaponGrip(root, hand, pose, template, three) {
   const authored = pose.map(({ grip }) => grip.clone());
   const rest = pose.map(({ bone }) => template.getObjectByName(bone.name).quaternion);
   const apply = (amount) =>
     pose.forEach(({ grip }, index) => grip.copy(authored[index]).slerp(rest[index], amount));
-  const cached = fits.get(template);
+  if (!fits.has(template)) fits.set(template, new Map());
+  const sockets = fits.get(template);
+  const cached = sockets.get(hand.name);
   if (cached) {
     apply(cached.relaxation);
     return cached;
@@ -218,8 +219,8 @@ export function fitWeaponGrip(root, pose, template, three) {
   for (const relaxation of [0, 0.15, 0.3, 0.45, 0.6, 0.7]) {
     apply(relaxation);
     try {
-      const result = { ...solveWeaponGrip(root, pose, three), relaxation };
-      fits.set(template, result);
+      const result = { ...solveWeaponGrip(root, hand, pose, three), relaxation };
+      sockets.set(hand.name, result);
       return result;
     } catch (error) {
       if (!(error instanceof GripFitUnavailable)) throw error;

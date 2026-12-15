@@ -36,6 +36,7 @@ import {
 } from '../../src/campaigns/PlayerPublicProtocol.js';
 import { facingAngleFromDirection } from '../../src/entities/creatures/TokenMovement.js';
 import { validateAuthoritativeRoll } from '../../src/systems/dice/AuthoritativeDiceReplay.js';
+import { getManualAction, UNARMED_PUNCH_ACTIONS } from '../../src/config/HumanoidActionCatalog.js';
 
 const root = path.resolve(__dirname, '..', '..');
 globalThis.TextDecoder ??= TextDecoder;
@@ -469,8 +470,13 @@ test.each(['2014', '2024'])(
       },
     ]);
     expect(lateDecision.status).toBe(400);
-    expect(result.state.publicScene.updates.filter((entry) => entry.kind === 'emote')).toEqual([
+    const finalized = result.state.publicScene.updates.filter(
+      (entry) =>
+        entry.kind === 'emote' && [pending.commandId, command.commandId].includes(entry.commandId)
+    );
+    expect(finalized).toEqual([
       expect.objectContaining({
+        commandId: command.commandId,
         tokenId: 'token-1',
         ...result.receipt.attackResponse.visual,
       }),
@@ -669,16 +675,22 @@ test('a committed dagger uses the stepping cycle on the authoritative player pat
 }, 30000);
 
 test.each([
-  ['item:longbow', 'combat-ranged-bow', 'arrow'],
-  ['spell:fire-bolt', 'action-cast-quick', 'bolt'],
-  ['spell:shocking-grasp', 'combat-cast-touch', null],
+  ['item:longbow', 'combat-ranged-bow', { projectile: 'arrow' }, 'ranged'],
+  [
+    'item:handaxe',
+    'combat-ranged-throw',
+    { projectile: 'thrown', projectileWeapon: 'handaxe' },
+    'thrown',
+  ],
+  ['spell:fire-bolt', 'action-cast-quick', { projectile: 'bolt', damageType: 'fire' }, null],
+  ['spell:shocking-grasp', 'combat-cast-touch', { limb: 'right-hand' }, null],
 ])(
   '%s publishes one authoritative release or touch outcome without applying damage',
-  async (entryId, animation, projectile) => {
+  async (entryId, animation, appearance, mode) => {
     const spell = entryId.startsWith('spell:');
     const { campaignId, player } = await table('2024', {
       activeTurn: false,
-      npcPosition: { gridX: projectile ? 4 : 2, gridY: 1 },
+      npcPosition: { gridX: appearance.projectile ? 4 : 2, gridY: 1 },
       npcUpdates: { acBonus: -10 },
       characterUpdates: spell ? { classId: 'wizard', level: 5 } : {},
       equipment: spell ? [] : [entryId],
@@ -702,7 +714,7 @@ test.each([
       payload: {
         actionId: `${spell ? 'spell' : 'attack'}:${owned.id}`,
         targeting: {
-          ...(spell ? {} : { mode: 'ranged' }),
+          ...(mode ? { mode } : {}),
           targets: [{ tokenId: 'token-2', count: 1 }],
         },
       },
@@ -715,7 +727,7 @@ test.each([
     expect(visual.resolution).toEqual({ targetId: 'token-2', result: expected });
     expect(visual[expected === 'hit' ? 'contact' : 'defence']).toMatchObject({
       targetId: 'token-2',
-      ...(projectile ? { projectile } : { limb: 'right-hand' }),
+      ...appearance,
     });
     expect(result.state.records).toEqual(state.records);
     expect(() =>
@@ -6402,9 +6414,11 @@ test('a grounded grappled player still presents a committed attack', async () =>
     expect(used.status).toBe(200);
     if (!used.body.result.receipt.rerollRequired) break;
   }
-  expect(used.body.result.receipt.visual).toEqual({
-    actionId: 'action-punch',
-    animationKey: 'actionPunch',
+  const { visual } = used.body.result.receipt;
+  expect(UNARMED_PUNCH_ACTIONS).toContain(visual.actionId);
+  expect(visual).toMatchObject({
+    animationKey: getManualAction(visual.actionId).animation.key,
+    resolution: { targetId: 'token-2', result: expect.stringMatching(/^(hit|miss)$/) },
   });
 }, 30000);
 

@@ -11,7 +11,16 @@ import {
 import { captureBonePose, restoreBonePose, stationaryEvasionOptions } from './StationaryEvasion.js';
 import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
 import { boundsIntersectSolid } from '../../terrain/ConvexGeometry.js';
-import { makeProjectile, positionBowString, releaseCombatProp } from './CombatProps.js';
+import {
+  isThrownProjectileStyle,
+  THROWN_PROJECTILES,
+} from '../../config/CombatProjectileCatalog.js';
+import {
+  makeProjectile,
+  makeThrownProjectile,
+  positionBowString,
+  releaseCombatProp,
+} from './CombatProps.js';
 import { applyBladeEdge } from './WeaponVisuals.js';
 
 const samePoint = (a, b) =>
@@ -598,11 +607,13 @@ export async function verifyStationaryEvasion(
       three
     ),
     skinCache = new Map(),
+    strikeEnd = plan.duration,
   } = {}
 ) {
   plan.prepareDuration = defence.preparation;
   plan.defence = defence;
   const totalDuration = plan.prepareDuration + plan.duration;
+  const strikeEndsAt = plan.prepareDuration + strikeEnd;
   if (defence.endAt > totalDuration + 1e-6)
     return 'The stationary evasion cannot finish within the authored attack recovery';
   const defender = defence.preview;
@@ -683,6 +694,8 @@ export async function verifyStationaryEvasion(
   };
   let failureTime = null;
   const clear = async (before, after, depth = 0) => {
+    if (before?.elapsed >= strikeEndsAt) return true;
+    if (after.elapsed > strikeEndsAt) after = await sample(strikeEndsAt);
     if (
       sweepClearsSkin(
         after.strike,
@@ -713,7 +726,10 @@ export async function verifyStationaryEvasion(
     ].filter((time) => time >= 0 && time <= totalDuration);
     for (const time of checkpoints) {
       const current = await sample(time, true);
-      if (!sweepClearsSkin(current.strike, null, current.skin, null, tile * 0.02, three))
+      if (
+        time <= strikeEndsAt &&
+        !sweepClearsSkin(current.strike, null, current.skin, null, tile * 0.02, three)
+      )
         return `The ${defence.kind} intersects the full weapon sweep at ${time.toFixed(3)}s`;
       if (!defenderIsClear())
         return 'The defender has no clear supported space for stationary evasion';
@@ -944,12 +960,26 @@ async function prepareProjectile(
 ) {
   const { contact, targetMesh } = plan;
   const tile = adapter.gameManager.spatial.tileWorldSize;
-  const { releaseTime } = definition.strike;
+  const { releaseTime, releaseHand } = definition.strike;
   if (!(releaseTime >= 0 && plan.impactTime > releaseTime && plan.impactTime < plan.duration))
     throw new Error('The projectile has no usable release and arrival timing');
   const scene = adapter.gameManager.threeSceneManager?.scene;
-  const emitter = preview.getObjectByName('mixamorigRightHand');
+  const emitter = preview.getObjectByName(`mixamorig${releaseHand}Hand`);
   if (!scene || !emitter?.isBone) throw new Error('The projectile source is not available');
+  const thrownStyle =
+    contact.projectile === 'thrown'
+      ? (contact.projectileWeapon ?? plan.weapon?.userData.weaponVisual)
+      : null;
+  if (contact.projectile === 'thrown' && !isThrownProjectileStyle(thrownStyle))
+    throw new Error('The committed throw has no matching weapon appearance');
+  const throwSpec = thrownStyle && THROWN_PROJECTILES[thrownStyle];
+  const thrownWeapon =
+    throwSpec && plan.weapon?.userData.weaponVisual === thrownStyle ? plan.weapon : null;
+  const throwModel =
+    thrownWeapon?.children[0] ??
+    (throwSpec?.path ? await adapter._loadWeaponTemplate(throwSpec.path) : null);
+  if (!stillCurrent(adapter, plan))
+    throw new Error('The ranged participants changed while preparing the projectile');
   const body = sampleSkin(targetMesh, three);
   const center = bodySize(targetMesh, three).center;
   const toward = center.clone().sub(origin);
@@ -957,11 +987,7 @@ async function prepareProjectile(
   if (toward.lengthSq() < 1e-8) throw new Error('The projectile has no horizontal aim direction');
   toward.normalize();
   const side = new three.Vector3(-toward.z, 0, toward.x);
-  const authored = new three.Vector3(
-    Math.cos(plan.attackerFacing),
-    0,
-    Math.sin(plan.attackerFacing)
-  );
+  const authored = new three.Vector3(Math.cos(plan.entryFacing), 0, Math.sin(plan.entryFacing));
   const yawDelta = normalizedAngle(
     Math.atan2(authored.z, authored.x) - Math.atan2(toward.z, toward.x)
   );
@@ -973,15 +999,19 @@ async function prepareProjectile(
   const mixer = new three.AnimationMixer(preview);
   const clip = adapter._tokenAnimationData.get(plan.attacker).actions[plan.key].getClip();
   const launch = new three.Vector3();
+  const held = thrownWeapon?.clone(true);
+  if (held) emitter.add(held);
   try {
     mixer.clipAction(clip).setLoop(three.LoopOnce, 1).play();
     mixer.setTime(releaseTime);
     neutralizePreviewRoots(adapter, plan.attacker, preview);
     preview.updateMatrixWorld(true);
-    emitter.getWorldPosition(launch);
+    if (held) new three.Box3().setFromObject(held).getCenter(launch);
+    else emitter.getWorldPosition(launch);
   } finally {
     mixer.stopAllAction();
     mixer.uncacheRoot(preview);
+    held?.removeFromParent();
     preview.position.set(0, 0, 0);
     preview.quaternion.copy(rotation);
   }
@@ -992,10 +1022,26 @@ async function prepareProjectile(
   plan.alignmentStart = -0.01;
   plan.alignmentEnd = Math.min(0.14, releaseTime);
   plan.strikeHeight = center.y;
-  const prop = makeProjectile(contact.projectile, tile);
+  const prop = throwSpec
+    ? makeThrownProjectile(
+        thrownStyle,
+        tile * adapter._getTokenSizeMultiplier(plan.attacker),
+        throwModel
+      )
+    : makeProjectile(contact.projectile, tile, contact.damageType);
   const bounds = new three.Box3().setFromObject(prop);
   const corners = boxCorners(bounds, three);
   const up = new three.Vector3(0, 1, 0);
+  let axeEdge;
+  if (thrownStyle === 'handaxe') {
+    const edge = bladeVertices(prop, three).map((vertex) =>
+      strikingPosition(vertex, new three.Vector3())
+    );
+    const middle = new three.Box3().setFromPoints(edge).getCenter(new three.Vector3());
+    axeEdge = edge.reduce((closest, point) =>
+      point.distanceToSquared(middle) < closest.distanceToSquared(middle) ? point : closest
+    );
+  }
   const ray = new three.Ray();
   function flight(end, stop) {
     const start = launch.clone();
@@ -1004,24 +1050,57 @@ async function prepareProjectile(
     const delta = end.clone().sub(start);
     if (delta.lengthSq() < tile * tile * 0.0001)
       throw new Error('The displayed projectile has no flight space');
-    const aim = new three.Quaternion().setFromUnitVectors(up, delta.clone().normalize());
-    const progress = (time) =>
-      Math.max(
-        0,
-        Math.min(stop ? 1 : 1.24, (time - releaseTime) / (plan.impactTime - releaseTime))
-      );
+    const direction = delta.clone().normalize();
+    const tumbleAxis = up.clone().cross(direction);
+    if (tumbleAxis.lengthSq() < 1e-8) tumbleAxis.crossVectors(up, toward);
+    tumbleAxis.normalize();
+    // At impact the axe's cutting side (+X) leads, not the top of its shaft.
+    const aim = axeEdge
+      ? new three.Quaternion().setFromRotationMatrix(
+          new three.Matrix4().makeBasis(
+            direction,
+            direction.clone().cross(tumbleAxis).normalize(),
+            tumbleAxis.clone().negate()
+          )
+        )
+      : new three.Quaternion().setFromUnitVectors(up, direction);
+    if (stop && axeEdge) delta.sub(axeEdge.clone().applyQuaternion(aim));
+    else if (stop && contact.projectile !== 'arrow')
+      delta.addScaledVector(direction, -Math.max(0, bounds.max.y));
+    if (delta.dot(direction) <= 0)
+      throw new Error('The target is too close for the displayed projectile');
+    const travelTime = plan.impactTime - releaseTime;
+    const endTime = axeEdge
+      ? Math.min(plan.duration, plan.impactTime + (stop ? 0.12 : 0.18))
+      : undefined;
+    const travelEnd = stop ? plan.impactTime : (endTime ?? releaseTime + travelTime * 1.24);
+    const progress = (time) => Math.max(0, Math.min(time, travelEnd) - releaseTime) / travelTime;
     const position = (time) => start.clone().addScaledVector(delta, progress(time));
+    const rotation = (time) =>
+      throwSpec?.tumble
+        ? aim
+            .clone()
+            .premultiply(
+              new three.Quaternion().setFromAxisAngle(tumbleAxis, progress(time) * Math.PI * 4)
+            )
+        : aim;
     return {
       prop,
       scene,
       aim,
       releaseTime,
+      endTime,
       arrow: contact.projectile === 'arrow',
-      thrownWeapon: contact.projectile === 'thrown' ? plan.weapon : null,
-      weaponWasVisible: plan.weapon?.visible ?? false,
+      thrownWeapon,
+      weaponWasVisible: thrownWeapon?.visible ?? false,
       position,
+      rotation,
       sample(time) {
-        const frame = new three.Matrix4().compose(position(time), aim, new three.Vector3(1, 1, 1));
+        const frame = new three.Matrix4().compose(
+          position(time),
+          rotation(time),
+          new three.Vector3(1, 1, 1)
+        );
         return {
           frame,
           regions: [corners.map((corner) => corner.clone().applyMatrix4(frame))],
@@ -1048,7 +1127,14 @@ async function prepareProjectile(
     for (const defence of options) {
       const skinCache = new Map();
       const intercepts = defence.kind === 'shield' || defence.kind === 'ward';
-      for (const lateral of intercepts ? [0] : [1, -1, 1.45, -1.45]) {
+      const laterals = intercepts
+        ? [0]
+        : !throwSpec
+          ? [1, -1, 1.45, -1.45]
+          : defence.kind === 'whiff'
+            ? [1, -1, 1.45, -1.45, 2, -2]
+            : [0, 0.45, -0.45, 1, -1, 1.45, -1.45];
+      for (const lateral of laterals) {
         let endpoint = center.clone().addScaledVector(side, (width * 0.6 + tile * 0.06) * lateral);
         if (intercepts) {
           if (defence.kind === 'shield') plan.shield = targetMesh.getObjectByName('EquippedShield');
@@ -1065,6 +1151,7 @@ async function prepareProjectile(
         const failure = await verifyStationaryEvasion(adapter, plan, preview, defence, three, {
           sampleStrike: delivery.sample,
           skinCache,
+          strikeEnd: delivery.endTime,
         });
         if (!failure && stillCurrent(adapter, plan)) {
           plan.delivery = delivery;
@@ -1112,6 +1199,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
     contact,
     attackerWorld: { ...token.world },
     attackerFacing: token.facingAngle ?? 0,
+    entryFacing: this._combatAimFacings?.get(token) ?? token.facingAngle ?? 0,
     mesh: token.__threeMesh,
     weapon: token.__threeMesh.getObjectByName('EquippedWeapon'),
     targetMesh: target.__threeMesh,
@@ -1191,7 +1279,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
       const dx = contact.origin.x - x;
       const dz = contact.origin.z - z;
       if (Math.hypot(dx, dz) > 1e-8)
-        plan.prepareYaw = normalizedAngle(plan.attackerFacing - Math.atan2(dz, dx));
+        plan.prepareYaw = normalizedAngle(plan.entryFacing - Math.atan2(dz, dx));
     }
     const mixer = new three.AnimationMixer(preview);
     const action = mixer.clipAction(data.actions[key].getClip()).setLoop(three.LoopOnce, 1);
@@ -1509,11 +1597,11 @@ function _releaseCombatContact(plan) {
   if (plan.released) return;
   plan.released = true;
   plan.playing = false;
-  if (plan.delivery) {
-    releaseCombatProp(plan.delivery.prop);
-    if (plan.delivery.arrow) positionBowString(plan.weapon);
-    if (plan.delivery.thrownWeapon)
-      plan.delivery.thrownWeapon.visible = plan.delivery.weaponWasVisible;
+  const { delivery } = plan;
+  if (delivery) {
+    releaseCombatProp(delivery.prop);
+    if (delivery.arrow) positionBowString(plan.weapon);
+    if (delivery.thrownWeapon) delivery.thrownWeapon.visible = delivery.weaponWasVisible;
   }
   if (this._combatContacts?.get(plan.attacker) === plan) this._combatContacts.delete(plan.attacker);
   if (this._combatContacts?.get(plan.target) === plan) this._combatContacts.delete(plan.target);
@@ -1551,9 +1639,12 @@ function _advanceCombatContact(token, manual) {
   }
   const data = this._tokenAnimationData.get(token);
   const action = data.actions[plan.key];
-  if (!plan.impacted && action.time >= plan.impactTime - 1e-6) {
-    // Render the actual contact pose even when a frame steps over its marker.
-    action.time = plan.impactTime;
+  const { delivery } = plan;
+  const nextBeat =
+    delivery && !delivery.released ? delivery.releaseTime : !plan.impacted ? plan.impactTime : null;
+  if (nextBeat !== null && action.time >= nextBeat - 1e-6) {
+    // Render the actual release or impact pose even when a frame steps over its marker.
+    action.time = nextBeat;
     data.mixer.update(0);
     for (const { bone, basePosition } of this._rootBones.get(token)) {
       bone.position.x = basePosition.x;
@@ -1564,14 +1655,18 @@ function _advanceCombatContact(token, manual) {
   const elapsed = manual.preparation?.elapsed ?? plan.prepareDuration + time;
   plan.mesh.position.copy(plan.position).addScaledVector(plan.offset, alignmentWeight(plan, time));
   plan.mesh.rotation.y = plan.yaw + alignmentYaw(plan, plan.yawDelta, time, elapsed);
+  this._applyBowFacing(token);
   plan.mesh.updateMatrixWorld(true);
-  if (plan.delivery && (time >= plan.delivery.releaseTime || plan.delivery.arrow)) {
-    const { prop, scene, aim, position, releaseTime, thrownWeapon } = plan.delivery;
+  if (delivery?.endTime !== undefined && time >= delivery.endTime) {
+    delivery.prop.removeFromParent();
+  } else if (delivery && (time >= delivery.releaseTime || delivery.arrow)) {
+    const { prop, scene, aim, position, rotation, releaseTime, thrownWeapon } = delivery;
     if (!prop.parent) scene.add(prop);
     if (time >= releaseTime) {
+      delivery.released = true;
       prop.position.copy(position(time));
       if (thrownWeapon) thrownWeapon.visible = false;
-      if (plan.delivery.arrow) positionBowString(plan.weapon);
+      if (delivery.arrow) positionBowString(plan.weapon);
     } else {
       const nock = plan.mesh.getObjectByName('mixamorigRightHand');
       const length = this.gameManager.spatial.tileWorldSize * 0.365;
@@ -1579,7 +1674,7 @@ function _advanceCombatContact(token, manual) {
       positionBowString(plan.weapon, prop.position);
       prop.position.add(prop.position.clone().set(0, length, 0).applyQuaternion(aim));
     }
-    prop.quaternion.copy(aim);
+    prop.quaternion.copy(rotation(time));
   }
   if (plan.defence) {
     this._poseCombatDefence(plan, elapsed);

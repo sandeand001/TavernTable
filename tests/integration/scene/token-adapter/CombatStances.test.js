@@ -375,6 +375,35 @@ test.each([
   }
 );
 
+test('a resting bow is lowered and turns with the visible targeting preview', async () => {
+  const f = await fixture('female-archer');
+  f.token.publicWeaponVisual = 'bow';
+  f.token.publicCombatStance = 'ranged';
+  await f.adapter.refreshTokenWeapon(f.token);
+  await f.adapter.syncCombatStances();
+  for (let frame = 0; frame < 30; frame++) stepHumanoid(f, 1 / 60);
+  const bow = f.mesh.getObjectByName('EquippedWeapon');
+  const { at } = torso(f.mesh);
+  expect(at('LeftArm').y - bow.getWorldPosition(new Vector3()).y).toBeGreaterThan(0.09);
+  const front = () => new Vector3(0, 0, 1).transformDirection(bow.matrixWorld).setY(0).normalize();
+  const original = f.token.facingAngle;
+  f.adapter.previewCombatFacing(f.token, null, { ...f.token.world, z: f.token.world.z + 2 });
+  f.mesh.updateMatrixWorld(true);
+  expect(front().z).toBeGreaterThan(0.95);
+  f.adapter.previewCombatFacing(f.token, null, { ...f.token.world, x: f.token.world.x - 2 });
+  f.mesh.updateMatrixWorld(true);
+  expect(front().x).toBeLessThan(-0.95);
+  await f.adapter.playTokenAction(f.token, 'combat-ranged-bow');
+  f.adapter.previewCombatFacing(f.token);
+  f.mesh.updateMatrixWorld(true);
+  expect(front().x).toBeLessThan(-0.95);
+  for (let frame = 0; frame < 300 && f.data.current === 'combatBowShot'; frame++)
+    stepHumanoid(f, 1 / 60);
+  expect(f.data.current).toBe('combatRangedIdle');
+  expect(front().x).toBeGreaterThan(0.95);
+  expect(f.token.facingAngle).toBe(original);
+});
+
 test('all map actors guard during combat, recover to guard after attacks and relax only when combat ends', async () => {
   const f = await fixture();
   const other = {

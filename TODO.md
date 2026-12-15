@@ -2848,9 +2848,11 @@ and the Hearthfold cave cases in
         contact. Axe stays visible through attack/recovery with original head
         width. Verification: 191 focused Jest cases plus ten packaging checks,
         scoped lint/type/layer checks and native active-combat reload/playback.
-  - [ ] **Dedicated thrown-weapon presentation** - Replace the generic ranged
-        placeholder with a reviewed throw/release/projectile/recovery sequence
-        (review `OverhandThrow`), without changing attack authority or costs.
+  - [x] **Dedicated thrown-weapon presentation** - `OverhandThrow` releases
+        the selected weapon instead of a gray proxy. Axes and hammers tumble;
+        javelins and other shaft weapons fly point-first. Checked Dexterity
+        misses use an in-place sway when supported; natural 1s remain whiffs.
+        No changes to attack authority or costs.
   - [x] **Coordinated retreat and prepared attack variety** - Keep the working
         step-in, but replace opposing recovery footwork with a lower-body
         retrace of that approach while upper-body recovery plays forward.
@@ -2996,6 +2998,14 @@ and the Hearthfold cave cases in
         Test appearance, timing, recovery and clearance before accepting the
         expanded pools. Saving throws, separate multi-projectile outcomes,
         prone/airborne combat and unmodeled armor contact are not automated.
+  - [x] **Review live facing and ranged polish** - Accepted in Bow, Throws
+        and Spells. The actor and bow turn as targets change without saving
+        a new facing. The bow sits in the closed left hand in lowered guard
+        and during draw. Handaxes tumble forward, stop at blade contact on
+        a hit, and continue past on a clean miss. A Dexterity sway and a
+        natural-1 whiff stay distinct. Spell bolts release from the casting
+        hand in their damage-type color. Replays leave placement, HP, and
+        resources unchanged.
   - [ ] **Recheck shields and authored one-handed heavy playback** - The shield has a
         rear handgrip and faces forward in guard and into the attack on a
         measured block. Greatswords, greataxes and explicit two-handed

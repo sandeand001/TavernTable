@@ -399,3 +399,35 @@ test('paired unarmed contacts accept only the committed limb and cannot smuggle 
     copyCombatVisual({ ...visual, contact: { ...visual.contact, weapon: 'sword' } })
   ).toThrow(/visual/);
 });
+
+test.each([
+  ['combat-ranged-throw', 'projectileWeapon', 'javelin', 'bow', { damageType: 'fire' }],
+  ['action-cast-quick', 'damageType', 'radiant', 'water', { projectileWeapon: 'handaxe' }],
+])(
+  '%s accepts only matching projectile appearance metadata and still reads older receipts',
+  (actionId, key, appearance, invalid, unrelated) => {
+    const { animation, strike } = getManualAction(actionId);
+    const visual = {
+      actionId,
+      animationKey: animation.key,
+      resolution: { targetId: 'target', result: 'hit' },
+      contact: {
+        targetId: 'target',
+        result: 'hit',
+        origin: { x: 4.5, y: 0, z: 1.5 },
+        mapId: 'map-main',
+        facingAngle: 0,
+        projectile: strike.projectile,
+      },
+    };
+    const withAppearance = { ...visual, contact: { ...visual.contact, [key]: appearance } };
+    expect(copyCombatVisual(visual)).toEqual(visual);
+    expect(copyCombatVisual(withAppearance)).toEqual(withAppearance);
+    expect(() =>
+      copyCombatVisual({ ...visual, contact: { ...visual.contact, [key]: invalid } })
+    ).toThrow(/visual/);
+    expect(() =>
+      copyCombatVisual({ ...visual, contact: { ...withAppearance.contact, ...unrelated } })
+    ).toThrow(/visual/);
+  }
+);

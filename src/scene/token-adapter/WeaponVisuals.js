@@ -1,7 +1,12 @@
 import { getTokenCharacterRecord } from '../../entities/creatures/TokenMovement.js';
-import { COMBAT_STANCES, HEAVY_BLADE_ACTIONS } from '../../config/HumanoidActionCatalog.js';
+import {
+  COMBAT_STANCES,
+  getManualAction,
+  HEAVY_BLADE_ACTIONS,
+} from '../../config/HumanoidActionCatalog.js';
 import { fitWeaponGrip, weaponHandleSection, fitWeaponHandleGeometry } from './WeaponGripFit.js';
 import { makeBow, releaseCombatProp } from './CombatProps.js';
+import { handGripFrame, setWorldRotation } from './LimbPose.js';
 import {
   equippedWeaponVisual,
   combatStanceForCharacter,
@@ -10,39 +15,61 @@ import {
   WEAPON_VISUALS,
 } from '../../config/WeaponVisualCatalog.js';
 
-async function _prepareWeaponGrip(token, three) {
-  const data = this._tokenAnimationData.get(token);
-  if (data.weaponGrip) return;
-  const clip = await this._resolveAnimationClip(COMBAT_STANCES.melee, null, data.clipOptions);
-  if (this._tokenAnimationData.get(token) !== data) return;
-  if (!clip) throw new Error('The one-handed weapon grip is unavailable');
+async function prepareWeaponGrip(adapter, token, hand, three) {
+  const data = adapter._tokenAnimationData.get(token);
+  const side = hand.name;
+  const left = side === 'mixamorigLeftHand';
+  if (left && !hand.getObjectByName(`${side}Index1`)) return null;
+  data.weaponGrips ??= new Map();
+  if (data.weaponGrips.has(side)) return data.weaponGrips.get(side);
+  const bowShot = getManualAction('combat-ranged-bow');
+  const source = left ? bowShot.animation : COMBAT_STANCES.melee;
+  const time = left ? bowShot.strike.releaseTime : 0;
+  const clip = await adapter._resolveAnimationClip(source, null, data.clipOptions);
+  if (adapter._tokenAnimationData.get(token) !== data)
+    throw new Error('The character rig changed while preparing the equipped grip');
+  if (!clip) throw new Error('The equipped weapon grip pose is unavailable');
+  const fingers = new RegExp(`^(${side}(?:Thumb|Index|Middle|Ring|Pinky)[123])\\.quaternion$`);
   const pose = [];
   for (const track of clip.tracks) {
-    const match = /^(mixamorigRightHand(?:Thumb|Index|Middle|Ring|Pinky)[123])\.quaternion$/.exec(
-      track.name
-    );
+    const match = fingers.exec(track.name);
     if (!match) continue;
-    const bone = token.__threeMesh.getObjectByName(match[1]);
+    const bone = hand.getObjectByName(match[1]);
     if (!bone?.isBone) continue;
     pose.push({
       bone,
-      grip: new three.Quaternion().fromArray(track.createInterpolant().evaluate(0)),
+      grip: new three.Quaternion().fromArray(track.createInterpolant().evaluate(time)),
       source: new three.Quaternion(),
       applied: false,
     });
   }
   if (!pose.length) throw new Error('This character rig has no compatible weapon-grip fingers');
-  data.weaponGripSocket = fitWeaponGrip(token.__threeMesh, pose, data.templateRoot, three);
-  data.weaponGrip = pose;
+  // Fit the left-hand socket on the neutral rig, not against a torso the resting hand may cross.
+  const fitRoot = left ? data.templateRoot : token.__threeMesh;
+  const fitHand = left ? fitRoot.getObjectByName(side) : hand;
+  const fitPose = left
+    ? pose.map(({ bone, grip }) => ({ bone: fitHand.getObjectByName(bone.name), grip }))
+    : pose;
+  const grip = {
+    pose,
+    socket: fitWeaponGrip(fitRoot, fitHand, fitPose, data.templateRoot, three),
+  };
+  data.weaponGrips.set(side, grip);
+  return grip;
 }
 
 function _restoreWeaponGrip(token) {
-  for (const pose of this._tokenAnimationData.get(token)?.weaponGrip || []) {
+  const state = this._weaponVisuals?.get(token);
+  for (const pose of state?.grip?.pose || []) {
     if (!pose.applied) continue;
     pose.bone.quaternion.copy(pose.source);
     pose.applied = false;
   }
-  const weapon = this._weaponVisuals?.get(token)?.weapon;
+  const { weapon, bowWrist } = state ?? {};
+  if (bowWrist?.applied) {
+    weapon.parent.quaternion.copy(bowWrist.source);
+    bowWrist.applied = false;
+  }
   if (weapon?.userData.gripRotation) weapon.quaternion.fromArray(weapon.userData.gripRotation);
 }
 
@@ -157,30 +184,56 @@ export function applyBladeEdge(weapon, key, time, duration) {
   weapon.rotateY(angle * eased(phase / first) * (1 - gather));
 }
 
+function _applyBowFacing(token) {
+  const state = this._weaponVisuals?.get(token);
+  if (!state?.weapon || state.style !== 'bow' || state.mesh !== token.__threeMesh) return;
+  const { three, weapon, mesh, bowHips, bowShoulder, bowWrist, grip } = state;
+  const wrist = weapon.parent;
+  const up = new three.Vector3(0, 1, 0);
+  mesh.updateWorldMatrix(true, false);
+  const front = new three.Vector3(1, 0, 0)
+    .applyAxisAngle(up, -(mesh.userData.__ttBaseYaw ?? 0))
+    .transformDirection(mesh.matrixWorld)
+    .setY(0)
+    .normalize();
+  const point = new three.Vector3();
+  const hip = bowHips.getWorldPosition(point).y;
+  const shoulder = bowShoulder.getWorldPosition(point).y;
+  const hand = wrist.getWorldPosition(point).y;
+  const raise = eased((hand - hip) / Math.max(shoulder - hip, 1e-6));
+  const world = new three.Quaternion()
+    .setFromRotationMatrix(new three.Matrix4().makeBasis(up.clone().cross(front), up, front))
+    .multiply(
+      new three.Quaternion().setFromAxisAngle(new three.Vector3(1, 0, 0), (1 - raise) * 1.25)
+    );
+  if (bowWrist) {
+    if (bowWrist.applied) wrist.quaternion.copy(bowWrist.source);
+    else bowWrist.source.copy(wrist.quaternion);
+    bowWrist.applied = true;
+    const authored = wrist.getWorldQuaternion(new three.Quaternion());
+    const socketAxis = grip.socket.axis.clone().applyQuaternion(authored);
+    const handleAxis = up.applyQuaternion(world);
+    const align = new three.Quaternion().setFromUnitVectors(socketAxis, handleAxis);
+    setWorldRotation(wrist, authored.premultiply(align), three);
+  }
+  weapon.quaternion.copy(wrist.getWorldQuaternion(new three.Quaternion()).invert().multiply(world));
+}
+
 function _applyWeaponGrip(token) {
   const state = this._weaponVisuals?.get(token);
   if (!state?.weapon || state.mesh !== token.__threeMesh) return;
-  if (state.style === 'bow') {
-    const { three, weapon } = state;
-    const facing = token.facingAngle ?? 0;
-    const front = new three.Vector3(Math.cos(facing), 0, Math.sin(facing));
-    const up = new three.Vector3(0, 1, 0);
-    const world = new three.Quaternion().setFromRotationMatrix(
-      new three.Matrix4().makeBasis(up.clone().cross(front), up, front)
-    );
-    weapon.quaternion.copy(
-      weapon.parent.getWorldQuaternion(new three.Quaternion()).invert().multiply(world)
-    );
-    return;
-  }
   // Restore before every mixer evaluation: constant tracks may otherwise skip
   // writing their cached pose after an external finger override.
-  const data = this._tokenAnimationData.get(token);
-  for (const pose of data?.weaponGrip || []) {
+  for (const pose of state.grip?.pose || []) {
     pose.source.copy(pose.bone.quaternion);
     pose.bone.quaternion.copy(pose.grip);
     pose.applied = true;
   }
+  if (state.style === 'bow') {
+    this._applyBowFacing(token);
+    return;
+  }
+  const data = this._tokenAnimationData.get(token);
   const key = data?.current;
   if (state.weapon.userData.edgeRoll?.[key])
     applyBladeEdge(state.weapon, key, data.actions[key].time, data.clips[key]);
@@ -236,16 +289,30 @@ async function refreshTokenWeapon(token, character = null) {
   state.pending = (async () => {
     if (style === 'bow') {
       const hand = mesh.getObjectByName('mixamorigLeftHand');
-      if (!hand?.isBone) throw new Error('This character cannot hold the bow');
+      const hips = mesh.getObjectByName('mixamorigHips');
+      const shoulder = mesh.getObjectByName('mixamorigLeftArm');
+      if (!hand?.isBone || !hips?.isBone || !shoulder?.isBone)
+        throw new Error('This character cannot hold the bow');
       const three = await this._getThree();
       if (this._weaponVisuals.get(token) !== state || token.__threeMesh !== mesh) return false;
+      const grip = await prepareWeaponGrip(this, token, hand, three);
+      if (this._weaponVisuals.get(token) !== state || token.__threeMesh !== mesh) return false;
       const size = this.gameManager.spatial.tileWorldSize * this._getTokenSizeMultiplier(token);
-      const bow = makeBow(size);
       const scale = hand.getWorldScale(new three.Vector3()).y;
       if (!(scale > 0)) throw new Error('Invalid bow grip scale');
+      const socket = grip?.socket;
+      const bow = makeBow(
+        size,
+        socket && { radius: socket.radius * scale, span: socket.span * scale }
+      );
       bow.scale.setScalar(1 / scale);
+      bow.position.copy(socket?.position ?? handGripFrame(hand, three).position);
       bow.userData.weaponVisual = 'bow';
       hand.add(bow);
+      state.grip = grip;
+      if (grip) state.bowWrist = { source: new three.Quaternion(), applied: false };
+      state.bowHips = hips;
+      state.bowShoulder = shoulder;
       state.three = three;
       state.weapon = bow;
       this._applyWeaponGrip(token);
@@ -258,12 +325,12 @@ async function refreshTokenWeapon(token, character = null) {
     ]);
     if (!three) throw new Error('Weapon appearances require Three.js');
     if (this._weaponVisuals.get(token) !== state || token.__threeMesh !== mesh) return false;
-    await this._prepareWeaponGrip(token, three);
-    if (this._weaponVisuals.get(token) !== state || token.__threeMesh !== mesh) return false;
     const hand = mesh.getObjectByName('mixamorigRightHand');
     if (!hand?.isBone) throw new Error('This character rig cannot attach an equipped weapon');
+    const gripPose = await prepareWeaponGrip(this, token, hand, three);
+    if (this._weaponVisuals.get(token) !== state || token.__threeMesh !== mesh) return false;
     mesh.updateMatrixWorld(true);
-    const socket = data.weaponGripSocket;
+    const { socket } = gripPose;
     const handScale = hand.getWorldScale(new three.Vector3()).y;
     const bounds = new three.Box3().setFromObject(template);
     const height = bounds.max.y - bounds.min.y;
@@ -319,6 +386,7 @@ async function refreshTokenWeapon(token, character = null) {
       .negate();
     weapon.add(model);
     hand.add(weapon);
+    state.grip = gripPose;
     state.weapon = weapon;
     this._applyWeaponGrip(token);
     return true;
@@ -340,9 +408,9 @@ function releaseTokenWeapon(token) {
 }
 
 export function installWeaponVisualMethods(prototype) {
-  prototype._prepareWeaponGrip = _prepareWeaponGrip;
   prototype._prepareHeavyEdge = _prepareHeavyEdge;
   prototype._restoreWeaponGrip = _restoreWeaponGrip;
+  prototype._applyBowFacing = _applyBowFacing;
   prototype._applyWeaponGrip = _applyWeaponGrip;
   prototype._loadWeaponTemplate = _loadWeaponTemplate;
   prototype.refreshTokenWeapon = refreshTokenWeapon;

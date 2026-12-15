@@ -2,6 +2,7 @@ import TargetingOverlay from '../../scene/targeting/TargetingOverlay.js';
 import { escapeHtml as escape } from '../characters/escapeHtml.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { areaPlacement, facingDirection } from '../../rules/targeting/geometry.js';
+import { previewTargetingFacing } from '../../coordinators/TargetingBoard.js';
 
 export default class PlayerTargetingController {
   constructor({ gameManager, getState }) {
@@ -305,6 +306,15 @@ export default class PlayerTargetingController {
     const actor = state.publicScene.actors.find(({ id }) => id === active.token.id);
     if (!actor) throw new Error('The active targeting observer is no longer available');
     const origin = world.toCampaignPosition(actor.mapId, actor.pose.world);
+    this.facingToken = active.token;
+    const aimPoint = active.direction
+      ? {
+          x: origin.x + active.direction.x,
+          y: origin.y,
+          z: origin.z + active.direction.z,
+        }
+      : active.origin;
+    previewTargetingFacing(gm, active.token, active.targets, active.placed ? aimPoint : null);
     if (active.profile.rangeFeet > 0)
       this.overlay.range(
         active.action.spellEffectId ? active.action.effectOrigin : origin,
@@ -353,6 +363,8 @@ export default class PlayerTargetingController {
   }
 
   finish() {
+    if (this.facingToken) this.gameManager.token3DAdapter?.previewCombatFacing?.(this.facingToken);
+    this.facingToken = null;
     this.active = null;
     this.root.hidden = true;
     this.overlay?.clear();

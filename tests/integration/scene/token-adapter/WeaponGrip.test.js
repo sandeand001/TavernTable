@@ -76,6 +76,7 @@ test.each([
   ['knight', 'sword'],
   ['mutant', 'axe'],
   ['female-archer', 'dagger'],
+  ['female-archer', 'bow'],
   ['mannequin', 'sword'],
   ['armored-knight', 'axe'],
   ['monk', 'dagger'],
@@ -84,20 +85,22 @@ test.each([
   async (type, style) => {
     const f = await createHumanoidFixture({ type, height: 0, animationKeys: ['idle'] });
     fixtures.push(f);
-    const open = { right: fingerReach(f.mesh, 'Right'), left: fingerReach(f.mesh, 'Left') };
-    expect(open.right).not.toBeNull();
+    const [side, free] = style === 'bow' ? ['Left', 'Right'] : ['Right', 'Left'];
+    const open = fingerReach(f.mesh, side);
+    const offHand = fingerReach(f.mesh, free);
+    expect(open).not.toBeNull();
     const world = { ...f.token.world };
     f.token.publicWeaponVisual = style;
     await f.adapter.refreshTokenWeapon(f.token);
     for (let frame = 0; frame < 30; frame++) stepHumanoid(f);
-    expect(fingerReach(f.mesh, 'Right')).toBeLessThan(open.right);
-    if (open.left !== null) expect(fingerReach(f.mesh, 'Left')).toBeCloseTo(open.left, 2);
+    expect(fingerReach(f.mesh, side)).toBeLessThan(open);
+    if (offHand !== null) expect(fingerReach(f.mesh, free)).toBeCloseTo(offHand, 2);
     expect(f.token.world).toEqual(world);
 
     f.token.publicWeaponVisual = null;
     await f.adapter.refreshTokenWeapon(f.token);
     for (let frame = 0; frame < 30; frame++) stepHumanoid(f);
-    expect(fingerReach(f.mesh, 'Right')).toBeCloseTo(open.right, 2);
+    expect(fingerReach(f.mesh, side)).toBeCloseTo(open, 2);
     expect(f.mesh.getObjectByName('EquippedWeapon')).toBeUndefined();
   }
 );

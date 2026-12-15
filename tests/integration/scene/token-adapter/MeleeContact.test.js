@@ -391,14 +391,17 @@ test.each([
 );
 
 test.each([
-  ['combat-ranged-bow', 'bow', 'arrow', 'hit'],
-  ['combat-ranged-bow', 'bow', 'arrow', 'miss'],
-  ['combat-ranged-throw', 'dagger', 'thrown', 'hit'],
-  ['action-cast-quick', null, 'bolt', 'hit'],
-  ['combat-cast-double', null, 'bolt', 'miss'],
+  ['combat-ranged-bow', 'bow', 'arrow', 'hit', {}],
+  ['combat-ranged-bow', 'bow', 'arrow', 'miss', {}],
+  ['combat-ranged-throw', 'dagger', 'thrown', 'hit', { projectileWeapon: 'dagger' }],
+  ['combat-ranged-throw', 'handaxe', 'thrown', 'hit', { projectileWeapon: 'handaxe' }],
+  ['combat-ranged-throw', 'handaxe', 'thrown', 'miss', { projectileWeapon: 'handaxe' }],
+  ['combat-ranged-throw', null, 'thrown', 'hit', { projectileWeapon: 'javelin' }],
+  ['action-cast-quick', null, 'bolt', 'hit', { damageType: 'fire' }],
+  ['combat-cast-double', null, 'bolt', 'miss', { damageType: 'cold' }],
 ])(
   '%s with %s renders a %s for a finalized %s without moving either actor',
-  async (id, style, projectile, result) => {
+  async (id, style, projectile, result, visual) => {
     const f = await pair('knight', style);
     f.target.world.x = 8.5;
     f.target.gridX = 8;
@@ -412,6 +415,7 @@ test.each([
       mapId: 'map-main',
       facingAngle: f.target.facingAngle,
       projectile,
+      ...visual,
     };
     await f.adapter.playTokenAction(f.token, id, {
       approved: true,
@@ -421,12 +425,95 @@ test.each([
     });
     const { combatPlacement: plan } = f.adapter._getManualAnimationState(f.token);
     const { prop } = plan.delivery;
+    if (visual.projectileWeapon === 'handaxe')
+      expect(prop.getObjectByName('Axe_Bronze')).toBeDefined();
+    if (visual.damageType === 'fire')
+      expect(prop.material.color.r).toBeGreaterThan(prop.material.color.b);
+    if (visual.damageType === 'cold')
+      expect(prop.material.color.b).toBeGreaterThan(prop.material.color.r);
     let launched = false;
     let reacted = false;
+    let firstRotation;
+    let rotationChange = 0;
+    let releaseChecked = false;
+    const { releaseTime } = getManualAction(id).strike;
+    const action = f.data.actions[plan.key];
+    const handaxe = visual.projectileWeapon === 'handaxe';
+    const travel = plan.delivery
+      .position(plan.impactTime)
+      .sub(plan.delivery.position(releaseTime))
+      .normalize();
+    const tumbleAxis = new three.Vector3(0, 1, 0).cross(travel).normalize();
+    let previousShaft;
+    let forwardTumble = Infinity;
+    let impactPosition;
+    let impactRotation;
+    let edgeGap;
+    let postImpactTravel = 0;
+    let lastVisible = 0;
+    let flyingAfterImpact = true;
     for (let frame = 0; plan.playing && frame < 480; frame++) {
-      stepHumanoid(f, 1 / 120);
+      stepHumanoid(f, frame % 2 ? 1 / 80 : 1 / 120);
       launched ||= !!prop.parent && prop.position.x > start.x + 0.6;
       reacted ||= f.targetData.current.startsWith('combatHitReaction');
+      if (prop.parent && action.time >= releaseTime && action.time < plan.impactTime) {
+        firstRotation ??= prop.quaternion.clone();
+        rotationChange = Math.max(rotationChange, prop.quaternion.angleTo(firstRotation));
+        if (handaxe) {
+          const shaft = new three.Vector3(0, 1, 0).applyQuaternion(prop.quaternion);
+          if (previousShaft)
+            forwardTumble = Math.min(forwardTumble, previousShaft.cross(shaft).dot(tumbleAxis));
+          previousShaft = shaft;
+        }
+        if (id === 'action-cast-quick' && !releaseChecked) {
+          const hand = f.mesh
+            .getObjectByName('mixamorigLeftHand')
+            .getWorldPosition(new three.Vector3());
+          expect(prop.position.distanceTo(hand)).toBeLessThan(0.005);
+          releaseChecked = true;
+        }
+      }
+      if (handaxe && prop.parent && plan.impacted) {
+        if (!impactPosition) {
+          impactPosition = prop.position.clone();
+          impactRotation = prop.quaternion.clone();
+          if (result === 'hit') {
+            const edge = bladeVertices(prop).map(({ local, mesh }) => mesh.localToWorld(local));
+            edgeGap = measureBodyContact(edge, f.target.__threeMesh).gap;
+          }
+        } else if (result === 'hit') {
+          expect(prop.position.distanceTo(impactPosition)).toBeLessThan(1e-6);
+          expect(prop.quaternion.angleTo(impactRotation)).toBeLessThan(1e-6);
+        } else {
+          const distance = prop.position.clone().sub(impactPosition).dot(travel);
+          flyingAfterImpact &&= distance > postImpactTravel;
+          postImpactTravel = distance;
+        }
+        lastVisible = action.time;
+      }
+    }
+    if (id === 'action-cast-quick') expect(releaseChecked).toBe(true);
+    if (handaxe) {
+      if (result === 'hit') expect(edgeGap).toBeLessThan(0.02);
+      expect(rotationChange).toBeGreaterThan(Math.PI / 2);
+      expect(forwardTumble).toBeGreaterThan(0);
+      expect(lastVisible - plan.impactTime).toBeGreaterThan(0.06);
+      expect(lastVisible - plan.impactTime).toBeLessThan(0.25);
+      if (result === 'miss') {
+        expect(flyingAfterImpact).toBe(true);
+        expect(postImpactTravel).toBeGreaterThan(0.25);
+        expect(plan.defence.kind).toMatch(/^sway/);
+      }
+    }
+    if (visual.projectileWeapon === 'javelin') {
+      const direction = plan.delivery
+        .position(plan.impactTime)
+        .sub(plan.delivery.position(releaseTime))
+        .normalize();
+      expect(
+        new three.Vector3(0, 1, 0).applyQuaternion(firstRotation).dot(direction)
+      ).toBeGreaterThan(0.999);
+      expect(rotationChange).toBeLessThan(1e-6);
     }
     expect(launched).toBe(true);
     expect(plan.impacted).toBe(true);

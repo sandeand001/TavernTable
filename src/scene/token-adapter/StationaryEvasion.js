@@ -339,7 +339,9 @@ export async function stationaryEvasionOptions(adapter, plan, definition, three)
   const sways = [Math.PI / 4, Math.PI * 0.3].flatMap((angle) =>
     turn
       ? [sway(turn, 0.55, angle), sway(turn * 0.24, 1, angle), sway(0, 1, angle)]
-      : [sway(0, 1, angle), sway(1, 0.55, angle), sway(-1, 0.55, angle)]
+      : plan.contact.projectile === 'thrown'
+        ? [sway(1, 0.55, angle), sway(-1, 0.55, angle), sway(0, 1, angle)]
+        : [sway(0, 1, angle), sway(1, 0.55, angle), sway(-1, 0.55, angle)]
   );
   const backSway = sways.find((choice) => choice.kind === 'sway-back');
   let loadLegs;

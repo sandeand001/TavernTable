@@ -62,7 +62,7 @@ export const COMBAT_STANCES = Object.freeze({
     holdAt: 'end',
   },
   magic: stanceClip('combatMagicIdle', UAL1_STANCES, 'Idle_Loop'),
-  ranged: stanceClip('combatRangedIdle', UAL2_STANCES, 'Bow_Aim_Neutral'),
+  ranged: stanceClip('combatRangedIdle', UAL1_STANCES, 'Sword_Idle'),
   shield: stanceClip('combatShieldIdle', UAL2_STANCES, 'Idle_Shield_Loop'),
 });
 
@@ -354,19 +354,48 @@ const PROJECTILE_ACTIONS = [
     0.97,
     1,
   ],
-  ['action-cast-quick', 'actionCastQuick', UAL1_SPELLCASTS, 'Cast_Simple', 'bolt', 0.85, 1.26, 1],
+  [
+    'action-cast-quick',
+    'actionCastQuick',
+    UAL1_SPELLCASTS,
+    'Cast_Simple',
+    'bolt',
+    0.85,
+    1.26,
+    1,
+    'Left',
+  ],
   ['combat-cast-double', 'combatCastDouble', UAL1_SPELLCASTS, 'Cast_Double', 'bolt', 0.88, 1.33, 1],
-].map(([id, key, path, source, projectile, releaseTime, impactTime, timeScale]) => ({
-  id,
-  group: 'actions',
-  hidden: id !== 'action-cast-quick',
-  label: id === 'action-cast-quick' ? 'Quick Spell' : source.replaceAll('_', ' '),
-  description: 'Present the authored preparation, release and recovery.',
-  animation: combatClip(key, path, source),
-  strike: { projectile, releaseTime, impactTime, evasion: 'upper', defence: COMBAT_EVASION.id },
-  playback: { ...VISUAL_PLAYBACK, timeScale },
-  revertTo: 'idle',
-}));
+].map(
+  ([
+    id,
+    key,
+    path,
+    source,
+    projectile,
+    releaseTime,
+    impactTime,
+    timeScale,
+    releaseHand = 'Right',
+  ]) => ({
+    id,
+    group: 'actions',
+    hidden: id !== 'action-cast-quick',
+    label: id === 'action-cast-quick' ? 'Quick Spell' : source.replaceAll('_', ' '),
+    description: 'Present the authored preparation, release and recovery.',
+    animation: combatClip(key, path, source),
+    strike: {
+      projectile,
+      releaseHand,
+      releaseTime,
+      impactTime,
+      evasion: 'upper',
+      defence: COMBAT_EVASION.id,
+    },
+    playback: { ...VISUAL_PLAYBACK, timeScale },
+    revertTo: 'idle',
+  })
+);
 
 const SHOVE_ACTIONS = [false, true].map((armed) => ({
   id: armed ? 'action-shove-braced' : 'action-shove-attempt',

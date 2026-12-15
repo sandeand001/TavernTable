@@ -145,7 +145,7 @@ Saved dagger history also confirmed repeated unintended **thrown** attacks,
 which used the generic pistol/ranged placeholder. Mode choice now follows
 configured preference across all viable candidates, rather than the first
 distant candidate. Nearby dagger attacks default to melee; explicit throwing
-remains selectable, with dedicated throw/projectile presentation still pending.
+remains selectable and uses the dedicated thrown-weapon presentation.
 
 Validation includes complete-cycle guard boundaries, raised anticipation,
 substantial hand travel and recovery; six actual-rig shaft-volume/contact
@@ -677,10 +677,20 @@ pools and all weapon requirements and damage remain unchanged. A genuine
 two-handed heavy animation is still pending.
 
 Single-target archery, throws and ranged spell attacks carry the same kept-roll
-result through the presentation. Their visible projectile flight is checked
-for supported misses; touch spells use measured limb contact against the
-adjacent target. Saving throws and multi-target or multi-projectile sequences
-retain their authored cast visuals without inventing a paired attack outcome.
+result through the presentation. Selecting or switching targets turns the
+caster or attacker on the board without saving a new facing. The bow is
+lowered in guard and follows the rendered actor rather than its saved
+direction. Its handle is seated in the left hand using the authored archery
+grasp. Thrown gear uses its own projectile: handaxes and hammers tumble
+forward, while javelins and other shaft weapons fly point-first. A handaxe
+stops briefly at its cutting edge on contact and continues past the target
+on a clean miss. Checked Dexterity misses can produce an in-place sway;
+a natural 1 remains a whiff. Ranged spell bolts begin at the casting hand and
+use the color of a known damage type, with a neutral color when no single
+type is known.
+Touch spells use measured limb contact against the adjacent target. Saving
+throws and multi-target or multi-projectile sequences retain their authored
+cast visuals without inventing a paired attack outcome.
 All 68 cataloged UAL-03 combat sources have runtime test routes. The separate
 Combat practice and Combat poses menus expose draw/stow, aim changes,
 sustained-fire drills, source combos and dashes, bounded cast holds, additional
