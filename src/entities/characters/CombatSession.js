@@ -22,6 +22,17 @@ import { sizeEffectMultiplier } from '../../rules/targeting/size.js';
 import { combatVisualForUse, supportsPairedAttack } from './combat/ActionVisuals.js';
 import { effectiveArmorClass, resolveMeleeAttack } from './combat/AttackResolution.js';
 import {
+  attackDamagePart,
+  attackDamageWasRolled,
+  availableAttackDamage,
+  isConfirmedHit,
+  MAX_QUEUED_ATTACKS,
+  newAttackSeriesMarker,
+  queuedAttacks,
+  releasedAttacks,
+} from './combat/AttackSeries.js';
+import { hitDamageView, isManualBonusDamage } from './combat/HitDamage.js';
+import {
   cancelBladeDefenceFor,
   defensiveActions,
   defensiveChoices,
@@ -202,7 +213,9 @@ export default class CombatSession {
     if (!this.activeToken) throw new Error('No turn is active');
     this._assertSettled();
     return this._advanceTurn(this.activeToken, 'end', this.turn, (session) => {
+      const released = session._releaseAttackSeries(session.activeToken);
       session.activeToken = null;
+      return released;
     });
   }
 
@@ -218,8 +231,9 @@ export default class CombatSession {
         this.library.get(effect.characterId).concentration === effect.concentrationSpellId
     );
     const apply = (_, session = this) => {
-      advance(session);
+      const result = advance(session);
       advanceTargetingEffects(session, token, phase);
+      return result;
     };
     const npcTurnReset =
       phase === 'start' &&
@@ -229,9 +243,9 @@ export default class CombatSession {
           (entry) => entry.reset === 'turn' && entry.id.startsWith('npc:') && entry.used > 0
         );
     if (!expiredConcentration && !npcTurnReset) {
-      apply();
+      const result = apply();
       this._publish();
-      return;
+      return result;
     }
     const ticket = Object.freeze({
       token,
@@ -257,10 +271,12 @@ export default class CombatSession {
 
   endCombat() {
     this._assertSettled();
+    const released = this._releaseAttackSeries(this.activeToken);
     this.active = false;
     this.activeToken = null;
     this.states.clear();
     this._publish();
+    return released;
   }
 
   status(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
@@ -280,6 +296,7 @@ export default class CombatSession {
       bonusActions: state.bonusActions,
       reactions: state.reactions,
       attacksRemaining: state.attacksRemaining,
+      queuedAttacks: queuedAttacks(this, token).length,
       attacksAvailable:
         isTurn && !this.library.rules.cannotTakeActions(character)
           ? state.attacksRemaining +
@@ -343,6 +360,37 @@ export default class CombatSession {
     };
   }
 
+  attackDamage(token) {
+    return availableAttackDamage(this, token);
+  }
+
+  hitDamage(token) {
+    return hitDamageView(this, token);
+  }
+
+  hasHitDamage(token) {
+    return releasedAttacks(this, token).attacked.some(
+      (entry) => !entry.undone && isConfirmedHit(entry)
+    );
+  }
+
+  bonusDamageRequest(token, sequence, bonus) {
+    const hit = this.historyEntry(token, sequence);
+    if (hit.attackSeries?.tokenId !== token.id || hit.undone || !isConfirmedHit(hit))
+      throw new Error('Add extra damage only to a confirmed hit');
+    if (!isManualBonusDamage(bonus)) throw new Error('Enter an effect name and valid damage dice');
+    return { label: bonus.label.trim(), expression: bonus.expression.trim() };
+  }
+
+  attackDamageRequest(token, sequence, part) {
+    const entry = this.historyEntry(token, sequence);
+    const roll =
+      entry.attackSeries?.tokenId === token.id && !entry.undone && attackDamagePart(entry, part);
+    if (!roll || attackDamageWasRolled(this.histories.get(entry.characterId), entry, part))
+      throw new Error('No damage roll is available for this confirmed hit');
+    return roll;
+  }
+
   captureRoll(token) {
     if (this.active && this.library.isSaving)
       throw new Error('Finish saving character changes before rolling');
@@ -369,6 +417,7 @@ export default class CombatSession {
             'rollText',
             'parentSequence',
             'parentPart',
+            'bonusDamage',
             'rollResult',
           ].includes(key)
       ) ||
@@ -376,6 +425,11 @@ export default class CombatSession {
         (key) => typeof roll[key] !== 'string' || !roll[key].length || roll[key].length > 10000
       ) ||
       (roll.parentSequence !== undefined && typeof roll.parentSequence !== 'string') ||
+      (roll.bonusDamage !== undefined &&
+        (roll.bonusDamage !== true ||
+          !roll.parentSequence ||
+          roll.parentPart !== undefined ||
+          !isManualBonusDamage({ label: roll.label, expression: roll.expression }))) ||
       (roll.parentPart !== undefined &&
         (!Number.isInteger(roll.parentPart) || roll.parentPart < 0 || !roll.parentSequence))
     ) {
@@ -390,11 +444,17 @@ export default class CombatSession {
     if (roll.parentSequence && !parent) {
       throw new Error('The original use is no longer in this character history');
     }
-    if (
-      roll.parentPart !== undefined &&
-      (parent?.type !== 'use' || parent.followups[roll.parentPart]?.expression !== roll.expression)
-    )
-      throw new Error('The original follow-up roll is no longer available');
+    if (roll.bonusDamage && (parent.undone || !isConfirmedHit(parent)))
+      throw new Error('That confirmed hit is no longer available for extra damage');
+    if (roll.parentPart !== undefined) {
+      const request = parent?.attackSeries
+        ? !parent.undone &&
+          !attackDamageWasRolled(entries, parent, roll.parentPart) &&
+          attackDamagePart(parent, roll.parentPart)
+        : parent?.type === 'use' && parent.followups[roll.parentPart];
+      if (!request || request.expression !== roll.expression)
+        throw new Error('The original follow-up roll is no longer available');
+    }
     const entry = {
       ...roll,
       characterId: scope.characterId,
@@ -566,14 +626,17 @@ export default class CombatSession {
     rollText = '',
     rollResult = null,
     targetingSelection = null,
-    targetRolls = []
+    targetRolls = [],
+    { queueAttack = false } = {}
   ) {
     if (!this.isActionPending(ticket))
       throw new Error('This action reservation is no longer active');
     if (this.isActionCommitting(ticket)) throw new Error('This use is already being saved');
     if (this.library.isSaving)
       return this.persistenceRequests.enqueue(ticket.token, () =>
-        this.commitAction(ticket, rollText, rollResult, targetingSelection, targetRolls)
+        this.commitAction(ticket, rollText, rollResult, targetingSelection, targetRolls, {
+          queueAttack,
+        })
       );
     let managed = false;
     try {
@@ -707,6 +770,16 @@ export default class CombatSession {
           }
         }
         if (visual) result.visual = visual;
+        if (
+          session.activeToken === ticket.token &&
+          action.roll?.attack === true &&
+          action.cost !== 'reaction' &&
+          (queuedAttacks(session, ticket.token).length ||
+            (queueAttack && selected && !selected.manual && selected.targets.length > 0))
+        ) {
+          result.attackSeries = newAttackSeriesMarker(ticket.token);
+          result.visualDeferred = true;
+        }
         session.effects = session.effects.filter((effect) => !replaces(effect));
         if (action.kind === 'spell-effect') {
           session.effects = session.effects.map((effect) => {
@@ -727,8 +800,12 @@ export default class CombatSession {
                 };
           });
         } else if (plannedEffect) session.effects = [...session.effects, plannedEffect];
-        if (action.defenceFor)
+        if (action.defenceFor) {
+          const pending = pendingBladeDefence(session);
           result.attackResponse = finalizeBladeDefence(session, ticket.token, action);
+          if (pending.attackSeries && !pending.attackSeries.releasedBy)
+            result.visualDeferred = true;
+        }
         if (!session.histories.has(character.id)) session.histories.set(character.id, []);
         session.histories.get(character.id).unshift(result);
         state.recent.unshift(result);
@@ -949,6 +1026,34 @@ export default class CombatSession {
     this._publish();
   }
 
+  finishAttackSeries(token) {
+    this._assertSettled();
+    const released = this._releaseAttackSeries(token);
+    if (!released.length) throw new Error('There are no queued attacks for this creature');
+    this._publish();
+    return released;
+  }
+
+  _releaseAttackSeries(token) {
+    const queue = queuedAttacks(this, token);
+    if (!queue.length) return [];
+    const releasedBy = queue.at(-1).sequence;
+    const updates = new Map(
+      queue.map((entry) => [
+        entry.sequence,
+        { ...entry, attackSeries: { ...entry.attackSeries, releasedBy } },
+      ])
+    );
+    const released = (entry) => updates.get(entry.sequence) ?? entry;
+    this.histories.set(
+      token.characterSheetId,
+      this.histories.get(token.characterSheetId).map(released)
+    );
+    const state = this._state(token);
+    state.recent = state.recent.map(released);
+    return [...updates.values()];
+  }
+
   adjustEconomy(token, values) {
     this._assertSettled();
     this._character(token);
@@ -1071,6 +1176,8 @@ export default class CombatSession {
     if (action.cost === 'reaction') return state.reactions > 0;
     if (action.cost === 'free') return !action.ownTurnOnly || this.activeToken === token;
     if (this.activeToken !== token) return false;
+    if (action.roll?.attack && queuedAttacks(this, token).length >= MAX_QUEUED_ATTACKS)
+      return false;
     if (action.cost === 'attack') return state.attacksRemaining > 0 || state.actions > 0;
     if (action.cost === 'action')
       return (

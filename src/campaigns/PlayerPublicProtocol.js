@@ -7,6 +7,8 @@ import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js'
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import { isAttackResponse, isCombatVisual } from '../entities/characters/combat/ActionVisuals.js';
+import { MAX_QUEUED_ATTACKS } from '../entities/characters/combat/AttackSeries.js';
+import { isManualBonusDamage } from '../entities/characters/combat/HitDamage.js';
 import { isWeaponVisual } from '../config/WeaponVisualCatalog.js';
 import { isDefenceRequest } from '../entities/characters/combat/DefensiveDecisions.js';
 import { COMBAT_STANCES, getManualAction } from '../config/HumanoidActionCatalog.js';
@@ -740,6 +742,14 @@ export function scopePlayerReceipt(receipt, state) {
   const responsePair =
     result.attackResponse?.visual.contact ?? result.attackResponse?.visual.defence;
   const pair = result.visual?.contact ?? result.visual?.defence;
+  if (result.attackVisuals)
+    result.attackVisuals = result.attackVisuals.filter(
+      (entry) =>
+        maps.has(entry.placement.mapId) &&
+        state.publicScene.actors.some((actor) => actor.id === entry.tokenId) &&
+        (!entry.resolution ||
+          state.publicScene.actors.some((actor) => actor.id === entry.resolution.targetId))
+    );
   if (
     result.attackResponse &&
     (!state.publicScene.actors.some((actor) => actor.id === result.attackResponse.tokenId) ||
@@ -795,11 +805,32 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
       'from',
       'visual',
       'attackResponse',
+      'visualDeferred',
+      'attackVisuals',
     ]) ||
     !PLAYER_COMMAND_KINDS.includes(receipt.kind) ||
     !id(receipt.tokenId)
   )
     invalid('The public command receipt contains unsupported or private data');
+  if (
+    receipt.visualDeferred !== undefined &&
+    (receipt.kind !== 'action.use' || receipt.visualDeferred !== true || receipt.rerollRequired)
+  )
+    invalid('Only a committed attack or defence can defer its visual');
+  if (receipt.kind === 'attack.finish' || receipt.attackVisuals !== undefined) {
+    if (
+      !['attack.finish', 'turn.end'].includes(receipt.kind) ||
+      !Array.isArray(receipt.attackVisuals) ||
+      receipt.attackVisuals.length > MAX_QUEUED_ATTACKS ||
+      new Set(receipt.attackVisuals.map((entry) => entry?.commandId)).size !==
+        receipt.attackVisuals.length ||
+      receipt.attackVisuals.some(
+        (entry) => entry?.tokenId !== receipt.tokenId || entry.attackSeries !== true
+      )
+    )
+      invalid('The finished attack sequence has invalid presentations');
+    for (const entry of receipt.attackVisuals) validatePlayerVisual(entry, maps);
+  }
   if (receipt.budget) validateBudget(receipt.budget);
   if (receipt.visual !== undefined) {
     if (
@@ -920,11 +951,25 @@ export function validatePlayerVisual(entry, maps = null) {
       'resolution',
       'placement',
       'from',
+      'attackSeries',
+      'combo',
     ]) ||
     entry.kind !== 'emote' ||
     typeof entry.commandId !== 'string' ||
     !/^[a-zA-Z0-9_-]{8,100}$/.test(entry.commandId) ||
     !id(entry.tokenId) ||
+    (entry.attackSeries !== undefined &&
+      (entry.attackSeries !== true ||
+        entry.from !== undefined ||
+        entry.resolution?.result === 'pending')) ||
+    (entry.combo !== undefined &&
+      (!entry.attackSeries ||
+        !only(entry.combo, ['batch', 'index', 'size']) ||
+        !id(entry.combo.batch) ||
+        !revision(entry.combo.index) ||
+        !revision(entry.combo.size) ||
+        entry.combo.size > MAX_QUEUED_ATTACKS ||
+        entry.combo.index >= entry.combo.size)) ||
     !action ||
     action.id !== entry.actionId ||
     (action.animation
@@ -1411,6 +1456,9 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'canUndo',
         'armorClass',
         'movement',
+        'queuedAttacks',
+        'attackDamage',
+        'hitDamage',
       ]) ||
       !id(token.tokenId) ||
       seen.has(token.tokenId) ||
@@ -1424,6 +1472,60 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !Object.values(token.movement).every(feet)
     )
       invalid();
+    if (
+      (token.queuedAttacks !== undefined &&
+        (!revision(token.queuedAttacks) || token.queuedAttacks > MAX_QUEUED_ATTACKS)) ||
+      (token.attackDamage !== undefined &&
+        (!Array.isArray(token.attackDamage) ||
+          token.attackDamage.length > MAX_QUEUED_ATTACKS * 30 ||
+          new Set(token.attackDamage.map((roll) => `${roll?.sequence}:${roll?.part}`)).size !==
+            token.attackDamage.length ||
+          token.attackDamage.some(
+            (roll) =>
+              !only(roll, ['sequence', 'part', 'expression', 'label']) ||
+              !id(roll.sequence) ||
+              !revision(roll.part) ||
+              roll.part >= 30 ||
+              typeof roll.expression !== 'string' ||
+              !/^[\d+\-dD\s]{1,160}$/.test(roll.expression) ||
+              typeof roll.label !== 'string' ||
+              !roll.label ||
+              roll.label.length > 10000
+          )))
+    )
+      invalid('The owned attack sequence has invalid damage options');
+    if (
+      token.hitDamage !== undefined &&
+      (!Array.isArray(token.hitDamage) ||
+        token.hitDamage.length > MAX_QUEUED_ATTACKS ||
+        token.hitDamage.some(
+          (hit) =>
+            !only(hit, ['sequence', 'label', 'parts', 'bonuses', 'rolled']) ||
+            !id(hit.sequence) ||
+            typeof hit.label !== 'string' ||
+            hit.label.length > 10000 ||
+            !Array.isArray(hit.parts) ||
+            hit.parts.length > 30 ||
+            hit.parts.some(
+              (part) =>
+                !only(part, ['part', 'label', 'expression']) ||
+                !revision(part.part) ||
+                part.part >= 30 ||
+                typeof part.label !== 'string' ||
+                typeof part.expression !== 'string'
+            ) ||
+            !Array.isArray(hit.bonuses) ||
+            hit.bonuses.some((bonus) => !isManualBonusDamage(bonus)) ||
+            !Array.isArray(hit.rolled) ||
+            hit.rolled.some(
+              (roll) =>
+                !only(roll, ['label', 'text']) ||
+                typeof roll.label !== 'string' ||
+                typeof roll.text !== 'string'
+            )
+        ))
+    )
+      invalid('The confirmed-hit damage presentation is invalid');
     for (const availability of Object.values(token.availability)) {
       if (
         !only(availability, ['allowed', 'code', 'reason', 'costFeet', 'visible']) ||

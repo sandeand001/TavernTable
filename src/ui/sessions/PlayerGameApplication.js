@@ -14,6 +14,7 @@ import { isCloudWorldCommandReceipt } from '../../campaigns/CloudProtocol.js';
 import AuthoritativeDiceReplay from '../../systems/dice/AuthoritativeDiceReplay.js';
 import CampaignTraversalPopup from '../campaigns/CampaignTraversalPopup.js';
 import { samePlacement } from '../../scene/token-adapter/SavedPlacements.js';
+import { playAttackVisuals } from '../../scene/token-adapter/AttackCombination.js';
 import { getCharacterDefinition } from '../../config/CharacterCatalog.js';
 import { readDice3DPreference, dicePreferenceParticipant } from '../../config/DicePreferences.js';
 import DefencePrompt from '../characters/DefencePrompt.js';
@@ -455,13 +456,11 @@ export default class PlayerGameApplication {
           )
         );
         if (ownIndex >= 0) result.movementPresentation = movementResults[ownIndex];
-        for (const entry of result.sharedVisuals || []) {
-          if (this.destroyed || this.accessEnded || version !== this.selectionVersion) break;
-          await this.gameManager.token3DAdapter.playApprovedVisual(
-            this.gameManager.placedTokens.find((token) => token.id === entry.tokenId),
-            entry
-          );
-        }
+        await playAttackVisuals(this.gameManager, result.sharedVisuals ?? [], (entry, flow) =>
+          this.destroyed || this.accessEnded || version !== this.selectionVersion
+            ? { completed: false, reason: 'presentation-replaced' }
+            : this._playSharedVisual(entry, flow)
+        );
         for (const entry of result.sharedDice || []) {
           if (this.destroyed || this.accessEnded || version !== this.selectionVersion) break;
           if (entry.commandId === this.commands.lastRequest?.command.commandId) continue;
@@ -530,11 +529,12 @@ export default class PlayerGameApplication {
         }
       : null;
     const visualTokenId = receipt.receipt.attackResponse?.tokenId ?? command.tokenId;
-    const visual =
-      receipt.receipt.attackResponse?.visual ??
-      (receipt.receipt.kind === 'emote'
-        ? { actionId: receipt.receipt.actionId, animationKey: receipt.receipt.animationKey }
-        : receipt.receipt.visual);
+    const visual = receipt.receipt.visualDeferred
+      ? null
+      : (receipt.receipt.attackResponse?.visual ??
+        (receipt.receipt.kind === 'emote'
+          ? { actionId: receipt.receipt.actionId, animationKey: receipt.receipt.animationKey }
+          : receipt.receipt.visual));
     const alreadyRenderedVisual =
       this.connection.kind === 'cloud-player' &&
       visual &&
@@ -550,6 +550,21 @@ export default class PlayerGameApplication {
         value: result.presentation,
         configurable: true,
       });
+    if (receipt.receipt.attackVisuals) {
+      if (animate) {
+        await result.presentation;
+        const shared = new Set((result.sharedVisuals ?? []).map(({ commandId }) => commandId));
+        await playAttackVisuals(
+          this.gameManager,
+          receipt.receipt.attackVisuals.filter(({ commandId }) => !shared.has(commandId)),
+          (entry, flow) =>
+            this.destroyed || this.accessEnded || this.observerId !== command.observerTokenId
+              ? { completed: false, reason: 'presentation-replaced' }
+              : this._playSharedVisual(entry, flow)
+        );
+      }
+      return result;
+    }
     if (receipt.receipt.rerollRequired && !receipt.receipt.roll) {
       this.controls.status.textContent = 'The falling-damage die was cocked. Try the fall again.';
       return result;
@@ -630,6 +645,33 @@ export default class PlayerGameApplication {
     )
       return this._presentReceiptRoll(receipt, command);
     return result;
+  }
+
+  async _playSharedVisual(entry, flow) {
+    try {
+      const presented = await this.gameManager.token3DAdapter.playApprovedVisual(
+        this.gameManager.placedTokens.find(({ id }) => id === entry.tokenId),
+        entry,
+        ...(flow && Object.keys(flow).length ? [flow] : [])
+      );
+      if (
+        entry.attackSeries &&
+        presented?.completed === false &&
+        presented.reason !== 'duplicate-presentation'
+      )
+        this.controls.status.textContent =
+          'An attack animation was interrupted. The recorded result still applies.';
+      return presented;
+    } catch (error) {
+      if (!entry.attackSeries) throw error;
+      this.controls.status.textContent = `An attack was saved, but its animation failed: ${error.message}`;
+      GameErrors.rendering(error, {
+        component: 'PlayerGameApplication',
+        operation: 'attackSeriesVisual',
+        tokenId: entry.tokenId,
+      });
+      return { completed: false, reason: 'presentation-failed' };
+    }
   }
 
   async _presentReceiptRoll(receipt, command) {

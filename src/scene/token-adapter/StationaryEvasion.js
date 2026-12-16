@@ -1,5 +1,6 @@
 import { getManualAction } from '../../config/HumanoidActionCatalog.js';
-import { aimChild, chestFrame, combatArmRig, reachWithArm } from './LimbPose.js';
+import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
+import { aimChild, chestFrame, combatArmRig, reachWithLimb } from './LimbPose.js';
 import { makeWard, releaseCombatProp, seatShieldOnHand } from './CombatProps.js';
 
 const smooth = (value) => {
@@ -7,8 +8,21 @@ const smooth = (value) => {
   return t * t * (3 - 2 * t);
 };
 const hopFrames = [9, 15, 24, 33, 39]; // Load, takeoff, tuck, touchdown, absorb.
+const HOP_HEIGHTS = [0.35, 0.5, 0.6];
+const HOP_LANDING_SETTLE = 0.16;
+const halfHop = (tiles) => Math.sqrt((2 * tiles) / (32.174 / 5));
+export const QUICK_HOP_RECOVERY = halfHop(HOP_HEIGHTS[0]) + HOP_LANDING_SETTLE;
+const SWAY_RECOVERY = 0.22;
 const hopPoses = new WeakMap();
 const arms = /^mixamorig(?:Left|Right)(?:Shoulder|Arm|ForeArm|Hand)/;
+
+export function allowsActiveEvasion(attacker, target) {
+  return ![attacker, target].some((token) =>
+    getTokenConditions(token).some((condition) =>
+      ['incapacitated', 'stunned', 'restrained', 'grappled'].includes(condition)
+    )
+  );
+}
 
 export function captureBonePose(root) {
   const pose = [];
@@ -240,7 +254,7 @@ function shieldResponse(adapter, plan, definition, preview, base, hipOrigin, awa
       const [upper, forearm, wrist] = rig.left;
       const body = chestFrame(rig, three);
       const plateTravel = goal.sub(shield.getWorldPosition(new three.Vector3()));
-      reachWithArm(
+      reachWithLimb(
         upper,
         forearm,
         wrist,
@@ -270,21 +284,22 @@ export async function stationaryEvasionOptions(adapter, plan, definition, three)
   const sourcePoses = ['upper', 'low'].includes(profile)
     ? await loadHopPoses(adapter, plan, three)
     : [];
-  adapter._neutralizeRootMotion(plan.target);
-  plan.targetMesh.updateMatrixWorld(true);
-  const base = captureBonePose(plan.targetMesh);
+  if (!plan.detached) adapter._neutralizeRootMotion(plan.target);
+  const targetSample = plan.combo?.targetSample ?? plan.targetMesh;
+  targetSample.updateMatrixWorld(true);
+  const base = plan.combo?.targetPose ?? captureBonePose(plan.targetMesh);
   const preview = new three.Group();
   const model = await adapter._cloneTemplate(plan.targetData.templateRoot);
   if (!model) throw new Error('The defender cannot be sampled for stationary evasion');
-  plan.targetMesh.updateWorldMatrix(true, true);
-  plan.targetMesh.matrixWorld.decompose(preview.position, preview.quaternion, preview.scale);
+  targetSample.updateWorldMatrix(true, true);
+  targetSample.matrixWorld.decompose(preview.position, preview.quaternion, preview.scale);
   preview.add(model);
   restoreBonePose(preview, base);
   preview.updateMatrixWorld(true);
   const originalHip = preview.getObjectByName('mixamorigHips');
   if (!originalHip?.isBone) throw new Error('Stationary evasion requires a humanoid motion root');
   const hipOrigin = originalHip.getWorldPosition(new three.Vector3());
-  const liveHip = plan.targetMesh
+  const liveHip = targetSample
     .getObjectByName('mixamorigHips')
     .getWorldPosition(new three.Vector3());
   if (hipOrigin.distanceTo(liveHip) > adapter.gameManager.spatial.tileWorldSize * 0.00001)
@@ -330,13 +345,15 @@ export async function stationaryEvasionOptions(adapter, plan, definition, three)
   });
   const crosswise = plan.strikeTravel?.dot(side) ?? 0;
   const turn = Math.abs(crosswise) > tile * 0.025 ? Math.sign(crosswise) : 0;
+  const wideMiss = profile === 'whiff';
   const sway = (bias, back, angle) => ({
     kind: back >= 1 ? 'sway-back' : bias > 0 ? 'sway-left' : 'sway-right',
     direction: away.clone().multiplyScalar(back).addScaledVector(side, bias).normalize(),
     angle,
-    twist: (Math.sign(bias) || turn || 1) * (back >= 1 ? 0.25 : 0.38),
+    twist: (Math.sign(bias) || turn || 1) * (back >= 1 ? 0.25 : 0.38) * (wideMiss ? 0.65 : 1),
   });
-  const sways = [Math.PI / 4, Math.PI * 0.3].flatMap((angle) =>
+  const swayAngles = wideMiss ? [Math.PI * 0.14, Math.PI * 0.19] : [Math.PI / 4, Math.PI * 0.3];
+  const sways = swayAngles.flatMap((angle) =>
     turn
       ? [sway(turn, 0.55, angle), sway(turn * 0.24, 1, angle), sway(0, 1, angle)]
       : plan.contact.projectile === 'thrown'
@@ -345,19 +362,36 @@ export async function stationaryEvasionOptions(adapter, plan, definition, three)
   );
   const backSway = sways.find((choice) => choice.kind === 'sway-back');
   let loadLegs;
-  const hops = [0.35, 0.5, 0.6].map((height) => ({ kind: 'hop', lift: tile * height }));
+  const hops = HOP_HEIGHTS.map((height) => ({ kind: 'hop', lift: tile * height }));
   // For a nominally high cut, try a planted sway before escalating to a taller hop.
   const lowChoices =
     profile === 'upper'
       ? [hops[0], backSway, ...hops.slice(1), ...sways.filter((choice) => choice !== backSway)]
       : [...hops, ...sways];
-  const choices =
-    profile === 'whiff' ? [{ kind: 'whiff' }] : low ? lowChoices : [...sways, ...hops];
-  return choices.map((choice) => {
+  const choices = wideMiss
+    ? allowsActiveEvasion(plan.attacker, plan.target)
+      ? sways
+      : [{ kind: 'whiff' }]
+    : low
+      ? lowChoices
+      : [...sways, ...hops];
+  const linkedEntry = plan.combo?.authored && plan.combo.frame.pose;
+  const compact = (plan.combo?.authored || plan.combo?.compactRecovery) && plan.combo.keepReach;
+  return choices.flatMap((choice) => {
     const hopping = choice.kind === 'hop';
     const lift = choice.lift ?? 0;
-    const halfFlight = Math.sqrt((2 * lift) / ((32.174 * tile) / 5));
-    const anticipation = choice.kind === 'whiff' ? 0 : hopping ? halfFlight + 0.13 : 0.23;
+    const halfFlight = halfHop(lift / tile);
+    const usualLead = wideMiss ? 0.18 : 0.23;
+    const authoredLead = (definition.playback.prepareDuration ?? 0) + plan.impactTime - 0.03;
+    if (linkedEntry && hopping && halfFlight + 0.13 > authoredLead) return [];
+    const anticipation =
+      choice.kind === 'whiff'
+        ? 0
+        : hopping
+          ? halfFlight + 0.13
+          : linkedEntry
+            ? Math.min(usualLead, Math.max(0.08, authoredLead))
+            : usualLead;
     const preparation = Math.max(
       definition.playback.prepareDuration ?? 0,
       anticipation + 0.03 - plan.impactTime
@@ -366,14 +400,18 @@ export async function stationaryEvasionOptions(adapter, plan, definition, three)
     const takeoff = peak - halfFlight;
     const landing = peak + halfFlight;
     const startAt = peak - anticipation;
-    const recovery = Math.max(peak + 0.08, preparation + plan.recoveryStart);
+    const recovery = compact
+      ? peak + Math.min(0.06, Math.max(0, plan.duration - plan.impactTime - 0.13))
+      : Math.max(peak + 0.08, preparation + plan.recoveryStart);
     const settle = hopping ? landing + 0.065 : recovery;
     const endAt =
       choice.kind === 'whiff'
         ? preparation + plan.duration
         : hopping
-          ? landing + 0.16
-          : recovery + 0.22;
+          ? landing + HOP_LANDING_SETTLE
+          : compact
+            ? Math.min(recovery + SWAY_RECOVERY, preparation + plan.duration)
+            : recovery + SWAY_RECOVERY;
     const hopTimes = [startAt, takeoff - 0.05, takeoff, peak, landing, settle, endAt];
     const hopKeys = [base, ...hopBody, base];
     const weightAt = (elapsed) =>
@@ -417,24 +455,26 @@ export async function stationaryEvasionOptions(adapter, plan, definition, three)
       root.updateMatrixWorld(true);
     };
     if (!hopping && choice.kind !== 'whiff') loadLegs ??= plantedLoad(preview, away, tile, three);
-    return {
-      kind: choice.kind,
-      preparation,
-      peak,
-      settle,
-      endAt,
-      preview,
-      hipOrigin,
-      pose,
-      poseKey: (elapsed) => {
-        if (choice.kind === 'whiff') return 0;
-        if (!hopping) return weightAt(elapsed);
-        return elapsed > startAt && elapsed < endAt ? elapsed : 0;
+    return [
+      {
+        kind: choice.kind,
+        preparation,
+        peak,
+        settle,
+        endAt,
+        preview,
+        hipOrigin,
+        pose,
+        poseKey: (elapsed) => {
+          if (choice.kind === 'whiff') return 0;
+          if (!hopping) return weightAt(elapsed);
+          return elapsed > startAt && elapsed < endAt ? elapsed : 0;
+        },
+        restore: (root) => {
+          restoreBonePose(root, base);
+          root.updateMatrixWorld(true);
+        },
       },
-      restore: (root) => {
-        restoreBonePose(root, base);
-        root.updateMatrixWorld(true);
-      },
-    };
+    ];
   });
 }

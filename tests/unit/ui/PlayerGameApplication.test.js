@@ -1532,6 +1532,96 @@ test('a finalized missed attack forwards its committed defender response to nati
   }
 });
 
+test('a queued attack presents its dice first and a finished series waits for each preceding motion', async () => {
+  const { app, state, gameManager } = fixture();
+  await app.start();
+  const tokenId = state.observerTokenId;
+  const actor = state.publicScene.actors[0];
+  const next = copy(state);
+  next.publicScene.assets = null;
+  next.sceneRevision++;
+  const applied = { sceneRevision: next.sceneRevision, charactersRevision: next.revision };
+  const play = jest
+    .spyOn(gameManager.token3DAdapter, 'playApprovedVisual')
+    .mockResolvedValue({ completed: true });
+  const dice = jest.spyOn(app.dice, 'play').mockResolvedValue({ completed: true });
+  const command = { commandId: 'manual-attack-series', tokenId, observerTokenId: tokenId };
+  const visuals = [
+    { actionId: 'combat-unarmed-hook', animationKey: 'combatUnarmedHook' },
+    { actionId: 'combat-unarmed-kick', animationKey: 'combatUnarmedKick' },
+  ].map((visual, index) => ({
+    ...visual,
+    kind: 'emote',
+    commandId: `series-motion-${index}`,
+    tokenId,
+    attackSeries: true,
+    placement: {
+      mapId: actor.mapId,
+      gridX: actor.gridX,
+      gridY: actor.gridY,
+      facingAngle: actor.facingAngle,
+      pose: actor.pose,
+    },
+  }));
+  try {
+    await app.receiveReceipt(
+      {
+        state: next,
+        applied,
+        receipt: {
+          kind: 'action.use',
+          tokenId,
+          visualDeferred: true,
+          visual: { actionId: 'combat-unarmed-hook', animationKey: 'combatUnarmedHook' },
+          roll: {
+            version: 1,
+            expression: '1d20',
+            values: [14],
+            total: 14,
+            summary: 'd20 14',
+            text: '14',
+          },
+        },
+      },
+      { animate: true, command: { ...command, kind: 'action.use' } }
+    );
+    expect(dice).toHaveBeenCalledTimes(1);
+    expect(play).not.toHaveBeenCalled();
+    let started;
+    let recover;
+    const firstStarted = new Promise((resolve) => (started = resolve));
+    const recovered = new Promise((resolve) => (recover = resolve));
+    play.mockImplementationOnce(() => {
+      started();
+      return recovered;
+    });
+    const receipt = {
+      state: next,
+      applied,
+      receipt: { kind: 'attack.finish', tokenId, attackVisuals: visuals },
+    };
+    const playing = app.receiveReceipt(receipt, {
+      animate: true,
+      command: { ...command, kind: 'attack.finish' },
+    });
+    await firstStarted;
+    expect(play.mock.calls.map(([, visual]) => visual.actionId)).toEqual(['combat-unarmed-hook']);
+    recover({ completed: true });
+    await playing;
+    expect(play.mock.calls.map(([, visual]) => visual.actionId)).toEqual([
+      'combat-unarmed-hook',
+      'combat-unarmed-kick',
+    ]);
+    await app.receiveReceipt(receipt, {
+      animate: false,
+      command: { ...command, kind: 'attack.finish' },
+    });
+    expect(play).toHaveBeenCalledTimes(2);
+  } finally {
+    await app.destroy();
+  }
+});
+
 test('a committed attack presents both its animation and authoritative roll, but not on retry', async () => {
   const { app, state, gameManager } = fixture();
   await app.start();

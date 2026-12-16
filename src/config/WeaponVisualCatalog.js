@@ -16,8 +16,12 @@ export const WEAPON_VISUALS = Object.freeze({
 export const ONE_HANDED_BLADE_VISUALS = Object.freeze(['sword', 'axe', 'handaxe', 'dagger']);
 export const HEAVY_BLADE_VISUALS = Object.freeze(['greatsword', 'greataxe']);
 
-export function isMeleeBladeVisual(value) {
-  return ONE_HANDED_BLADE_VISUALS.includes(value) || HEAVY_BLADE_VISUALS.includes(value);
+export function isMeleeWeaponVisual(value) {
+  return (
+    value === 'pick' ||
+    ONE_HANDED_BLADE_VISUALS.includes(value) ||
+    HEAVY_BLADE_VISUALS.includes(value)
+  );
 }
 
 export function weaponVisualForEntry(entry) {

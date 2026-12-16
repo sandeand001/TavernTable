@@ -35,18 +35,16 @@ const attack = (sequence, mode = 'melee') => ({
 });
 
 test.each([
-  [[], 'combat-unarmed-right'],
   [['sword'], 'combat-unarmed-kick'],
   [['dagger'], 'combat-unarmed-kick'],
   [['club'], 'combat-unarmed-kick'],
   [['revised-sword'], 'combat-unarmed-kick'],
   [['sling'], 'combat-unarmed-kick'],
-  [['shield'], 'combat-unarmed-right'],
   [['sword', 'shield'], 'combat-unarmed-kick'],
   [['sword', 'dagger'], 'combat-unarmed-kick'],
   [['greatsword'], 'combat-unarmed-kick'],
 ])(
-  'unarmed attacks with equipped %j kick when armed and punch when weaponless',
+  'unarmed attacks with equipped %j keep the weapon hand clear by kicking',
   (equipment, expected) => {
     const catalog = new Map(entries);
     catalog.set('shield', { equipmentType: 'shield' });
@@ -73,16 +71,30 @@ test.each([
   }
 );
 
-test('a carried but unequipped weapon does not replace a weaponless punch', () => {
+test('new weaponless strikes mix hooks and kicks without selecting the low cross or repeating', () => {
   const carried = character('sword');
   carried.equipment[0].equipped = false;
-  expect(
-    combatVisualForUse({ kind: 'weapon', roll: { attack: true } }, carried, entries).actionId
-  ).toBe('combat-unarmed-right');
+  let previous;
+  const seen = new Set();
+  for (let index = 0; index < 8; index++) {
+    const visual = combatVisualForUse(
+      { kind: 'weapon', roll: { attack: true }, sequence: `empty-hand-${index}` },
+      carried,
+      entries,
+      previous
+    );
+    expect(visual.actionId).not.toBe(previous?.actionId);
+    seen.add(visual.actionId);
+    previous = visual;
+  }
+  expect([...seen].sort()).toEqual(['combat-unarmed-hook', 'combat-unarmed-kick']);
 });
 
-test('previously committed left-hand strikes remain readable without choosing a new motion', () => {
-  const visual = { actionId: 'combat-unarmed-left', animationKey: 'combatUnarmedLeft' };
+test.each([
+  ['combat-unarmed-left', 'combatUnarmedLeft'],
+  ['combat-unarmed-right', 'combatUnarmedRight'],
+])('%s remains readable without choosing a new motion', (actionId, animationKey) => {
+  const visual = { actionId, animationKey };
   expect(
     combatVisualForUse(
       { kind: 'weapon', roll: { attack: true }, visual },
@@ -142,7 +154,7 @@ test.each([
   ]);
 });
 
-test.each(['club', 'greatsword', 'pick'])(
+test.each(['club', 'greatsword'])(
   '%s does not borrow the reviewed one-handed blade pool',
   (weapon) => {
     expect(combatVisualForUse(attack('committed-attack'), character(weapon), entries)).toEqual({
@@ -151,6 +163,14 @@ test.each(['club', 'greatsword', 'pick'])(
     });
   }
 );
+
+test('a fitted war pick uses the checked stepping cut without borrowing random sword strikes', () => {
+  const result = combatVisualForUse(attack('committed-attack'), character('pick'), entries);
+  expect(result).toEqual({
+    actionId: 'combat-blade-cycle-a',
+    animationKey: 'combatBladeCycleStep',
+  });
+});
 
 test.each(['hit', 'miss'])('a paired light sword %s cannot use an axe appearance', (result) => {
   const placement = {

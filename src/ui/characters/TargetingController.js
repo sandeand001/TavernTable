@@ -19,6 +19,12 @@ import { characterActionOptions } from '../../entities/characters/combat/actions
 import ActionRequestQueue from '../../campaigns/ActionRequestQueue.js';
 import { sameJsonValue } from '../../utils/JsonValue.js';
 import { sizeChangeLabel } from '../../rules/targeting/size.js';
+import {
+  attackOrderMarkup,
+  attackTargetCounts,
+  changeAttackTargets,
+  individualAttackSelections,
+} from './attackTargetSelection.js';
 
 export default class TargetingController {
   constructor({ gameManager, library, session, onChanged }) {
@@ -92,6 +98,9 @@ export default class TargetingController {
       event.stopImmediatePropagation();
       this.cancel();
     };
+    this.root.addEventListener('keydown', (event) => {
+      if (this.root.ownerDocument !== document) this.keyDown(event);
+    });
     window.addEventListener('mousedown', this.mouseDown, true);
     window.addEventListener('pointerdown', this.pointerDown, true);
     for (const type of ['pointerup', 'mouseup', 'click', 'dblclick'])
@@ -206,13 +215,15 @@ export default class TargetingController {
     return this.overlayLoading;
   }
 
-  async choose(token, ticket) {
+  async choose(token, ticket, mount = null, attackLimit = 0) {
     if (!this.selectionRequests.has(token) && !this.active && !this.selectionRequest)
-      return this._chooseNow(token, ticket);
-    return this.selectionRequests.enqueue(token, () => this._chooseNow(token, ticket));
+      return this._chooseNow(token, ticket, mount, attackLimit);
+    return this.selectionRequests.enqueue(token, () =>
+      this._chooseNow(token, ticket, mount, attackLimit)
+    );
   }
 
-  async _chooseNow(token, ticket) {
+  async _chooseNow(token, ticket, mount, attackLimit) {
     if (this.active || (this.selectionRequest && !this.selectionRequest.cancelled))
       throw new Error('Finish selecting targets for the current action');
     const request = { token, ticket, cancelled: false };
@@ -239,6 +250,7 @@ export default class TargetingController {
           ticket,
           action: ticket.action,
           profile,
+          attackLimit: attackLimit > 1 ? attackLimit : 0,
           resolve,
           error: '',
           locked: false,
@@ -263,9 +275,11 @@ export default class TargetingController {
               ? 'friendly'
               : 'any',
         };
+        if (mount?.isConnected) mount.append(this.root);
         this.root.hidden = false;
         this.render();
         this.renderOverlay();
+        if (this.root.ownerDocument !== document) this.root.querySelector('button')?.focus();
       });
     } finally {
       if (this.selectionRequest === request) this.selectionRequest = null;
@@ -279,6 +293,7 @@ export default class TargetingController {
     this.active = null;
     this.preview = null;
     this.root.hidden = true;
+    if (this.root.ownerDocument !== document) document.body.append(this.root);
     this.beginQuery();
     this.visualError = null;
     this.renderOverlay();
@@ -391,7 +406,7 @@ export default class TargetingController {
       this.cancel();
       return;
     }
-    const { profile, selection } = state;
+    const { profile, selection, attackLimit } = state;
     const slotLevels = this.spellSlotLevels(state);
     const selectedMode = profile.modes?.find((mode) => mode.id === selection.mode);
     const rangeLabel = selectedMode
@@ -428,7 +443,8 @@ export default class TargetingController {
         );
       }
     }
-    const chosen = new Map(selection.targets.map((target) => [target.tokenId, target.count]));
+    const chosen = attackTargetCounts(selection.targets);
+    const full = attackLimit && selection.targets.length >= attackLimit;
     let valid = false,
       assessed = null,
       potentialTargets = [];
@@ -456,7 +472,11 @@ export default class TargetingController {
         assessed = this.validate(
           state.token,
           state.action,
-          profile.kind === 'manual' ? { manual: true } : selection
+          profile.kind === 'manual'
+            ? { manual: true }
+            : attackLimit
+              ? { ...selection, targets: selection.targets.slice(0, 1) }
+              : selection
         );
         valid =
           profile.anchor === 'caster' ||
@@ -514,7 +534,7 @@ export default class TargetingController {
               .join('')}</div></div>`
           : ''
       }
-      <p>${profile.kind === 'manual' ? escape(profile.reason) : `${rangeLabel} | ${profile.kind === 'area' ? areaLabel : allocationLabel}`}</p>
+      <p>${profile.kind === 'manual' ? escape(profile.reason) : `${rangeLabel} | ${profile.kind === 'area' ? areaLabel : attackLimit ? `up to ${attackLimit} attacks` : allocationLabel}`}</p>
       ${
         profile.durationLabel && (profile.lingerTurns > 0 || profile.indefiniteDuration)
           ? `<p>Duration: ${escape(profile.durationLabel)}${state.action.spellEntryId === 'spell:shield' ? ' — +5 AC is applied automatically until the start of your next turn.' : profile.sizeChange ? ' — sprite size changes automatically; other effects remain manual.' : profile.durationTarget === 'targets' || profile.durationTarget === 'caster' ? ' — visual reminder only; apply effects manually.' : ''}</p>`
@@ -565,9 +585,9 @@ export default class TargetingController {
                 const selected = profile.allowExclusions
                   ? selection.exclusions.includes(target.id)
                   : chosen.has(target.id);
-                return `<div><button type="button" data-target-token="${escape(target.id)}" aria-pressed="${selected}">${escape(target.name)}
+                return `<div><button type="button" data-target-token="${escape(target.id)}" aria-pressed="${selected}" ${full ? 'disabled' : ''}>${escape(target.name)}
             (${escape(status.relation)}, ${Number(status.distance.toFixed(2))} ft)${chosen.get(target.id) ? ` × ${chosen.get(target.id)}` : ''}</button>
-            ${profile.allowRepeat && chosen.has(target.id) ? `<button type="button" data-target-minus="${escape(target.id)}" aria-label="Remove one allocation from ${escape(target.name)}">−</button>` : ''}
+            ${(profile.allowRepeat || attackLimit) && chosen.has(target.id) ? `<button type="button" data-target-minus="${escape(target.id)}" aria-label="Remove one allocation from ${escape(target.name)}">−</button>` : ''}
             ${status.disadvantage.length ? `<small>Disadvantage: ${escape(status.disadvantage.join(', '))}</small>` : ''}</div>`;
               })
               .join('')}</section>`
@@ -577,6 +597,7 @@ export default class TargetingController {
           ? `<p>No applicable targets${state.filter === 'any' ? ' for this action' : ' match the allegiance filter'}.</p>`
           : '')
       }</div>
+      ${attackLimit ? attackOrderMarkup(selection.targets, attackLimit, (id) => board.tokens.find((target) => target.id === id)?.name) : ''}
       ${
         profile.requiresWilling
           ? `<label><input type="checkbox" data-target-willing
@@ -591,7 +612,7 @@ export default class TargetingController {
           : ''
       }
       <p role="status">${escape(state.error || (!valid ? state.validation || 'Choose a target or area' : 'Ready'))}</p>
-      <button type="button" data-target-action="confirm" aria-label="Confirm targets" ${valid ? '' : 'disabled'}>${state.action.spellEffectId ? 'Confirm move' : profile.kind === 'manual' ? 'Confirm manual targeting' : 'Confirm targets / cast'}</button>`;
+      <button type="button" data-target-action="confirm" ${attackLimit ? '' : 'aria-label="Confirm targets"'} ${valid ? '' : 'disabled'}>${attackLimit ? `Roll ${selection.targets.length || ''} ${selection.targets.length === 1 ? 'attack' : 'attacks'}` : state.action.spellEffectId ? 'Confirm move' : profile.kind === 'manual' ? 'Confirm manual targeting' : 'Confirm targets / cast'}</button>`;
   }
 
   click(event) {
@@ -614,6 +635,21 @@ export default class TargetingController {
     }
     if (action === 'confirm') {
       try {
+        if (state.attackLimit) {
+          const attackSelections = individualAttackSelections(
+            state.selection.targets,
+            state.selection.mode
+          );
+          if (!attackSelections.length || attackSelections.length > state.attackLimit)
+            throw new Error(`Choose 1 to ${state.attackLimit} attacks`);
+          for (const selection of attackSelections)
+            this.validate(state.token, state.action, selection);
+          this.preview = { ...state, selection: attackSelections[0] };
+          this.active = null;
+          this.root.hidden = true;
+          state.resolve({ attackSelections });
+          return;
+        }
         const result = this.validate(
           state.token,
           state.action,
@@ -650,7 +686,13 @@ export default class TargetingController {
     if (!state) return;
     state.error = '';
     if (state.profile.requiresWilling) state.selection.willingConfirmed = false;
-    if (state.profile.allowExclusions) {
+    if (state.attackLimit) {
+      try {
+        changeAttackTargets(state.selection.targets, tokenId, increment, state.attackLimit);
+      } catch (error) {
+        state.error = error.message;
+      }
+    } else if (state.profile.allowExclusions) {
       const list = state.selection.exclusions;
       const index = list.indexOf(tokenId);
       if (index >= 0) list.splice(index, 1);

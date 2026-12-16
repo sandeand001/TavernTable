@@ -45,7 +45,7 @@ function _neutralizeRootMotion(tokenEntry) {
   const roots = this._rootBones.get(tokenEntry);
   if (!roots || !roots.length) return;
   const pair = this._combatContacts?.get(tokenEntry);
-  if (pair?.playing && pair.defence && pair.target === tokenEntry) return;
+  if (pair?.playing && (pair.defence || pair.hitResponse) && pair.target === tokenEntry) return;
   const state = this._movementStates.get(tokenEntry);
   if (state?.openingCrossing && state.openingCrossing.clip !== 'ledgeHang') {
     for (const { bone, basePosition } of roots) {

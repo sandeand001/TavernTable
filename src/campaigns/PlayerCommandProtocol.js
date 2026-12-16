@@ -1,6 +1,7 @@
 // @ts-check
 import { FLIGHT_ELEVATION_STEPS } from '../config/TokenMovementConfig.js';
 import { validBunk } from '../entities/creatures/BunkOccupancy.js';
+import { isManualBonusDamage } from '../entities/characters/combat/HitDamage.js';
 
 export const PLAYER_COMMAND_VERSION = 1;
 export const PLAYER_COMMAND_KINDS = Object.freeze([
@@ -9,6 +10,7 @@ export const PLAYER_COMMAND_KINDS = Object.freeze([
   'stand',
   'roll',
   'action.use',
+  'attack.finish',
   'place',
   'remove',
   'flight.takeoff',
@@ -125,7 +127,9 @@ export function validatePlayerCommand(command) {
   )
     invalid();
   if (
-    ['turn.end', 'stand', 'remove', 'flight.takeoff', 'action.undo'].includes(command.kind) &&
+    ['turn.end', 'stand', 'remove', 'flight.takeoff', 'action.undo', 'attack.finish'].includes(
+      command.kind
+    ) &&
     !only(command.payload, [])
   )
     invalid();
@@ -171,19 +175,31 @@ export function validatePlayerCommand(command) {
     invalid();
   if (
     command.kind === 'roll' &&
-    (!only(command.payload, ['expression', 'label', 'mode', 'diceColor']) ||
-      typeof command.payload.expression !== 'string' ||
-      command.payload.expression.length > 160 ||
-      typeof command.payload.label !== 'string' ||
-      command.payload.label.length > 240 ||
-      !['normal', 'advantage', 'disadvantage'].includes(command.payload.mode) ||
+    (!(command.payload?.attackDamage !== undefined
+      ? only(command.payload, ['attackDamage', 'diceColor']) &&
+        record(command.payload.attackDamage) &&
+        identifier(command.payload.attackDamage.sequence) &&
+        ((only(command.payload.attackDamage, ['sequence', 'part']) &&
+          Number.isSafeInteger(command.payload.attackDamage.part) &&
+          command.payload.attackDamage.part >= 0 &&
+          command.payload.attackDamage.part < 30) ||
+          (only(command.payload.attackDamage, ['sequence', 'bonus']) &&
+            isManualBonusDamage(command.payload.attackDamage.bonus)))
+      : only(command.payload, ['expression', 'label', 'mode', 'diceColor']) &&
+        typeof command.payload.expression === 'string' &&
+        command.payload.expression.length <= 160 &&
+        typeof command.payload.label === 'string' &&
+        command.payload.label.length <= 240 &&
+        ['normal', 'advantage', 'disadvantage'].includes(command.payload.mode)) ||
       (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)))
   )
     invalid();
   if (
     command.kind === 'action.use' &&
-    (!only(command.payload, ['actionId', 'choice', 'targeting', 'diceColor']) ||
+    (!only(command.payload, ['actionId', 'choice', 'targeting', 'diceColor', 'queueAttack']) ||
       !identifier(command.payload.actionId) ||
+      (command.payload.queueAttack !== undefined &&
+        typeof command.payload.queueAttack !== 'boolean') ||
       (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)) ||
       (command.payload.choice !== undefined &&
         !only(command.payload.choice, ['slotLevel', 'amount', 'variant'])))

@@ -3324,6 +3324,23 @@ body.right-sidebar-collapsed #game-container {
   gap: 0.5rem;
 }
 
+.combat-popup .targeting-panel {
+  position: relative;
+  inset: auto;
+  width: auto;
+  max-height: 100vh;
+}
+
+.combat-action-window section {
+  margin-block: 0.75rem;
+  padding-block: 0.5rem;
+  border-block-start: 1px solid var(--appearance-border, #8b6b42);
+}
+
+.combat-action-window label {
+  display: grid;
+}
+
 .targeting-cast-level {
   margin: 0.75rem 0;
 }

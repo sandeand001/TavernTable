@@ -3,6 +3,8 @@ import { readPlayerDiceColor } from '../../config/PlayerDiceCatalog.js';
 import { GameValidators } from '../../utils/Validation.js';
 import PlayerTargetingController from './PlayerTargetingController.js';
 import { pickedGroundSurface } from '../../campaigns/PlayerCommandProtocol.js';
+import { repeatAttackLimit } from '../characters/attackTargetSelection.js';
+import { previewTargetingFacing } from '../../coordinators/TargetingBoard.js';
 
 const protocolKind = (action) =>
   action.flight
@@ -242,6 +244,14 @@ export default class PlayerInputController {
     });
   }
 
+  finishAttackSeries(token) {
+    return this.commands.send('attack.finish', token.id, {});
+  }
+
+  rollAttackDamage(token, sequence, part, bonus = null) {
+    return this.roll(token, { attackDamage: { sequence, ...(bonus ? { bonus } : { part }) } });
+  }
+
   ownedToken(token) {
     const state = this.commands.getState();
     if (!state.publicScene.actors.some((actor) => actor.id === token.id && actor.owned))
@@ -261,7 +271,7 @@ export default class PlayerInputController {
     return this.ownedToken(token).armorClass;
   }
 
-  async useAction(token, actionId, choice = {}) {
+  async useAction(token, actionId, choice = {}, targetHost = null, targeting = null) {
     if (!this.gameManager.placedTokens.includes(token))
       throw new Error('Select the active assigned character before using an action');
     const action = this.availableActions(token).find(({ id }) => id === actionId);
@@ -272,17 +282,42 @@ export default class PlayerInputController {
         code: availability.code,
       });
     const diceColor = readPlayerDiceColor();
-    if (!action.targeting)
-      return this.commands.send('action.use', token.id, { actionId, choice, diceColor });
-    try {
-      const selected = await this.targeting.choose(token, action, choice);
-      if (selected.cancelled) return selected;
-      return await this.commands.send('action.use', token.id, {
+    const gameplay = this.commands.getState().gameplay;
+    const queueAttack =
+      gameplay.commands.includes('attack.finish') && gameplay.turn?.tokenId === token.id;
+    const send = (choices, selection) =>
+      this.commands.send('action.use', token.id, {
         actionId,
-        choice: selected.choice,
-        targeting: selected.targeting,
+        choice: choices,
+        ...(selection ? { targeting: selection } : {}),
         diceColor,
+        ...(queueAttack ? { queueAttack: true } : {}),
       });
+    if (!action.targeting) return send(choice);
+    if (targeting) {
+      previewTargetingFacing(this.gameManager, token, targeting.targets);
+      try {
+        return await send(choice, targeting);
+      } finally {
+        this.gameManager.token3DAdapter?.previewCombatFacing?.(token);
+      }
+    }
+    const budget = this.ownedToken(token);
+    const limit = repeatAttackLimit(action, budget.economy, queueAttack, budget.queuedAttacks);
+    try {
+      const selected = await this.targeting.choose(
+        token,
+        action,
+        choice,
+        targetHost?.(this.targeting),
+        limit
+      );
+      if (selected.cancelled) return selected;
+      if (!selected.attackSelections) return await send(selected.choice, selected.targeting);
+      const [first, ...attackSelections] = selected.attackSelections;
+      if (!first) throw new Error('Choose at least one attack target');
+      previewTargetingFacing(this.gameManager, token, first.targets);
+      return { ...(await send(selected.choice, first)), attackSelections };
     } finally {
       this.targeting.finish();
     }

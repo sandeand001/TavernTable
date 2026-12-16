@@ -36,7 +36,7 @@ import {
 } from '../../src/campaigns/PlayerPublicProtocol.js';
 import { facingAngleFromDirection } from '../../src/entities/creatures/TokenMovement.js';
 import { validateAuthoritativeRoll } from '../../src/systems/dice/AuthoritativeDiceReplay.js';
-import { getManualAction, UNARMED_PUNCH_ACTIONS } from '../../src/config/HumanoidActionCatalog.js';
+import { getManualAction, UNARMED_STRIKE_ACTIONS } from '../../src/config/HumanoidActionCatalog.js';
 
 const root = path.resolve(__dirname, '..', '..');
 globalThis.TextDecoder ??= TextDecoder;
@@ -738,6 +738,118 @@ test.each([
   },
   30000
 );
+
+test('a player releases their completed attack rolls in order and can roll only confirmed hit damage', async () => {
+  const { campaignId, player } = await table('2024', {
+    equipment: ['item:longbow'],
+    characterUpdates: { classId: 'fighter', level: 5 },
+    npcPosition: { gridX: 4, gridY: 1 },
+    npcUpdates: { acBonus: -10 },
+  });
+  let state = (
+    await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+  ).body.result;
+  const initial = state.records;
+  const owned = () => state.gameplay.ownedTokens.find((entry) => entry.tokenId === 'token-1');
+  const bow = JSON.parse(
+    state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+  ).equipment.find((entry) => entry.entryId === 'item:longbow');
+  const command = (kind, payload) => ({
+    version: 1,
+    commandId: randomUUID(),
+    sceneRevision: state.sceneRevision,
+    charactersRevision: state.revision,
+    observerTokenId: 'token-1',
+    tokenId: 'token-1',
+    kind,
+    payload,
+  });
+  const rolled = [];
+  for (let count = 1; count <= 2; count++) {
+    const result = await settleFallCommand(
+      player,
+      campaignId,
+      command('action.use', {
+        actionId: `attack:${bow.id}`,
+        targeting: { mode: 'ranged', targets: [{ tokenId: 'token-2', count: 1 }] },
+        queueAttack: true,
+      })
+    );
+    expect(result.status).toBe(200);
+    state = result.body.result.state;
+    const receipt = result.body.result.receipt;
+    expect(receipt.visualDeferred).toBe(true);
+    expect(state.publicScene.updates.filter((entry) => entry.kind === 'emote')).toEqual([]);
+    expect(owned()).toMatchObject({
+      queuedAttacks: count,
+      economy: { actions: 0, attacksRemaining: 2 - count },
+      availability: { 'attack.finish': { allowed: true }, 'turn.end': { allowed: true } },
+    });
+    expect(owned().attackDamage).toBeUndefined();
+    rolled.push(receipt);
+  }
+  const finish = command('turn.end', {});
+  const response = await player.request('playerCommand', [campaignId, finish]);
+  expect(response.status).toBe(200);
+  const result = response.body.result;
+  state = result.state;
+  expect(result.receipt.attackVisuals.map(({ commandId }) => commandId)).toEqual(
+    rolled.map(({ sequence }) => sequence)
+  );
+  expect(
+    state.publicScene.updates
+      .filter((entry) => entry.kind === 'emote')
+      .map(({ commandId }) => commandId)
+  ).toEqual(rolled.map(({ sequence }) => sequence));
+  expect(state.gameplay.turn.tokenId).toBeNull();
+  expect(owned().queuedAttacks).toBeUndefined();
+  const hits = rolled.filter((receipt) => receipt.visual.resolution.result === 'hit');
+  expect((owned().attackDamage ?? []).map(({ sequence }) => sequence)).toEqual(
+    hits.map(({ sequence }) => sequence)
+  );
+  expect(state.records).toEqual(initial);
+  expect(() => validatePlayerCommandResult(result)).not.toThrow();
+  const replay = await player.request('playerCommand', [campaignId, finish]);
+  expect(replay.body.result.outcome).toBe('duplicate');
+  expect(replay.body.result.state.publicScene.updates).toEqual([]);
+  if (hits.length) {
+    const choice = owned().attackDamage[0];
+    const damage = await settleFallCommand(
+      player,
+      campaignId,
+      command('roll', {
+        attackDamage: { sequence: choice.sequence, part: choice.part },
+      })
+    );
+    expect(damage.status).toBe(200);
+    expect(damage.body.result.receipt.roll.expression).toBe(choice.expression);
+    state = damage.body.result.state;
+    expect((owned().attackDamage ?? []).some(({ sequence }) => sequence === choice.sequence)).toBe(
+      false
+    );
+    expect(state.records).toEqual(initial);
+    const repeated = await player.request('playerCommand', [
+      campaignId,
+      command('roll', {
+        attackDamage: { sequence: choice.sequence, part: choice.part },
+      }),
+    ]);
+    expect(repeated.status).not.toBe(200);
+    const extra = await settleFallCommand(
+      player,
+      campaignId,
+      command('roll', {
+        attackDamage: {
+          sequence: choice.sequence,
+          bonus: { label: 'Eligible extra effect', expression: '1d6' },
+        },
+      })
+    );
+    expect(extra.status).toBe(200);
+    expect(extra.body.result.receipt.roll.expression).toBe('1d6');
+    expect(extra.body.result.state.records).toEqual(initial);
+  }
+}, 30000);
 
 test('a committed two-handed battleaxe use keeps its manual damage and heavy presentation', async () => {
   const { campaignId, player } = await table('2024', {
@@ -6415,7 +6527,7 @@ test('a grounded grappled player still presents a committed attack', async () =>
     if (!used.body.result.receipt.rerollRequired) break;
   }
   const { visual } = used.body.result.receipt;
-  expect(UNARMED_PUNCH_ACTIONS).toContain(visual.actionId);
+  expect(UNARMED_STRIKE_ACTIONS).toContain(visual.actionId);
   expect(visual).toMatchObject({
     animationKey: getManualAction(visual.actionId).animation.key,
     resolution: { targetId: 'token-2', result: expect.stringMatching(/^(hit|miss)$/) },

@@ -4,6 +4,7 @@ import PlayerTargetingController from '../../../src/ui/sessions/PlayerTargetingC
 import { preparePlayerApplication } from '../../../src/ui/sessions/PlayerApplication.js';
 import { createPlayerAuthorityTable } from '../../helpers/playerAuthority.js';
 import { createCampaignBoard } from '../../helpers/campaignBoard.js';
+import { performPlayAction } from '../../../src/ui/characters/playActions.js';
 
 test('the real projected Fly action selects visible canonical targets without guessing foreign tags or requesting willingness consent', async () => {
   const table = await createPlayerAuthorityTable({
@@ -59,6 +60,71 @@ test('the real projected Fly action selects visible canonical targets without gu
     ).toBeTruthy();
   } finally {
     picker?.destroy();
+    if (app) await app.destroy();
+    await table.close();
+    document.body.replaceChildren();
+    delete document.body.dataset.sessionRole;
+  }
+}, 30000);
+
+test('the assigned player selects repeated targets once and submits separate ordered attack uses', async () => {
+  const table = await createPlayerAuthorityTable({
+    characterUpdates: { classId: 'fighter', level: 20 },
+    visibleNPC: true,
+    playerCount: 2,
+  });
+  let app;
+  try {
+    const root = path.resolve(__dirname, '..', '..', '..');
+    document.body.innerHTML = new DOMParser().parseFromString(
+      readFileSync(path.join(root, 'index.html'), 'utf8'),
+      'text/html'
+    ).body.innerHTML;
+    const gameManager = createCampaignBoard(null);
+    app = await preparePlayerApplication({
+      gameManager,
+      connection: table.connection,
+      identity: { role: 'player' },
+      resources: { catalog: async () => table.catalog, close() {} },
+    });
+    await app.start();
+    const token = gameManager.placedTokens.find(({ id }) => id === 'token-1');
+    const picker = app.input.targeting;
+    const send = jest.spyOn(app.input.commands, 'send').mockResolvedValue({
+      outcome: 'applied',
+      receipt: { visualDeferred: true },
+    });
+    const context = {
+      token,
+      characterId: token.characterSheetId,
+      gameManager,
+      services: { playerGameplay: app.input },
+      rollStatus: document.createElement('p'),
+      render: jest.fn(),
+      _run: jest.fn(),
+      _failure: jest.fn(),
+    };
+    const run = performPlayAction(context, 'attack:unarmed');
+    expect(picker.root.textContent).toContain('0 of 4 attacks selected');
+    expect(picker.root.querySelector('[data-target-token="token-1"]')).toBeNull();
+    expect(app.state.publicScene.actors.some(({ id }) => id === 'token-3')).toBe(true);
+    expect(picker.root.querySelector('[data-target-token="token-3"]')).toBeNull();
+    picker.root.querySelector('[data-target-token="token-2"]').click();
+    picker.root.querySelector('[data-target-token="token-2"]').click();
+    expect(send).not.toHaveBeenCalled();
+    picker.root.querySelector('[data-target-action="confirm"]').click();
+    await run;
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const [kind, actor, payload] of send.mock.calls) {
+      expect([kind, actor]).toEqual(['action.use', 'token-1']);
+      expect(payload).toMatchObject({
+        actionId: 'attack:unarmed',
+        targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
+        queueAttack: true,
+      });
+    }
+    expect(context._failure).not.toHaveBeenCalled();
+  } finally {
     if (app) await app.destroy();
     await table.close();
     document.body.replaceChildren();

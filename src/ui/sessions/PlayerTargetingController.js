@@ -1,8 +1,14 @@
 import TargetingOverlay from '../../scene/targeting/TargetingOverlay.js';
 import { escapeHtml as escape } from '../characters/escapeHtml.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
-import { areaPlacement, facingDirection } from '../../rules/targeting/geometry.js';
+import { areaPlacement, boardDistance, facingDirection } from '../../rules/targeting/geometry.js';
 import { previewTargetingFacing } from '../../coordinators/TargetingBoard.js';
+import {
+  attackOrderMarkup,
+  attackTargetCounts,
+  changeAttackTargets,
+  individualAttackSelections,
+} from '../characters/attackTargetSelection.js';
 
 export default class PlayerTargetingController {
   constructor({ gameManager, getState }) {
@@ -15,12 +21,24 @@ export default class PlayerTargetingController {
     this.root.hidden = true;
     document.body.append(this.root);
     this.root.addEventListener('click', (event) => this.click(event));
+    this.root.addEventListener('change', (event) => {
+      const active = this.active;
+      if (!active?.attackLimit || !event.target.hasAttribute('data-target-mode')) return;
+      active.mode = event.target.value;
+      active.targets = [];
+      active.error = '';
+      this.render();
+      this.renderOverlay();
+    });
     this.key = (event) => {
       if (!this.active || event.key !== 'Escape') return;
       event.preventDefault();
       event.stopImmediatePropagation();
       this.cancel('Targeting cancelled. No action or resources were spent.');
     };
+    this.root.addEventListener('keydown', (event) => {
+      if (this.root.ownerDocument !== document) this.key(event);
+    });
     this.down = (event) => this.capture(event, true);
     this.pointer = (event) => this.capture(event, false);
     this.pointerDown = (event) => {
@@ -46,7 +64,7 @@ export default class PlayerTargetingController {
       window.addEventListener(type, this.pointer, true);
   }
 
-  choose(token, action, choice = {}) {
+  choose(token, action, choice = {}, mount = null, attackLimit = 0) {
     if (this.destroyed) throw new Error('The target selector is closed');
     if (this.active) throw new Error('Finish choosing targets for the current action');
     const state = this.getState();
@@ -80,6 +98,8 @@ export default class PlayerTargetingController {
         token,
         action,
         profile,
+        attackLimit: attackLimit > 1 ? attackLimit : 0,
+        mode: profile.modes?.[0]?.id ?? null,
         choice: JSON.parse(JSON.stringify(choice)),
         targets:
           profile.kind === 'self' || profile.requireCasterTarget
@@ -94,9 +114,18 @@ export default class PlayerTargetingController {
         placed: profile.anchor === 'caster',
         direction: null,
       };
+      if (this.active.attackLimit && profile.modes?.length) {
+        const actors = this.targets();
+        const mode = profile.modes.find(({ id }) =>
+          actors.some((actor) => this.attackTargetInRange(actor, id))
+        );
+        if (mode) this.active.mode = mode.id;
+      }
+      if (mount?.isConnected) mount.append(this.root);
       this.root.hidden = false;
       this.render();
       this.renderOverlay();
+      if (this.root.ownerDocument !== document) this.root.querySelector('button')?.focus();
     });
   }
 
@@ -127,13 +156,31 @@ export default class PlayerTargetingController {
     return [...targets.values()];
   }
 
+  attackTargetInRange(target, mode = this.active.mode) {
+    const active = this.active;
+    if (target.id === active.token.id) return false;
+    const actor = this.getState().publicScene.actors.find(({ id }) => id === active.token.id);
+    if (!actor) return false;
+    const world = this.gameManager.campaignWorld;
+    const from = world.toCampaignPosition(actor.mapId, actor.pose.world);
+    const to = world.toCampaignPosition(target.mapId, target.pose.world);
+    const range =
+      active.profile.modes?.find(({ id }) => id === mode)?.long ?? active.profile.rangeFeet;
+    const distance = boardDistance(from, to, 5);
+    return distance <= range + 1e-7 && distance + 1e-7 >= active.profile.minRangeFeet;
+  }
+
   render() {
     const active = this.active;
     if (!active) return;
-    const selected = new Map(active.targets.map((target) => [target.tokenId, target.count]));
-    const actors = this.targets().filter(
-      (actor) => active.profile.kind !== 'self' || actor.id === active.token.id
+    const selected = attackTargetCounts(active.targets);
+    const visible = this.targets();
+    const actors = visible.filter(
+      (actor) =>
+        (active.profile.kind !== 'self' || actor.id === active.token.id) &&
+        (!active.attackLimit || this.attackTargetInRange(actor))
     );
+    const full = active.attackLimit && active.targets.length >= active.attackLimit;
     this.root.innerHTML = `<header><h3>${escape(active.action.label)}: choose targets</h3>
       <button type="button" data-target-action="cancel" aria-label="Cancel targeting">Cancel</button></header>
       <p>Only the active character's authorized visible creatures are shown. The host checks range, line of sight, eligibility and resource costs.</p>
@@ -141,34 +188,48 @@ export default class PlayerTargetingController {
       ${['area', 'point'].includes(active.profile.kind) ? '<p>Click an authorized floor to place the destination. This is a target preview only; the host determines the affected creatures and costs.</p>' : ''}
       ${active.profile.kind === 'area' ? '<p>Area effects can reach connected rooms along straight paths through open passages. Effects can originate on visible connected-room floors; spreading around corners requires manual resolution.</p>' : ''}
       ${active.action.spellEffectId ? '<p>Move the effect to a visible floor within its allowed range. Resolve the movement path and triggered effects manually.</p>' : ''}
+      ${
+        active.attackLimit && active.profile.modes?.length > 1
+          ? `<label>Weapon mode<select aria-label="Targeting weapon mode" data-target-mode>
+        ${active.profile.modes.map((mode) => `<option value="${mode.id}" ${mode.id === active.mode ? 'selected' : ''}>${mode.id}: ${mode.normal}/${mode.long} ft</option>`).join('')}</select></label>`
+          : ''
+      }
       <div class="targeting-targets">${actors
         .map(
           (actor) => `
-        <button type="button" data-target-token="${escape(actor.id)}" aria-pressed="${selected.has(actor.id)}">
+        <button type="button" data-target-token="${escape(actor.id)}" aria-pressed="${selected.has(actor.id)}" ${full ? 'disabled' : ''}>
           ${escape(actor.name)}${selected.has(actor.id) ? ` (${selected.get(actor.id)})` : ''}</button>
         ${
-          active.profile.allowRepeat && selected.has(actor.id)
-            ? `<button type="button" data-target-minus="${escape(actor.id)}" aria-label="Remove one target allocation">-</button>`
+          (active.attackLimit || active.profile.allowRepeat) && selected.has(actor.id)
+            ? `<button type="button" data-target-minus="${escape(actor.id)}" aria-label="Remove one allocation from ${escape(actor.name)}">-</button>`
             : ''
         }
       `
         )
         .join('')}</div>
+      ${active.attackLimit ? attackOrderMarkup(active.targets, active.attackLimit, (id) => visible.find((actor) => actor.id === id)?.name) : ''}
       <output role="status">${escape(active.error)}</output>
-      <button type="button" data-target-action="confirm">Confirm targets and ask host</button>`;
+      <button type="button" data-target-action="confirm" ${active.attackLimit && !active.targets.length ? 'disabled' : ''}>${active.attackLimit ? `Roll ${active.targets.length} ${active.targets.length === 1 ? 'attack' : 'attacks'}` : 'Confirm targets and ask host'}</button>`;
   }
 
   toggle(id, minus = false) {
     const active = this.active;
-    if (!active || !this.targets().some((actor) => actor.id === id))
+    const actor = active && this.targets().find((target) => target.id === id);
+    if (!active || !actor)
       throw new Error('The selected creature is not visible to this character');
     if (active.profile.kind === 'self' && id !== active.token.id)
       throw new Error('This action targets the caster only');
-    const previous = active.targets.find((target) => target.tokenId === id);
-    if (previous && (!active.profile.allowRepeat || (minus && previous.count === 1)))
-      active.targets.splice(active.targets.indexOf(previous), 1);
-    else if (previous) previous.count += minus ? -1 : 1;
-    else if (!minus) active.targets.push({ tokenId: id, count: 1 });
+    if (active.attackLimit) {
+      if (!minus && !this.attackTargetInRange(actor))
+        throw new Error('Choose a target within this attack’s range');
+      changeAttackTargets(active.targets, id, minus ? -1 : 1, active.attackLimit);
+    } else {
+      const previous = active.targets.find((target) => target.tokenId === id);
+      if (previous && (!active.profile.allowRepeat || (minus && previous.count === 1)))
+        active.targets.splice(active.targets.indexOf(previous), 1);
+      else if (previous) previous.count += minus ? -1 : 1;
+      else if (!minus) active.targets.push({ tokenId: id, count: 1 });
+    }
     active.error = '';
     this.render();
     this.renderOverlay();
@@ -200,6 +261,20 @@ export default class PlayerTargetingController {
       }
       if (command === 'confirm') {
         const active = this.active;
+        if (active.attackLimit) {
+          const attackSelections = individualAttackSelections(active.targets, active.mode);
+          if (!attackSelections.length || attackSelections.length > active.attackLimit)
+            throw new Error(`Choose 1 to ${active.attackLimit} attacks`);
+          const inRange = new Set(
+            this.targets()
+              .filter((actor) => this.attackTargetInRange(actor))
+              .map(({ id }) => id)
+          );
+          if (active.targets.some(({ tokenId }) => !inRange.has(tokenId)))
+            throw new Error('A selected creature is no longer visible and in range');
+          this.completeSelection(active, { choice: active.choice, attackSelections });
+          return;
+        }
         const count = active.targets.reduce((total, target) => total + target.count, 0);
         if (
           ['tokens', 'self'].includes(active.profile.kind) &&
@@ -228,9 +303,7 @@ export default class PlayerTargetingController {
                   }
                 : { targets: active.targets.map((target) => ({ ...target })) },
         };
-        this.active = null;
-        this.root.hidden = true;
-        active.resolve(result);
+        this.completeSelection(active, result);
         return;
       }
       const target = event.target.closest('[data-target-token]')?.dataset.targetToken;
@@ -241,6 +314,13 @@ export default class PlayerTargetingController {
       this.render();
       GameErrors.input(error, { component: 'PlayerTargetingController', operation: 'select' });
     }
+  }
+
+  completeSelection(active, result) {
+    this.active = null;
+    this.root.hidden = true;
+    if (this.root.ownerDocument !== document) document.body.append(this.root);
+    active.resolve(result);
   }
 
   capture(event, select) {
@@ -315,10 +395,13 @@ export default class PlayerTargetingController {
         }
       : active.origin;
     previewTargetingFacing(gm, active.token, active.targets, active.placed ? aimPoint : null);
-    if (active.profile.rangeFeet > 0)
+    const range =
+      (active.attackLimit && active.profile.modes?.find(({ id }) => id === active.mode)?.long) ||
+      active.profile.rangeFeet;
+    if (range > 0)
       this.overlay.range(
         active.action.spellEffectId ? active.action.effectOrigin : origin,
-        active.profile.rangeFeet,
+        range,
         0x67e8f9
       );
     if (active.action.spellEffectId) this.overlay.ring(active.action.effectOrigin, 1, 0x67e8f9);

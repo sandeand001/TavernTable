@@ -3006,6 +3006,45 @@ and the Hearthfold cave cases in
         natural-1 whiff stay distinct. Spell bolts release from the casting
         hand in their damage-type color. Replays leave placement, HP, and
         resources unchanged.
+  - [x] **Inventory and implement queued melee bursts** - See the
+        [source motion inventory](docs/proposals/quaternius-animation-rollout.md#queued-strike-choreography-and-source-inventory).
+        Check the complete handoff before linking strikes, schedule separate
+        recoil or evasion on each resolved beat, and split unsafe links back
+        into checked single strikes. Link up to three beats, including
+        kick-to-kick and longer unarmed turns. The attack and damage popout
+        follows the same live appearance settings as the sheet.
+  - [x] **Use authored Light and Heavy combo openings** - Use checked
+        two- or three-cut windows without extra swings. Give wide misses a
+        checked planted dodge when the defender can move, without changing
+        the roll, AC, or credited shield and ward results.
+  - [x] **Choose several same-mode attacks in the target popout** - Add
+        repeated or different in-range targets in roll order up to the
+        available attacks. Roll the selected subset, pause for defenses,
+        and resume unrolled selections without selecting the weapon again.
+        Keep the light sword wind-up planted before the approach step.
+  - [x] **Link the authored unarmed opening into five strikes** - Use the
+        knee, low cross and uppercut only for checked empty-handed bursts,
+        then link hooks or kicks. Keep the original result and a separate
+        reaction per beat. Check dagger, handaxe, axe and war-pick contacts
+        against their real striking surfaces; keep projectiles and casts
+        independent.
+  - [ ] **Review melee bursts and the themed combat popout in the lab** -
+        Try one, two and three strikes with the Light Sword and Greatsword
+        Testers, including a confirmed hit followed by a dodge or block.
+        In Punches, Kicks and Shove, review the linked five-strike string
+        and the separate occupied-hand kick links. Verify that **End Turn**
+        releases resolved attacks, and that damage and manual extra effects
+        stay in the separate window.
+  - [ ] **Animate transitions between queued targets** - Choreograph turns
+        between strikes against different
+        targets, keeping the recorded outcomes, measured contact, and saved
+        squares intact. Review additional authored combo beats and support
+        more matchups only where each individual contact can be verified.
+  - [ ] **Fit confirmed hits around a raised shield** - In Blades and
+        Shields, the Light Sword Tester's body hits can pass through the
+        target's guard prop even though the receipt and hit recoil are
+        correct. Find a supported opening around the shield for hits; do
+        not turn a confirmed hit into a block.
   - [ ] **Recheck shields and authored one-handed heavy playback** - The shield has a
         rear handgrip and faces forward in guard and into the attack on a
         measured block. Greatswords, greataxes and explicit two-handed

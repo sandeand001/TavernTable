@@ -666,6 +666,40 @@ test('Flurry spends one bonus action and Ki for exactly two follow-up strikes, n
   expect(session.status(token)).toMatchObject({ reactions: 0, attacksRemaining: 0 });
 });
 
+test('Extra Attack and Flurry use their normal budget and play as one manual turn sequence', () => {
+  library.edit(token.characterSheetId, { classId: 'monk', level: 5 });
+  session.startTurn(token);
+  const roll = (id) =>
+    session.commitAction(
+      session.prepareAction(token, id),
+      'Natural 14',
+      { label: 'Unarmed strike', total: 17, naturalD20: 14, breakdown: '1d20+3 [14] = 17' },
+      { manual: false, mode: 'melee', targets: [{ tokenId: 'target', count: 1, name: 'Target' }] },
+      [],
+      { queueAttack: true }
+    );
+  const first = roll('attack:unarmed');
+  const second = roll('attack:unarmed');
+  session.useAction(token, 'ability:flurry');
+  const flurryFirst = roll('bonus:flurry-strike');
+  const flurrySecond = roll('bonus:flurry-strike');
+  expect([first, second, flurryFirst, flurrySecond].every((entry) => entry.visualDeferred)).toBe(
+    true
+  );
+  expect(session.status(token)).toMatchObject({
+    queuedAttacks: 4,
+    attacksRemaining: 0,
+    bonusAttacksRemaining: 0,
+  });
+  expect(session.finishAttackSeries(token).map(({ sequence }) => sequence)).toEqual([
+    first.sequence,
+    second.sequence,
+    flurryFirst.sequence,
+    flurrySecond.sequence,
+  ]);
+  expect(session.attackDamage(token)).toEqual([]);
+});
+
 test('a no-action turn-limited feature refreshes on each creature turn, not each view or End Turn', () => {
   const custom = library.actions.upsert(token.characterSheetId, {
     name: 'Once per turn',

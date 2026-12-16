@@ -48,11 +48,12 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-async function pendingDefenceFixture() {
+async function pendingDefenceFixture({ queueAttack = false } = {}) {
   await sheets.open(token);
   const library = services.library;
   token.world = { x: 1.5, y: 0, z: 1.5 };
   const sword = library.add(token.characterSheetId, 'item:longsword', { equip: true });
+  if (queueAttack) library.edit(token.characterSheetId, { classId: 'fighter', level: 5 });
   const defender = {
     id: 'defender',
     name: 'Defender',
@@ -92,10 +93,45 @@ async function pendingDefenceFixture() {
       mode: 'melee',
       targets: [{ tokenId: defender.id, count: 1, name: 'Defender' }],
     },
-    [{ tokenId: defender.id, label: 'Attack', expression: '1d20', text: 'Attack rolled', summary }]
+    [{ tokenId: defender.id, label: 'Attack', expression: '1d20', text: 'Attack rolled', summary }],
+    { queueAttack }
   );
   return { library, combat, defender, used };
 }
+
+test('Finish & Play waits for the defender and shows damage after playback without spending the second attack', async () => {
+  const { combat, defender, used } = await pendingDefenceFixture({ queueAttack: true });
+  sheets.root.querySelector('[data-sheet-section="combat"]').click();
+  const finish = () => sheets.root.querySelector('[data-sheet-action="attack-series-finish"]');
+  const damage = () => document.querySelector('[aria-label="Damage for confirmed hits"]');
+  const play = sheets.gameManager.token3DAdapter.playTokenAction;
+  expect(finish().disabled).toBe(true);
+  expect(damage()).toBeNull();
+  const pass = combat
+    .availableActions(defender)
+    .find((action) => action.defenceFor?.decision === 'pass');
+  combat.respondToDefence(defender, pass.id);
+  expect(finish().disabled).toBe(false);
+  expect(play).not.toHaveBeenCalled();
+  let recover;
+  play.mockImplementationOnce(() => new Promise((resolve) => (recover = resolve)));
+  finish().click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(play).toHaveBeenCalledWith(
+    token,
+    used.visual.actionId,
+    expect.objectContaining({
+      waitForFinish: true,
+      resolution: { targetId: defender.id, result: 'hit' },
+    })
+  );
+  expect(damage()).toBeNull();
+  recover(true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(damage().textContent).toContain('Longsword damage');
+  expect(finish()).toBeNull();
+  expect(combat.status(token)).toMatchObject({ isTurn: true, attacksRemaining: 1 });
+});
 
 test('the defender gets an incoming React/Pass panel and confirms Shield before the original attack plays', async () => {
   const { combat, defender, used } = await pendingDefenceFixture();

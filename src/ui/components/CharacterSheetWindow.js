@@ -2,6 +2,7 @@ import { getTokenDisplayName } from '../../entities/creatures/creatureHelpers.js
 import { changeCampaignView } from '../../campaigns/SceneWorld.js';
 import { ErrorHandler, ERROR_SEVERITY, ERROR_CATEGORY } from '../../utils/error/ErrorHandler.js';
 import CharacterSheetContent from './CharacterSheetContent.js';
+import { stylePopout } from './popoutAppearance.js';
 
 const VIEWPORT_MARGIN = 8;
 const MIN_WIDTH = 280;
@@ -103,6 +104,7 @@ export default class CharacterSheetWindow {
 
   hide() {
     this.characterContent.services?.targeting?.cancelFor(this.activeToken);
+    this.characterContent.combatPopup?.close();
     this._commitNameEdit();
     this.heading.blur();
     this._endGesture();
@@ -137,27 +139,7 @@ export default class CharacterSheetWindow {
       }
       this._popout = popout;
       const popoutDocument = popout.document;
-      popoutDocument.documentElement.lang = document.documentElement.lang;
-      const base = popoutDocument.createElement('base');
-      base.href = document.baseURI;
-      popoutDocument.head.append(base);
-      for (const style of document.querySelectorAll('style, link[rel~="stylesheet"]')) {
-        popoutDocument.head.append(style.cloneNode(true));
-      }
-      this._syncPopoutAppearance();
-      this._appearanceObserver = new MutationObserver((records) => {
-        if (
-          records.some(
-            ({ attributeName }) =>
-              attributeName === 'style' || attributeName.startsWith('data-menu-')
-          )
-        )
-          this._syncPopoutAppearance();
-      });
-      this._appearanceObserver.observe(document.documentElement, {
-        attributes: true,
-      });
-      popoutDocument.body.className = 'character-sheet-popout';
+      this._disconnectAppearance = stylePopout(popout, 'character-sheet-popout');
       this._commitNameEdit();
       this._blurFocusedControl();
       this._endGesture();
@@ -184,8 +166,9 @@ export default class CharacterSheetWindow {
   dock({ focus = true } = {}) {
     const popout = this._popout;
     if (!popout) return;
-    this._appearanceObserver?.disconnect();
-    this._appearanceObserver = null;
+    this.characterContent.combatPopup?.close();
+    this._disconnectAppearance?.();
+    this._disconnectAppearance = null;
     this._commitNameEdit();
     this._blurFocusedControl();
     popout.removeEventListener('resize', this._onViewportResize);
@@ -199,23 +182,6 @@ export default class CharacterSheetWindow {
       window.focus();
       this.popoutButton.focus({ preventScroll: true });
     }
-  }
-
-  _syncPopoutAppearance() {
-    if (!this._popout || this._popout.closed) return;
-    const source = document.documentElement;
-    const target = this._popout.document.documentElement;
-    for (const { name } of Array.from(target.attributes))
-      if (name.startsWith('data-menu-') && !source.hasAttribute(name)) target.removeAttribute(name);
-    for (const { name, value } of Array.from(source.attributes))
-      if (name.startsWith('data-menu-')) target.setAttribute(name, value);
-    const appearanceVariable = (name) =>
-      name.startsWith('--appearance-') || name.startsWith('--menu-');
-    for (const name of Array.from(target.style))
-      if (appearanceVariable(name)) target.style.removeProperty(name);
-    for (const name of Array.from(source.style))
-      if (appearanceVariable(name))
-        target.style.setProperty(name, source.style.getPropertyValue(name));
   }
 
   closeTab(token) {

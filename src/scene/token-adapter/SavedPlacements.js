@@ -147,6 +147,7 @@ export function combatTargetMatchesScene(scene, visual) {
 }
 
 export function receiptVisualPresentation(commandId, receipt, scene) {
+  if (receipt.visualDeferred) return null;
   const response = receipt.kind === 'action.use' ? receipt.attackResponse : null;
   const visual =
     response?.visual ??
@@ -170,7 +171,7 @@ export function receiptVisualPresentation(commandId, receipt, scene) {
 }
 
 export function receiptPresentations(commandId, receipt, scene) {
-  const entries = [];
+  const entries = [...(receipt.attackVisuals ?? [])];
   if (receipt.motion)
     entries.push({
       commandId,
@@ -454,7 +455,7 @@ function recordSharedPlacement(adapter, token, previous, checkpoint) {
 
 function recordSharedVisual(
   token,
-  { actionId, animationKey, cover, contact, defence, resolution }
+  { actionId, animationKey, cover, contact, defence, resolution, attackSeriesId, combo }
 ) {
   const autosave = this.gameManager.sceneAutosave;
   const library = autosave?.library;
@@ -463,12 +464,14 @@ function recordSharedVisual(
   const placement = this.getStablePlacement(token);
   const from = { mapId: token.mapId ?? 'map-main', ...clone(placement) };
   this._sharedVisualPresentations ??= new Map();
-  this._sharedVisualPresentations.set(token, {
-    commandId: globalThis.crypto.randomUUID(),
+  this._sharedVisualPresentations.set(attackSeriesId ?? token, {
+    commandId: attackSeriesId ?? globalThis.crypto.randomUUID(),
     tokenId: token.id,
     kind: 'emote',
     actionId,
     animationKey,
+    ...(attackSeriesId ? { attackSeries: true } : {}),
+    ...(combo ? { combo } : {}),
     ...(contact ? { contact: clone(contact) } : {}),
     ...(defence ? { defence: clone(defence) } : {}),
     ...(resolution ? { resolution: clone(resolution) } : {}),
@@ -716,14 +719,14 @@ function getSharedPresentations(scene) {
     captured.motion.continuing = this._movementRoutes?.has(token) === true;
     result.push(captured);
   }
-  for (const [token, entry] of this._sharedVisualPresentations || []) {
-    const actor = scene.creatures.find((actor) => actor.id === token.id);
+  for (const [key, entry] of this._sharedVisualPresentations || []) {
+    const actor = scene.creatures.find((actor) => actor.id === entry.tokenId);
     if (
       !actor ||
       !samePlacement(entry.placement, sceneActorPlacement(scene, actor)) ||
       !combatTargetMatchesScene(scene, entry)
     ) {
-      this._sharedVisualPresentations.delete(token);
+      this._sharedVisualPresentations.delete(key);
       continue;
     }
     result.push(clone(entry));

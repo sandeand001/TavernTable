@@ -9,15 +9,15 @@ export function aimChild(joint, child, goal, three) {
   joint.updateWorldMatrix(false, true);
 }
 
-export function reachWithArm(upper, forearm, hand, goal, three, bendDirection = null) {
+export function reachWithLimb(upper, lower, end, goal, three, bendDirection = null) {
   const shoulder = upper.getWorldPosition(new three.Vector3());
-  const elbow = forearm.getWorldPosition(new three.Vector3());
-  const wrist = hand.getWorldPosition(new three.Vector3());
+  const elbow = lower.getWorldPosition(new three.Vector3());
+  const wrist = end.getWorldPosition(new three.Vector3());
   const a = shoulder.distanceTo(elbow);
   const b = elbow.distanceTo(wrist);
   const axis = goal.clone().sub(shoulder);
   const distance = axis.length();
-  if (!(a > 0 && b > 0 && distance > 0)) throw new Error('The reaching arm has no usable length');
+  if (!(a > 0 && b > 0 && distance > 0)) throw new Error('The reaching limb has no usable length');
   axis.divideScalar(distance);
   const length = Math.min(a + b, Math.max(Math.abs(a - b) + 1e-8, distance));
   const pole = (bendDirection?.clone() ?? elbow.clone().sub(shoulder)).projectOnPlane(axis);
@@ -27,11 +27,11 @@ export function reachWithArm(upper, forearm, hand, goal, three, bendDirection = 
   const bend = Math.sqrt(Math.max(0, a * a - arc * arc));
   aimChild(
     upper,
-    forearm,
+    lower,
     shoulder.clone().addScaledVector(axis, arc).addScaledVector(pole.normalize(), bend),
     three
   );
-  aimChild(forearm, hand, shoulder.addScaledVector(axis, length), three);
+  aimChild(lower, end, shoulder.addScaledVector(axis, length), three);
 }
 
 const combatRigs = new WeakMap();

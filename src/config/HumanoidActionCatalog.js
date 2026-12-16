@@ -199,7 +199,7 @@ export const HEAVY_BLADE_ACTIONS = Object.freeze(
   }))
 );
 
-export const UNARMED_PUNCH_ACTIONS = Object.freeze(['combat-unarmed-right', 'combat-unarmed-hook']);
+export const UNARMED_STRIKE_ACTIONS = Object.freeze(['combat-unarmed-hook', 'combat-unarmed-kick']);
 
 const EXTRA_COMBAT_PREVIEWS = [
   ['light-d', 'Thrust practice', 'combatLightThrustPreview', UAL2_CLOSE_STRIKES, 'Sword_Light_D'],
@@ -413,6 +413,8 @@ const SHOVE_ACTIONS = [false, true].map((armed) => ({
   revertTo: 'idle',
 }));
 
+const UNARMED_STEP_END = 13 / 30;
+
 export const MANUAL_ACTIONS = [
   ...[
     ['left', 'Punch_Jab', 'combatUnarmedLeft'],
@@ -426,22 +428,17 @@ export const MANUAL_ACTIONS = [
     description: 'Committed equipment-compatible unarmed presentation.',
     animation: {
       ...combatClip(key, UAL1_UNARMED, clipName),
-      ...(limb === 'kick'
-        ? {}
-        : {
-            stepApproach: {
-              ...combatClip('unarmedStepSource', UAL1_BLADE_CYCLES, 'Sword_Attack'),
-              end: 13 / 30,
-            },
-          }),
+      stepApproach: {
+        ...combatClip('unarmedStepSource', UAL1_BLADE_CYCLES, 'Sword_Attack'),
+        end: UNARMED_STEP_END,
+        keepStrikeStance: limb === 'kick',
+      },
     },
     strike: {
       limb: limb === 'left' ? 'left-hand' : limb === 'right' ? 'right-hand' : 'right-foot',
-      impactTime: limb === 'kick' ? 16 / 30 : 13 / 30 + (limb === 'left' ? 6 / 30 : 12 / 30),
-      alignmentStart: limb === 'kick' ? 4 / 30 : 8 / 30,
-      alignmentEnd: limb === 'kick' ? 16 / 30 : 13 / 30,
-      recoveryStart: limb === 'kick' ? 20 / 30 : 13 / 30 + (limb === 'left' ? 26 / 30 : 1),
-      reverseStep: limb !== 'kick',
+      impactTime: UNARMED_STEP_END + (limb === 'kick' ? 16 : limb === 'left' ? 6 : 12) / 30,
+      alignmentStart: 0,
+      alignmentEnd: UNARMED_STEP_END,
       defence: COMBAT_EVASION.id,
       evasion: limb === 'kick' ? 'low' : 'upper',
     },
@@ -459,16 +456,14 @@ export const MANUAL_ACTIONS = [
       ...combatClip('combatUnarmedHook', UAL2_CLOSE_STRIKES, 'Melee_Hook_WithRecovery'),
       stepApproach: {
         ...combatClip('unarmedStepSource', UAL1_BLADE_CYCLES, 'Sword_Attack'),
-        end: 13 / 30,
+        end: UNARMED_STEP_END,
       },
     },
     strike: {
       limb: 'right-hand',
       impactTime: 20 / 30,
-      alignmentStart: 8 / 30,
-      alignmentEnd: 13 / 30,
-      recoveryStart: 27 / 30,
-      reverseStep: true,
+      alignmentStart: 0,
+      alignmentEnd: UNARMED_STEP_END,
       defence: COMBAT_EVASION.id,
       evasion: 'upper',
     },

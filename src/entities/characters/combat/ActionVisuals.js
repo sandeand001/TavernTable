@@ -4,12 +4,12 @@ import {
   HEAVY_BLADE_ACTIONS,
   LIGHT_SWORD_ACTIONS,
   matchesStrikePlacement,
-  UNARMED_PUNCH_ACTIONS,
+  UNARMED_STRIKE_ACTIONS,
 } from '../../../config/HumanoidActionCatalog.js';
 import {
   equippedWeaponVisual,
   HEAVY_BLADE_VISUALS,
-  isMeleeBladeVisual,
+  isMeleeWeaponVisual,
   ONE_HANDED_BLADE_VISUALS,
   unarmedStrikeLimb,
   weaponVisualForEntry,
@@ -29,7 +29,7 @@ const BLADE_ACTIONS = [
 const SWORD_ACTIONS = [...BLADE_ACTIONS, ...LIGHT_SWORD_ACTIONS.map(({ id }) => id)];
 const HEAVY_ACTIONS = HEAVY_BLADE_ACTIONS.map(({ id }) => id);
 const CONTACT_ACTIONS = [...SWORD_ACTIONS, ...HEAVY_ACTIONS, 'combat-blade-a', 'combat-cast-touch'];
-const UNARMED_ACTIONS = ['combat-unarmed-left', 'combat-unarmed-kick', ...UNARMED_PUNCH_ACTIONS];
+const UNARMED_ACTIONS = ['combat-unarmed-left', 'combat-unarmed-right', ...UNARMED_STRIKE_ACTIONS];
 const COMBAT_ACTIONS = new Set([
   ...CONTACT_ACTIONS,
   ...UNARMED_ACTIONS,
@@ -78,7 +78,7 @@ function isStrikePlacement(contact, result, additionalKeys = []) {
         contact.limb === undefined &&
         ['arrow', 'bolt', 'thrown'].includes(contact.projectile)
       : contact.limb === undefined
-        ? isMeleeBladeVisual(contact.weapon)
+        ? isMeleeWeaponVisual(contact.weapon)
         : contact.weapon === undefined &&
           ['left-hand', 'right-hand', 'right-foot'].includes(contact.limb)) &&
     Number.isFinite(contact.facingAngle) &&
@@ -232,7 +232,7 @@ export function combatVisualForUse(action, character, catalog, previousVisual = 
       const limb = unarmedStrikeLimb(character, catalog);
       commandId =
         limb === 'right' && action.sequence
-          ? pickStrike(UNARMED_PUNCH_ACTIONS, action.sequence, previousVisual)
+          ? pickStrike(UNARMED_STRIKE_ACTIONS, action.sequence, previousVisual)
           : `combat-unarmed-${limb}`;
     } else {
       const item = character.equipment.find(
@@ -250,6 +250,8 @@ export function combatVisualForUse(action, character, catalog, previousVisual = 
         commandId = 'combat-ranged-throw';
       } else if (ranged && weaponStyle === 'bow' && style === 'bow') {
         commandId = 'combat-ranged-bow';
+      } else if (!ranged && weaponStyle === 'pick' && style === 'pick') {
+        commandId = 'combat-blade-cycle-a';
       } else if (
         !ranged &&
         weaponStyle === style &&

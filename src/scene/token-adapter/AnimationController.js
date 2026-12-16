@@ -26,6 +26,8 @@ import {
   HEAVY_BLADE_ACTIONS,
 } from '../../config/HumanoidActionCatalog.js';
 import { prepareHeavyAttackBody } from './HeavyAttackBody.js';
+import { chainStrike, sliceAttackClip } from './AttackCombination.js';
+import { captureBonePose, restoreBonePose } from './StationaryEvasion.js';
 import {
   HUMANOID_HIPS,
   cloneHumanoidRig,
@@ -64,6 +66,11 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
   const adapter = this;
   class TokenAnimationMixer extends three.AnimationMixer {
     update(delta) {
+      const step = adapter._combatContacts?.get(tokenEntry);
+      if (step?.attacker === tokenEntry && step.restoreAttackStep) {
+        step.restoreAttackStep();
+        step.restoreAttackStep = null;
+      }
       adapter._restoreWeaponGrip(tokenEntry);
       const manual = adapter._manualAnimationStates.get(tokenEntry);
       const preparation = manual?.preparation;
@@ -668,7 +675,9 @@ async function _ensureTokenAnimation(tokenEntry, descriptor, { beforeApply } = {
     });
     clip.duration = 1;
   }
-  const heavy = HEAVY_BLADE_ACTIONS.find(({ animation }) => animation.key === descriptor.key);
+  const heavy = HEAVY_BLADE_ACTIONS.find(
+    ({ animation }) => animation.key === (descriptor.chainSource ?? descriptor.key)
+  );
   if (heavy) {
     const ready = await this._resolveAnimationClip(COMBAT_STANCES.heavy, null, data.clipOptions);
     const model = await this._cloneTemplate(data.templateRoot);
@@ -676,11 +685,29 @@ async function _ensureTokenAnimation(tokenEntry, descriptor, { beforeApply } = {
     clip = prepareHeavyAttackBody(clip, ready, model, three, heavy.strike.entryDuration);
   }
   if (descriptor.returnStep) clip = prepareReturnStep(clip, descriptor.returnStep, three);
+  if (descriptor.comboCut) {
+    const stance = COMBAT_STANCES[descriptor.comboStance ?? 'melee'];
+    const ready = await this._resolveAnimationClip(stance, null, data.clipOptions);
+    if (!ready) throw new Error('The authored combination needs its guard pose');
+    clip = sliceAttackClip(
+      clip,
+      descriptor.comboCut,
+      three,
+      ready,
+      stance.holdAt === 'end' ? ready.duration : 0
+    );
+    if (descriptor.comboStance === 'heavy') {
+      const model = await this._cloneTemplate(data.templateRoot);
+      if (!model) throw new Error('The heavy combination has no grounded body rig');
+      clip = prepareHeavyAttackBody(clip, ready, model, three);
+    }
+  }
   if (descriptor.stepApproach) {
     const step = await this._resolveAnimationClip(descriptor.stepApproach, null, data.clipOptions);
     if (!step) throw new Error('The authored unarmed approach is unavailable');
-    clip = prepareUnarmedStep(clip, step, descriptor.stepApproach.end, three);
+    clip = prepareUnarmedStep(clip, step, descriptor.stepApproach, three);
   }
+  if (descriptor.chainCut) clip = sliceAttackClip(clip, descriptor.chainCut, three);
   if (this._tokenAnimationData.get(tokenEntry) !== data || !tokenEntry.__threeMesh)
     throw new Error('The creature was removed while preparing its animation');
   beforeApply?.();
@@ -730,7 +757,7 @@ function prepareReturnStep(clip, step, three) {
   return result;
 }
 
-function prepareUnarmedStep(clip, step, duration, three) {
+function prepareUnarmedStep(clip, step, { end: duration, keepStrikeStance }, three) {
   if (!(duration > 0 && duration <= step.duration))
     throw new Error('The authored unarmed approach timing is invalid');
   const result = clip.clone();
@@ -753,6 +780,23 @@ function prepareUnarmedStep(clip, step, duration, three) {
       const normal = Array.from(source.evaluate(attackTime));
       if (!lower) {
         values.push(...normal);
+      } else if (keepStrikeStance) {
+        if (time >= duration && time <= duration + clip.duration) {
+          values.push(...normal);
+          continue;
+        }
+        const stepTime = Math.min(time, result.duration - time);
+        const sample = Array.from(walk.evaluate(stepTime));
+        const blend = three.MathUtils.smoothstep(stepTime, duration - 0.12, duration);
+        if (track.ValueTypeName === 'quaternion')
+          new three.Quaternion()
+            .fromArray(sample)
+            .slerp(new three.Quaternion().fromArray(normal), blend)
+            .toArray(values, values.length);
+        else
+          values.push(
+            ...sample.map((value, index) => three.MathUtils.lerp(value, normal[index], blend))
+          );
       } else if (time <= duration) {
         values.push(...walk.evaluate(time));
       } else if (time >= duration + clip.duration) {
@@ -782,7 +826,7 @@ function prepareUnarmedStep(clip, step, duration, three) {
   return result;
 }
 
-function prepareHeldArms(tokenEntry, definition, data, key) {
+function prepareHeldArms(tokenEntry, definition, data, key, guard) {
   if (definition.holdArms) {
     // Clip actions own retargeted clones; preserve occupied arms through the full blend.
     const clip = data.actions[key].getClip();
@@ -794,7 +838,11 @@ function prepareHeldArms(tokenEntry, definition, data, key) {
       if (!match || !definition.holdArms.includes(match[2])) continue;
       const bone = tokenEntry.__threeMesh.getObjectByName(match[1]);
       if (!bone) throw new Error(`The unarmed guard is missing ${match[1]}`);
-      const pose = bone[match[3]].toArray();
+      const pose =
+        guard?.tracks
+          .find(({ name }) => name === track.name)
+          ?.createInterpolant()
+          .evaluate(0) ?? bone[match[3]].toArray();
       if (track.getValueSize() !== pose.length)
         throw new Error('The unarmed guard track has an incompatible value shape');
       for (let offset = 0; offset < track.values.length; offset += pose.length)
@@ -808,7 +856,7 @@ function _startPreparedTokenAction(
   tokenEntry,
   definition,
   key,
-  { placement = null, contact = null } = {}
+  { placement = null, contact = null, waitForFinish = false } = {}
 ) {
   const data = this._tokenAnimationData.get(tokenEntry);
   const playback = contact?.defence
@@ -817,6 +865,7 @@ function _startPreparedTokenAction(
   const played = this.playTokenAnimation(tokenEntry, key, playback);
   if (!played || data.current !== key) throw new Error(`Unable to start action: ${definition.id}`);
   const manual = this._manualAnimationStates.get(tokenEntry);
+  manual.waitForFinish = waitForFinish;
   manual.aimHeading = this._combatAimFacings?.get(tokenEntry);
   if (playback.prepareDuration) {
     // Finish the opening-pose blend before consuming authored strike frames.
@@ -837,32 +886,175 @@ function _startPreparedTokenAction(
     this._startCombatDefence(contact);
   }
   this._movementRangeDirty = true;
+  let completion;
   if (definition.revertTo || placement) {
+    let settle;
+    let completed = false;
+    if (waitForFinish) completion = new Promise((resolve) => (settle = resolve));
     const action = data.actions[key];
-    const finished = (event) => {
-      if (event.action !== action) return;
+    const finish = () => {
       if (this._getManualAnimationState(tokenEntry)?.key !== key) return;
+      completed = true;
+      if (contact?.combo?.keepReach) contact.keepComboPlacement = true;
       if (placement) {
         this._finishCoverPlacement(tokenEntry, placement);
         data.mixer.removeEventListener('finished', finished);
         return;
       }
       this._clearManualAnimationState(tokenEntry);
-      this._setAnimation(tokenEntry, definition.revertTo, {
-        fadeIn: definition.playback.fadeOut,
-        fadeOut: definition.playback.fadeOut,
-        __releaseManual: true,
-      });
+      if (!contact?.keepComboPlacement)
+        this._setAnimation(tokenEntry, definition.revertTo, {
+          fadeIn: definition.playback.fadeOut,
+          fadeOut: definition.playback.fadeOut,
+          __releaseManual: true,
+        });
+    };
+    const finished = (event) => {
+      if (event.action !== action) return;
+      if (contact) contact.finishPlayback = finish;
+      else finish();
     };
     data.mixer.addEventListener('finished', finished);
     manual.onRelease = () => {
       data.mixer.removeEventListener('finished', finished);
-      if (contact) this._releaseCombatContact(contact);
-      else if (manual.aimHeading !== undefined)
-        this._applyOrientationImmediate(tokenEntry, tokenEntry.facingAngle ?? 0);
+      try {
+        if (contact) this._releaseCombatContact(contact);
+        else if (manual.aimHeading !== undefined)
+          this._applyOrientationImmediate(tokenEntry, tokenEntry.facingAngle ?? 0);
+      } finally {
+        settle?.(completed);
+      }
     };
   }
-  return true;
+  return completion ?? true;
+}
+
+async function _prepareAttackBurst(token, entries, { families, authored }) {
+  const pair = entries[0].contact ?? entries[0].defence;
+  const target = this.gameManager.placedTokens.find(({ id }) => id === pair.targetId);
+  await Promise.all([token.__threeMeshPromise, target?.__threeMeshPromise]);
+  await this._waitForCombatContact(token, pair.targetId);
+  const data = this._tokenAnimationData.get(token);
+  const targetData = this._tokenAnimationData.get(target);
+  if (!data || !targetData || !target?.__threeMesh || !token.__threeMesh)
+    throw new Error('The attack burst needs both visible humanoid rigs');
+  if (this._getManualAnimationState(token) || this._getManualAnimationState(target))
+    throw new Error('The participants must finish their current visuals before linking strikes');
+  const three = await this._getThree();
+  const mesh = token.__threeMesh;
+  mesh.updateWorldMatrix(true, true);
+  const anchor = {
+    position: mesh.position.clone(),
+    world: mesh.getWorldPosition(new three.Vector3()),
+    rotation: mesh.getWorldQuaternion(new three.Quaternion()),
+    scale: mesh.getWorldScale(new three.Vector3()),
+    yaw: mesh.rotation.y,
+    facing: this._combatAimFacings?.get(token) ?? token.facingAngle ?? 0,
+  };
+  const targetPose = captureBonePose(target.__threeMesh);
+  const targetSample = new three.Group();
+  const targetModel = await this._cloneTemplate(targetData.templateRoot);
+  if (!targetModel) throw new Error('The defender does not have a collision preview');
+  targetSample.add(targetModel);
+  target.__threeMesh.updateWorldMatrix(true, true);
+  target.__threeMesh.matrixWorld.decompose(
+    targetSample.position,
+    targetSample.quaternion,
+    targetSample.scale
+  );
+  restoreBonePose(targetSample, targetPose);
+  targetSample.updateMatrixWorld(true);
+  const beats = [];
+  let frame = anchor;
+  for (const [index, entry] of entries.entries()) {
+    const family = families[index];
+    const original = getManualAction(entry.actionId);
+    const availability = this.getManualActionAvailability(token, entry.actionId, {
+      approved: true,
+    });
+    if (!availability.allowed) throw new Error(availability.reason);
+    await this._ensureTokenAnimation(token, original.animation);
+    const definition = chainStrike(original, data.clips[entry.animationKey], {
+      family,
+      index,
+      size: entries.length,
+      authored,
+      miss: !!entry.defence,
+    });
+    const descriptor = definition.animation;
+    await this._ensureTokenAnimation(
+      token,
+      authored ? descriptor : { ...descriptor, chainSource: original.animation.key }
+    );
+    if (mesh.getObjectByName('EquippedWeapon') || mesh.getObjectByName('EquippedShield')) {
+      const guard = data.actions[this._combatIdleKey(token) || 'idle']?.getClip();
+      prepareHeldArms(token, definition, data, descriptor.key, guard);
+    }
+    if (family === 'heavy') await this._prepareHeavyEdge(token, descriptor.key);
+    const flow = {
+      anchor,
+      frame,
+      targetPose,
+      targetSample,
+      keepReach: index < entries.length - 1,
+      family,
+      authored: descriptor.comboCut ? authored : null,
+      ...(authored === 'unarmed'
+        ? {
+            emptyHands: true,
+            committedDefinition: original,
+            compactRecovery: !descriptor.comboCut,
+            gatherForDefence: !descriptor.comboCut && !!entries[index + 1]?.defence,
+          }
+        : {}),
+    };
+    const requested = entry.contact ?? entry.defence;
+    const adjustments =
+      authored && (authored !== 'regular' || index === 1) ? [0, 0.75, -0.75, 1.5, -1.5] : [0];
+    let contact;
+    for (const [attempt, adjustment] of adjustments.entries()) {
+      const marker = definition.strike.impactTime + adjustment / 30;
+      const timed = adjustment
+        ? {
+            ...definition,
+            strike: { ...definition.strike, impactTime: marker, alignmentEnd: marker },
+          }
+        : definition;
+      try {
+        contact = await this._prepareCombatContact(token, timed, descriptor.key, requested, flow);
+        break;
+      } catch (error) {
+        if (error.code !== 'unreachable-melee-contact' || attempt === adjustments.length - 1)
+          throw error;
+      }
+    }
+    frame = contact.nextFrame;
+    beats.push({ actionId: entry.actionId, definition, key: descriptor.key, contact });
+  }
+  return beats;
+}
+
+function _releaseAttackBurst(token, beats) {
+  const current = this._combatContacts?.get(token);
+  if (current && !beats.some(({ contact }) => contact === current)) return;
+  if (current) {
+    this._cancelCombatContact(token);
+    return;
+  }
+  const activeKey = this._tokenAnimationData.get(token)?.current;
+  const retained = beats.some(
+    ({ key, contact }) => key === activeKey && contact.keepComboPlacement
+  );
+  if (
+    retained &&
+    token.__threeMesh &&
+    !this.isMovementInProgress(token) &&
+    !this._getManualAnimationState(token)
+  ) {
+    this._positionMesh(token.__threeMesh, token);
+    this._applyOrientationImmediate(token, token.facingAngle ?? 0);
+    this._setAnimation(token, 'idle', { __releaseManual: true });
+  }
 }
 
 function prepareBlockedStrike(adapter, data, definition, key, three) {
@@ -909,12 +1101,13 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
   if (this._getManualAnimationState(tokenEntry)?.furniturePlacement)
     throw new Error('Move the creature to stand up before playing a full-body action');
   const paired = options.contact ?? options.defence;
+  const prepared = options.flow?.prepared;
   if (options.contact && options.defence)
     throw new Error('A melee visual cannot hit and dodge the same strike');
-  if (paired) {
+  if (!prepared && paired) {
     await this._waitForCombatContact(tokenEntry, paired.targetId);
     this._clearManualAnimationState(tokenEntry);
-  } else this._cancelCombatContact(tokenEntry);
+  } else if (!prepared) this._cancelCombatContact(tokenEntry);
   const data = this._tokenAnimationData.get(tokenEntry);
   if (!data) throw new Error('Creature animations are not ready yet');
   if (data.loadingManualAction) throw new Error('Another creature action is still loading');
@@ -947,6 +1140,25 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
   data.loadingManualAction = commandId;
   let contact = null;
   try {
+    if (prepared) {
+      const pin = prepared.contact.committedContact;
+      if (
+        prepared.actionId !== commandId ||
+        prepared.contact.attacker !== tokenEntry ||
+        pin.targetId !== paired?.targetId ||
+        pin.result !== paired.result ||
+        pin.profile !== paired.profile ||
+        pin.limb !== paired.limb ||
+        pin.weapon !== paired.weapon
+      )
+        throw new Error('The checked strike does not match the released attack');
+      if (!this._activateCombatContact(prepared.contact)) return false;
+      contact = prepared.contact;
+      return await this._startPreparedTokenAction(tokenEntry, prepared.definition, prepared.key, {
+        contact,
+        waitForFinish: true,
+      });
+    }
     const choices = definition.choices?.filter((key) => data.actions[key]);
     if (
       options.animationKey !== undefined &&
@@ -954,12 +1166,13 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
       !choices?.includes(options.animationKey)
     )
       throw new Error('The approved visual variant does not belong to this action');
-    const key =
+    const originalKey =
       options.animationKey ??
       (choices?.length
         ? choices[Math.floor(Math.random() * choices.length)]
         : definition.animation?.key);
-    if (!key) throw new Error(`Manual action has no available animation: ${commandId}`);
+    if (!originalKey) throw new Error(`Manual action has no available animation: ${commandId}`);
+    const key = originalKey;
     let playbackKey = key;
     const descriptors = [definition.animation, definition.returnAnimation].filter(Boolean);
     for (const descriptor of descriptors) {
@@ -1019,14 +1232,15 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
       contact = await this._prepareCombatContact(tokenEntry, definition, playbackKey, paired);
       requireGrounded();
     }
-    this._startPreparedTokenAction(tokenEntry, definition, playbackKey, {
+    const finished = this._startPreparedTokenAction(tokenEntry, definition, playbackKey, {
       placement,
       contact,
+      waitForFinish: options.waitForFinish === true,
     });
-    if (options.approved !== true)
+    if (options.approved !== true && options.skipSharedVisual !== true)
       this.recordSharedVisual(tokenEntry, {
         actionId: commandId,
-        animationKey: key,
+        animationKey: originalKey,
         ...(contact
           ? {
               [contact.contact.result === 'miss' ? 'defence' : 'contact']: contact.contact,
@@ -1034,8 +1248,13 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
           : {}),
         ...(options.resolution ? { resolution: options.resolution } : {}),
         ...(placement ? { cover: placement } : {}),
+        ...(options.attackSeriesId ? { attackSeriesId: options.attackSeriesId } : {}),
+        ...(options.combo ? { combo: options.combo } : {}),
       });
-    return true;
+    if (options.waitForFinish !== true) return true;
+    const completed = await finished;
+    if (completed && contact?.reactionFinished) await contact.reactionFinished;
+    return completed;
   } catch (error) {
     if (contact) this._cancelCombatContact(tokenEntry);
     throw error;
@@ -1233,6 +1452,8 @@ function _scheduleManualAnimationRevert(tokenEntry, delayMs, revertKey, revertOp
 }
 
 export function installAnimationMethods(prototype) {
+  prototype._prepareAttackBurst = _prepareAttackBurst;
+  prototype._releaseAttackBurst = _releaseAttackBurst;
   prototype._startPreparedTokenAction = _startPreparedTokenAction;
   prototype._setupAnimationSet = _setupAnimationSet;
   prototype._alignLedgeHangGrip = _alignLedgeHangGrip;

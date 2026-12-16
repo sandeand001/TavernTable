@@ -328,11 +328,11 @@ then caught the short punch and absent target reaction; the correction follows.
 
 ### Measured unarmed contact correction
 
-Current selection policy (user update, 2026-12-12): any equipped weapon means
-an unarmed kick; punches are reserved for weaponless combatants. Unequipped
-carried weapons do not count. The earlier left-hand motion and contact remain
-readable for committed/saved visuals, but are not selected for new armed uses.
-This changes presentation only, not equipment, rolls, attack costs or damage.
+Any equipped weapon means an unarmed kick. Weaponless combatants alternate
+between the authored hook and the measured kick. The lower straight cross
+was removed from new selections after visual review. It and the earlier
+left-hand punch remain readable in committed visuals. Unequipped equipment
+does not change the pool. Attack rolls, costs and damage are unchanged.
 
 The saved reported punch kept natural 17 / total 22 but had no outcome/contact:
 unarmed commands had not entered the paired-hit pipeline. They now use the same
@@ -341,10 +341,11 @@ Public contacts identify a reviewed striking limb instead of pretending the
 equipped sword is the attacking surface.
 
 The contact planner samples actual skinned knuckles/foot vertices and posed
-target triangles. Punches compose the already-reviewed `Sword_Attack` lower-body
-step, the full authored punch at that reached stance, then the same approach in
-reverse. Only the lower-body step is reused; no extra sword swing or attack is
-played. Source GLBs and inventory motion counts remain unchanged. In-place
+target triangles. Punches and kicks use a lower-body step with alternating
+foot plants on approach and retreat. Root travel ends before the strike,
+and the authored strike and recovery play from the reached stance. Only
+footwork is borrowed; no extra sword swing or attack is played. Source GLBs
+and inventory motion counts remain unchanged. In-place
 miss/standalone variants preserve the previous no-lunge behavior. Striking-limb
 markers are measured at full extension and pinned even with uneven frames.
 The existing trimmed defender reaction starts only at confirmed contact.
@@ -538,8 +539,8 @@ Current and next candidate batches:
   greataxes use the heavy pool; battleaxes use it only via the explicit
   two-handed option with a hand free. Those grip requirements still apply to
   the rules, regardless of the interim visual. Heavy D is practice only.
-- **UAL2 close strikes:** the weaponless hook adds its authored recovery to
-  the committed punch pool. Uppercut, knee and combo are independent
+- **UAL2 close strikes:** the weaponless hook joins the measured kick in
+  the committed unarmed pool. Uppercut, knee and the authored combo are independent
   previews; they do not replace the equipped-weapon kick or add attacks.
 - **UAL2 archery:** the bow follows the left hand and the arrow follows the
   draw hand through the nock and release. Aiming high/low and rapid fire
@@ -697,6 +698,75 @@ sustained-fire drills, source combos and dashes, bounded cast holds, additional
 reactions and collapses. These one-shot in-place previews do not activate
 movement, death, extra attacks or damage. Participant previews use the same
 grounded-action authorization and shared playback as the existing emotes.
+
+Use the regular attack and target picker during a tracked turn. Each roll
+settles any Shield/Pass decision, then waits in the queue. **Finish & Play
+Attacks** plays the results without spending unused attacks or ending the
+turn. **End Turn** also releases any resolved queued attacks; it cannot pass
+an unresolved defense on behalf of the defender.
+
+#### Queued strike choreography and source inventory
+
+The renderer checks same-target melee bursts before playback. One strike
+keeps its full standalone cycle. Two or three linked strikes share one
+opening and one return to guard; a longer line takes short guard resets
+between bursts. An empty-handed unarmed string can stay linked for up to
+five strikes when every contact and defense path fits. Otherwise it keeps
+the verified shorter bursts, including `3 + 2` for five. These caps are
+on choreography, not attacks per turn or the bonus strikes Flurry grants.
+
+| Source motion reviewed | Use for a resolved queue |
+| ---------------------- | ------------------------ |
+| UAL2 `Sword_Regular_Combo` (90 source frames) | The checked opening pair for one-handed sword, axe and war-pick hits, only where the actual edge or pick point reaches. Do not copy the extra strikes from the source. |
+| UAL2 `Sword_Light_Combo` (102 frames); Light A/B/C and recoveries | Checked sword, axe, dagger and handaxe bursts use the authored opening cuts where the shorter reach and edge still fit, with impact markers near frames 7.5, 19.2 and 40. Stop before any unrolled cut. Light A/B/C supply single strikes and checked fallbacks. |
+| UAL2 `Sword_Heavy_Combo` (130 frames); Heavy A/B/C and recoveries, Heavy D | Checked two- and three-cut heavy bursts use the authored opening cuts, with impact markers near frames 14.5, 34 and 54. Keep the one-handed source pose and leave time for each defender response. Heavy A/B/C remain available for singles and checked fallbacks; D and the full four-strike source stay in practice. |
+| UAL1 `Sword_Attack` / `Sword_Attack_Standing`, UAL2 Regular A/B/C | Checked standalone cuts supply regular sword, axe and short-blade links where the actual grip and striking surface fit. |
+| UAL2 `Melee_Combo` (68 frames); UAL2 `Melee_Hook` / `_Rec`; UAL1 `Kick` (33 frames) | An empty-handed string uses the source right knee, low right cross and left uppercut around frames 17, 34 and 44, then links checked hooks or kicks for the remaining rolls. A short planted gather after a kick leaves room for the next dodge. Hands carrying equipment and explicit repeat kicks keep the existing checked links. Standalone jab/cross receipts remain readable. |
+| UAL1 `Hit_Chest`, `Hit_Head`, `Hit_Stomach`, `Hit_Shoulder_L/R`; UAL2 shield/parry and existing stationary evasion | Linked hits select a short recoil by measured contact region. Wide misses also get a checked planted sway when the participants can move; this does not add a hit, block, AC bonus or Reaction. Shield or ward interceptions stop the burst instead of blending through the block. |
+| UAL2 bow notch/shoot/aim and `OverhandThrow`; UAL1 simple/double casting | Keep individual wind-up, release, travel and recovery. No melee links. |
+
+If a handoff, target pose or miss path cannot be checked, the sequence
+breaks before that link and uses the existing checked single-strike path.
+Different targets deliberately reset to guard for now; linked turns remain
+a follow-up. Every valid hit or miss keeps its recorded result if playback
+is interrupted. The view does not change canonical squares, facing, HP or
+resource costs.
+
+For a five-strike review, the **Unarmed Tester** in **Punches, Kicks and
+Shove** has a lab-only five-attack override. Earned attacks and Flurry
+limits are unchanged in ordinary campaigns. Unfitted melee props such as
+maces and polearms still use their existing generic visuals rather than
+pretending to have a checked striking surface.
+
+Native lab playback checked two- and three-hit light sword and greatsword
+bursts, a shield interruption, a greatsword dodge followed by a hit, and a
+greatsword hit followed by a dodge that required a reset. The unarmed
+tester completed five linked hits and a separate five-beat run with
+alternating hits and misses; the final dodge played without a guard reset.
+The existing kick-to-kick link remains available. In the authored clips,
+the Greatsword Tester's three misses played as hop, sway, hop, about
+0.65-0.67 seconds apart. The Light Sword tester's wide miss still showed
+a planted sway. Light blade approach and recovery use the planted-foot
+step without replacing the authored upper-body swing. Confirmed body hits
+can still clip through a shield that did not stop the attack; finding a
+visual opening around that guard remains separate from attack resolution.
+
+With a popped-out sheet, using an attack opens the normal target picker
+in a separate window that follows the sheet's live appearance settings.
+For repeated uses of the same Attack-action or Flurry strike, click
+in-range targets in the order you want to attack them. Repeated clicks
+add separate strikes, up to the remaining budget for the selected mode.
+Roll all or only the selected subset. Each strike still uses the normal
+single-target roll and validation; if a defender needs to React or Pass,
+roll the remaining selections from the same window afterward.
+**Finish & Play Attacks** only plays resolved rolls.
+After playback, that window shows damage for
+confirmed hits instead of putting roll buttons in the sheet log. It
+suggests known effects such as Sneak Attack, applicable smites with
+available slots, and active marks; players can add other named damage
+rolls. Confirm eligibility and spend additional resources manually, and
+apply HP changes manually. Free-play and off-turn reactions keep their
+existing flow.
 
 The [reusable review host](http://127.0.0.1:55172/) offers **Blades and Shields**,
 **Punches, Kicks and Shove**, **Bow, Throws and Spells**, and

@@ -2,7 +2,7 @@ import { characterActionOptions } from './actions.js';
 import {
   combatStanceForCharacter,
   equippedWeaponVisual,
-  isMeleeBladeVisual,
+  isMeleeWeaponVisual,
 } from '../../../config/WeaponVisualCatalog.js';
 import { copyRollSummary } from '../../../systems/dice/rollSummary.js';
 import { getManualAction } from '../../../config/HumanoidActionCatalog.js';
@@ -28,16 +28,21 @@ export function copyAttackResolution(value) {
   return { targetId: value.targetId, result: value.result };
 }
 
-export function effectiveArmorClass(library, target, effects = []) {
-  const defender = library.get(target.characterSheetId);
-  const shield = effects.some(
+export function shieldArmorBonus(target, effects = []) {
+  return effects.some(
     (effect) =>
       effect.kind === 'targets' &&
       effect.defence === 'shield' &&
-      effect.characterId === defender.id &&
+      effect.characterId === target.characterSheetId &&
       effect.targetTokenIds.includes(target.id)
-  );
-  return library.stats(defender).armorClass + (shield ? 5 : 0);
+  )
+    ? 5
+    : 0;
+}
+
+export function effectiveArmorClass(library, target, effects = []) {
+  const defender = library.get(target.characterSheetId);
+  return library.stats(defender).armorClass + shieldArmorBonus(target, effects);
 }
 
 export function resolveMeleeAttack({
@@ -150,7 +155,7 @@ export function resolveMeleeAttack({
     defender.conditions.some((condition) =>
       ['prone', 'unconscious', 'petrified', 'paralyzed'].includes(condition)
     ) ||
-    (!projectile && !limb && !isMeleeBladeVisual(weapon)) ||
+    (!projectile && !limb && !isMeleeWeaponVisual(weapon)) ||
     (projectile === 'thrown' && !projectileWeapon) ||
     (projectile === 'arrow' && weapon !== 'bow') ||
     (definition?.strike?.weapons && !definition.strike.weapons.includes(weapon))

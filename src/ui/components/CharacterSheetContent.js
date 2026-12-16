@@ -32,7 +32,15 @@ import { REST_STORAGE_PREFIX } from '../../entities/characters/CharacterRest.js'
 import { ACTION_STORAGE_PREFIX } from '../../entities/characters/CharacterActions.js';
 import { escapeHtml as escape } from '../characters/escapeHtml.js';
 import { renderPlayView } from '../characters/playViews.js';
-import { performPlayAction, rollForSheet, rollRecentAction } from '../characters/playActions.js';
+import { shieldArmorBonus } from '../../entities/characters/combat/AttackResolution.js';
+import { queuedAttacks } from '../../entities/characters/combat/AttackSeries.js';
+import CombatActionWindow from '../characters/CombatActionWindow.js';
+import {
+  finishAttackSeries,
+  performPlayAction,
+  rollForSheet,
+  rollRecentAction,
+} from '../characters/playActions.js';
 import CustomActionsEditor from '../characters/CustomActionsEditor.js';
 import PlayLayoutControls from '../characters/PlayLayoutControls.js';
 import { PLAY_LAYOUT_STORAGE_PREFIX } from '../../entities/characters/CharacterPlayLayout.js';
@@ -241,6 +249,7 @@ export default class CharacterSheetContent {
 
   show(token) {
     if (token !== this.token) {
+      this.combatPopup?.close();
       this._identityEdit?.element.blur();
       this._identityEdit = null;
       this.playChoices = {};
@@ -296,6 +305,7 @@ export default class CharacterSheetContent {
   }
 
   clear() {
+    this.combatPopup?.close();
     this.services?.targeting?.cancelFor(this.token);
     this._identityEdit = null;
     this.token = null;
@@ -312,6 +322,7 @@ export default class CharacterSheetContent {
   }
 
   destroy() {
+    this.combatPopup?.close();
     this.disclosures.destroy();
     this.services?.targeting?.cancelFor(this.token);
     this._identityEdit = null;
@@ -472,6 +483,9 @@ export default class CharacterSheetContent {
               library,
               session: this.services.combat,
               playerGameplay: this.services.playerGameplay,
+              attackSeriesPlaying: this.attackSeriesPlaying,
+              rollingSelectedAttacks: this.rollingSelectedAttacks,
+              pendingAttackDamage: this.pendingAttackDamage,
               token: this.token,
               character,
               snapshot: renderSnapshot,
@@ -516,6 +530,7 @@ export default class CharacterSheetContent {
     this._updateHistory(character);
     this.disclosures.sync();
     this._syncSavingControls();
+    this.combatPopup?.render();
   }
 
   _updateHistory(character) {
@@ -523,7 +538,7 @@ export default class CharacterSheetContent {
       session: this.services.combat,
       token: this.token,
       character,
-      editing: this.layoutControls.editing,
+      editing: this.layoutControls.editing || this.attackSeriesPlaying,
       unavailable: this.services.playerGameplay ? 'History unavailable for this player.' : null,
     });
     this.root.classList.add('sheet-with-history');
@@ -628,12 +643,14 @@ export default class CharacterSheetContent {
       this.token,
       this.services.combat?.movementCharacter(this.token, character) ?? character
     );
-    const armorClass =
-      this.services.sheetContext === 'library'
-        ? null
-        : (this.services.playerGameplay?.effectiveArmorClass?.(this.token) ??
-          this.services.combat?.effectiveArmorClass?.(this.token) ??
-          null);
+    const placed = this.services.sheetContext !== 'library';
+    const armorClass = placed
+      ? (this.services.playerGameplay?.effectiveArmorClass?.(this.token) ?? null)
+      : null;
+    const armorBonus =
+      placed && armorClass === null
+        ? shieldArmorBonus(this.token, this.services.combat?.effects)
+        : 0;
     const source = {
       id,
       tokenId: this.token.id,
@@ -641,6 +658,7 @@ export default class CharacterSheetContent {
       actions,
       movementTraits,
       armorClass,
+      armorBonus,
       allegiance: this.token.allegiance || 'neutral',
       creatureType: this.token.creatureType || 'humanoid',
       creatureSize: this.token.creatureSize || 'medium',
@@ -655,7 +673,7 @@ export default class CharacterSheetContent {
       return this._derivedSheet.sections;
     }
     const stats = library.stats(character);
-    if (armorClass !== null) stats.armorClass = armorClass;
+    stats.armorClass = armorClass ?? stats.armorClass + armorBonus;
     if (movementTraits.flySpeed > 0) stats.movementSpeeds.fly = movementTraits.flySpeed;
     const snapshot = { character, stats, actions, movementTraits };
     const sections = {
@@ -988,11 +1006,39 @@ export default class CharacterSheetContent {
       this.services.playerGameplay &&
       this.services.sheetContext !== 'library'
     ) {
+      this.combatPopup ??= new CombatActionWindow(this);
+      void finishAttackSeries(this, { end: 'turn' });
+      return;
+    }
+    if (
+      ['turn-end', 'combat-end'].includes(action) &&
+      this.services.sessionRole !== 'player' &&
+      this.services.sheetContext !== 'library'
+    ) {
+      const session = this.services.combat;
+      const end = action === 'combat-end' ? 'combat' : 'turn';
       this._run(
-        () => this.services.playerGameplay.endTurn(this.token),
-        'Your turn ended. The DM advances to the next turn.',
-        false
+        () =>
+          queueCampaignOperation(this.gameManager, 'combat', () => {
+            this.dmMovementDraft = null;
+            this.dmEconomyDraft = {};
+            if (!queuedAttacks(session, session.activeToken).length)
+              return end === 'combat' ? session.endCombat() : session.endTurn();
+            this.combatPopup ??= new CombatActionWindow(this);
+            return finishAttackSeries(this, { end });
+          }),
+        end === 'combat' ? 'Combat ended.' : 'Turn ended.'
       );
+      return;
+    }
+    if (
+      ['attack-series-finish', 'attack-damage'].includes(action) &&
+      this.services.sheetContext !== 'library' &&
+      (this.services.sessionRole !== 'player' || this.services.playerGameplay)
+    ) {
+      this.combatPopup ??= new CombatActionWindow(this);
+      if (action === 'attack-damage') this.combatPopup.show('damage');
+      else void finishAttackSeries(this);
       return;
     }
     if (
@@ -1016,6 +1062,8 @@ export default class CharacterSheetContent {
         'combat-end',
         'use-undo',
         'attack-finish',
+        'attack-series-finish',
+        'attack-damage',
         'movement-adjust',
         'economy-adjust',
         'configure-targeting',
@@ -1065,10 +1113,12 @@ export default class CharacterSheetContent {
       return;
     }
     if (action === 'cast') {
+      this.combatPopup ??= new CombatActionWindow(this);
       void performPlayAction(this, `spell:${button.dataset.instanceId}`);
       return;
     }
     if (action === 'use-action') {
+      this.combatPopup ??= new CombatActionWindow(this);
       const card = button.closest('.sheet-play-action');
       const choice = {};
       const amount = card?.querySelector('[data-play-amount]');
@@ -1084,26 +1134,18 @@ export default class CharacterSheetContent {
     }
     const session = this.services?.combat;
     if (
-      [
-        'turn-start',
-        'turn-end',
-        'combat-end',
-        'use-undo',
-        'attack-finish',
-        'movement-adjust',
-        'economy-adjust',
-      ].includes(action)
+      ['turn-start', 'use-undo', 'attack-finish', 'movement-adjust', 'economy-adjust'].includes(
+        action
+      )
     ) {
       this._run(
         () =>
           queueCampaignOperation(this.gameManager, 'combat', () => {
-            if (['turn-start', 'turn-end', 'combat-end'].includes(action)) {
+            if (action === 'turn-start') {
               this.dmMovementDraft = null;
               this.dmEconomyDraft = {};
             }
             if (action === 'turn-start') return session.startTurn(this.token);
-            if (action === 'turn-end') return session.endTurn();
-            if (action === 'combat-end') session.endCombat();
             if (action === 'use-undo') return session.undoLastUse(this.token);
             if (action === 'attack-finish') session.finishAttackAction(this.token);
             if (action === 'movement-adjust') {
@@ -1268,6 +1310,7 @@ export default class CharacterSheetContent {
     const busy =
       !!this.services?.library.isSaving ||
       !!(combat?.committing && (combat.active || combat.committing.token === this.token)) ||
+      !!this.attackSeriesPlaying ||
       !!this.services?.playerGameplay?.commands.pending ||
       !!this.gameManager.campaignViewBusy ||
       !!this.gameManager.campaignMapFailure ||
@@ -1308,6 +1351,9 @@ export default class CharacterSheetContent {
       '[data-sheet-action="new"],[data-sheet-action="delete"],[data-sheet-action="import"],' +
         '[data-sheet-action="cast"],[data-sheet-action="use-action"],[data-sheet-action="stand-up"],' +
         '[data-sheet-action="roll"],[data-sheet-action="recent-roll"],[data-sheet-action="use-undo"],' +
+        (worldPlayer
+          ? ''
+          : '[data-sheet-action="attack-series-finish"],[data-sheet-action="attack-damage"],') +
         (worldPlayer
           ? '[data-sheet-action="movement-mode"],[data-sheet-action="movement-style"]'
           : '[data-sheet-section="combat"],[data-sheet-section="noncombat"]') +

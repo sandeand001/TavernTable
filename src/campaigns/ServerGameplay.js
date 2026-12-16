@@ -29,6 +29,8 @@ import { ConnectionUnavailableError } from './CampaignConnections.js';
 import { navigationGeometry } from '../scene/token-adapter/movement/SurfaceMotion.js';
 import {
   campaignLandingForSupport,
+  combatTargetMatchesScene,
+  receiptVisualPresentation,
   sceneActorPlacement,
 } from '../scene/token-adapter/SavedPlacements.js';
 import { getManualAction } from '../config/HumanoidActionCatalog.js';
@@ -38,6 +40,7 @@ import { COVER_POSES } from '../config/token-adapter/CoverMetrics.js';
 import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { combatVisualForUse } from '../entities/characters/combat/ActionVisuals.js';
+import { canReplayAttackFrom } from '../entities/characters/combat/AttackSeries.js';
 import {
   defenceRequestFor,
   pendingBladeDefence,
@@ -212,6 +215,8 @@ export function playerGameplayState(
           connectedObserver: !observerSight || observerSight.tokenId === actor.id,
         });
         const status = runtime.combat.status(actor);
+        const damage = runtime.combat.attackDamage(actor);
+        const hitDamage = runtime.combat.hitDamage(actor);
         const movement = playerMovementBudget(runtime.combat, actor);
         const defencePending = runtime.combat.hasPendingDefence();
         const permittedTurn = (!status.active || status.isTurn) && !defencePending;
@@ -383,6 +388,19 @@ export function playerGameplayState(
                 : status.isTurn && !status.busy
                   ? 'allowed'
                   : 'not-your-turn',
+              ...(status.queuedAttacks
+                ? { reason: 'End your turn and play the resolved attacks.' }
+                : {}),
+            },
+            'attack.finish': {
+              allowed: status.isTurn && !!status.queuedAttacks && !status.busy && !defencePending,
+              code: defencePending
+                ? 'defence-pending'
+                : status.queuedAttacks
+                  ? status.busy
+                    ? 'busy'
+                    : 'allowed'
+                  : 'no-attacks',
             },
             remove: {
               allowed:
@@ -415,6 +433,9 @@ export function playerGameplayState(
             availableActions.map((action) => runtime.combat.targeting.publicAction(actor, action))
           ),
           canUndo: status.canUndo,
+          ...(status.queuedAttacks ? { queuedAttacks: status.queuedAttacks } : {}),
+          ...(damage.length ? { attackDamage: damage } : {}),
+          ...(hitDamage.length ? { hitDamage } : {}),
           armorClass: runtime.combat.effectiveArmorClass(actor),
           movement: {
             spentFeet: movement.spent,
@@ -1643,7 +1664,8 @@ export async function executePlayerCommand(
       ).slice(0, 10000),
       targetRolls.length > 1 ? null : roll?.summary || null,
       selection,
-      targetRolls
+      targetRolls,
+      { queueAttack: command.payload.queueAttack }
     );
     await library.flush();
     const next = copy(scene);
@@ -1665,10 +1687,19 @@ export async function executePlayerCommand(
         sequence: result.sequence,
         ...(visual ? { visual } : {}),
         ...(result.attackResponse ? { attackResponse: result.attackResponse } : {}),
+        ...(result.visualDeferred ? { visualDeferred: true } : {}),
         ...(roll ? { roll, rolls } : {}),
       },
       undoReceipts: copy(runtime.combat.states.get(actor).undo),
     };
+  }
+  if (command.kind === 'attack.finish') {
+    const finished = runtime.combat.finishAttackSeries(actor);
+    const next = copy(scene);
+    next.combat = runtime.combat.snapshot();
+    encodeScene(next, { ruleset: library.ruleset, library });
+    const attackVisuals = queuedAttackVisuals(next, actor, finished);
+    return { scene: next, receipt: { type: 'attack.finish', tokenId: actor.id, attackVisuals } };
   }
   if (command.kind === 'roll') {
     const targeting = new ServerTargeting({
@@ -1679,13 +1710,31 @@ export async function executePlayerCommand(
       ownedIds: [actor.characterSheetId],
     });
     const scope = runtime.combat.captureRoll(actor);
-    const roll = await dice.roll(command.payload, targeting.rollContext());
+    const damage = command.payload.attackDamage;
+    const request = damage
+      ? {
+          ...(damage.bonus
+            ? runtime.combat.bonusDamageRequest(actor, damage.sequence, damage.bonus)
+            : runtime.combat.attackDamageRequest(actor, damage.sequence, damage.part)),
+          mode: 'normal',
+          diceColor: command.payload.diceColor,
+        }
+      : command.payload;
+    const roll = await dice.roll(request, targeting.rollContext());
     roll.mapId = actor.mapId;
+    if (damage && roll.rerollRequired)
+      return { scene, receipt: { type: 'roll', tokenId: actor.id, roll, rerollRequired: true } };
     await runtime.combat.recordRoll(scope, {
       label: roll.label,
       expression: roll.expression,
       rollText: roll.text,
       ...(roll.summary ? { rollResult: roll.summary } : {}),
+      ...(damage
+        ? {
+            parentSequence: damage.sequence,
+            ...(damage.bonus ? { bonusDamage: true } : { parentPart: damage.part }),
+          }
+        : {}),
     });
     await library.flush();
     const next = copy(scene);
@@ -1707,12 +1756,43 @@ export async function executePlayerCommand(
     throw gameplayError('This player command is not supported', 'unsupported-command', 400);
   if (runtime.combat.activeToken !== actor)
     throw gameplayError('Only your own active turn can be ended', 'not-your-turn');
-  await runtime.combat.endTurn();
+  const finished = await runtime.combat.endTurn();
   await library.flush();
   const next = copy(scene);
   next.combat = runtime.combat.snapshot();
   encodeScene(next, { ruleset: library.ruleset, library });
-  return { scene: next, receipt: { type: 'turn.end', tokenId: actor.id } };
+  return {
+    scene: next,
+    receipt: {
+      type: 'turn.end',
+      tokenId: actor.id,
+      ...(finished.length ? { attackVisuals: queuedAttackVisuals(next, actor, finished) } : {}),
+    },
+  };
+}
+
+function queuedAttackVisuals(scene, actor, finished) {
+  const saved = scene.creatures.find((entry) => entry.id === actor.id);
+  if (saved.pose.kind !== 'ground' || getTokenConditions(actor).includes('prone')) return [];
+  const batch = finished.at(-1)?.sequence;
+  return finished.flatMap((attack, index) => {
+    const { sequence, visual, defenceCancelled } = attack;
+    if (
+      !visual ||
+      defenceCancelled ||
+      !canReplayAttackFrom(attack, actor) ||
+      !combatTargetMatchesScene(scene, visual)
+    )
+      return [];
+    const entry = receiptVisualPresentation(
+      sequence,
+      { kind: 'action.use', tokenId: actor.id, visual },
+      scene
+    );
+    return entry
+      ? [{ ...entry, attackSeries: true, combo: { batch, index, size: finished.length } }]
+      : [];
+  });
 }
 
 function placePlayerCharacter(scene, library, payload, grant) {
