@@ -3414,17 +3414,18 @@ and the Hearthfold cave cases in
 
 ## Dice Rolling
 
-- [x] **Fix the hosted physical-drop dice failure** - Falling damage now uses
-      the landing map's dice-board context and the player's selected physical d6s.
-      A cocked roll requests a retry without moving the actor or spending Slow Fall.
+- [x] **Fix the hosted physical-drop dice failure** - Falling damage uses the
+      player's selected physical d6s; its presentation stays scoped to the
+      landing map. If the physical roll fails, no move or Slow Fall is spent.
       The player sees the approved roll after movement, and the complete player
       gameplay suite covers landing, distance, identity and resources.
 - [x] **Natural large d20 rolls** - Replace the scripted extended travel, three-axis
-      spin, and late face snap with rigid-body physics. Read the real numbered
-      facet, retain cocked dice for a manual reroll, and never substitute a random
-      result for an unreadable physical die. Player dice counts now launch that
-      many physical dice and use every settled face. Launch momentum carries the dice across the board
-      and supports physical banks off its boundary walls.
+      spin, and late face snap with rigid-body physics. Use every actual resting
+      face without substituting a digital result.
+- [x] **Bound and retry physical dice on the visible grid** - The local die
+      collides on the visible portion of the map; the shared replay fits each
+      authorized viewer's grid without changing the result. Automatically
+      relaunch only the stuck die, up to two times.
 
 ---
 
@@ -4440,7 +4441,7 @@ tracked below; this is not a claim of production readiness.
         sessions have been notified; their work and live Git index stay untouched.
   - [x] **Audit A1 - Remove unused dice path and snap helpers** - Removed the
         unconsumed ricochet, random-waypoint and path-extension implementations in
-        [DicePhysics.js](./src/systems/dice/DicePhysics.js) and snapping helpers in
+        the former dice physics module and snapping helpers in
         [DiceAnimationScheduler.js](./src/systems/dice/DiceAnimationScheduler.js).
         Removed their orphaned cosmetic ground adjustment too; physical sampling,
         collision, calibration and actual settled-face reading are unchanged.

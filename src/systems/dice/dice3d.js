@@ -8,7 +8,6 @@ import {
   toErrorPayload,
   DICE_LOG_CATEGORY,
   DEFAULT_SCALE,
-  DEFAULT_REST_HEIGHT,
   getBoardMetrics,
 } from './DiceState.js';
 import {
@@ -56,18 +55,6 @@ function _clearActiveDie() {
 }
 
 // ── Scene helpers (only used within this file) ──────────────────────────────
-function _resolvePrimaryCamera(manager) {
-  return (
-    manager?.camera ||
-    manager?.activeCamera ||
-    manager?.mainCamera ||
-    manager?.gameManager?.threeSceneManager?.camera ||
-    manager?.gameManager?.camera ||
-    manager?.scene?.camera ||
-    null
-  );
-}
-
 function _resolvePrimaryDomElement(manager) {
   return (
     manager?.renderer?.domElement ||
@@ -78,23 +65,9 @@ function _resolvePrimaryDomElement(manager) {
   );
 }
 
-function _attachDiceAccentLights(mesh, three, tileSize) {
-  if (!three?.PointLight) return;
-  const primary = new three.PointLight(0xfff1c0, 1.65, tileSize * 9, 2);
-  primary.position.set(0, tileSize * 0.9, 0);
-  primary.castShadow = false;
-  mesh.add(primary);
-
-  const rim = new three.PointLight(0xffb46a, 0.85, tileSize * 6, 2.5);
-  rim.position.set(tileSize * 0.45, tileSize * 0.6, tileSize * 0.45);
-  rim.castShadow = false;
-  mesh.add(rim);
-}
-
 function _attachDieDismissOnClick(manager, mesh) {
   if (!hasWindow() || !mesh || !manager) return null;
   if (!diceState.threeNamespace?.Raycaster || !diceState.threeNamespace?.Vector2) return null;
-  if (!_resolvePrimaryCamera(manager)) return null;
   const pointer = new diceState.threeNamespace.Vector2();
   const raycaster = new diceState.threeNamespace.Raycaster();
   const pointerTargets = [];
@@ -138,9 +111,10 @@ function _attachDieDismissOnClick(manager, mesh) {
   const handler = (event) => {
     if (!diceState.activeDieState || diceState.activeDieState.mesh !== mesh) return;
     if (event?.button != null && event.button !== 0) return;
+    if (event.target?.closest?.('button,input,select,textarea,[role="dialog"]')) return;
     if (!updatePointerFromEvent(event)) return;
-    const camera = _resolvePrimaryCamera(manager);
-    if (!camera) return;
+    const camera = manager.camera;
+    if (!camera?.isCamera) return;
     raycaster.setFromCamera(pointer, camera);
     const intersections = raycaster.intersectObject(mesh, true);
     if (!intersections?.length) return;
@@ -171,7 +145,7 @@ function _attachDieDismissOnClick(manager, mesh) {
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────
-export async function playD20RollOnGrid(options = {}) {
+export async function playD20Roll(options = {}) {
   if (!hasWindow()) return { success: false, value: null, reason: 'no-window' };
   const manager = getSceneManager();
   if (!manager || manager.degraded || !manager.scene) {
@@ -183,7 +157,7 @@ export async function playD20RollOnGrid(options = {}) {
   let clickDismissCleanup = null;
   try {
     _clearActiveDie();
-    const three = await ensureThreeNamespace();
+    await ensureThreeNamespace();
     const blueprint = await ensureBlueprint();
     const geometryKey = options.capture ? await diceGeometryKey('assets/Items/d20-gold.glb') : null;
     const physics = (payload) =>
@@ -191,25 +165,11 @@ export async function playD20RollOnGrid(options = {}) {
         ? [{ version: 1, type: 'physical-d20', geometryKey, ...payload.physics }]
         : [];
     clone = cloneDice(blueprint);
-    const metrics = getBoardMetrics(manager);
-    const tileSize = metrics.tileSize || 1;
-    const scale = tileSize * (options.scale ?? DEFAULT_SCALE);
-    clone.scale.setScalar(scale);
-    _attachDiceAccentLights(clone, three, tileSize);
+    clone.scale.setScalar(getBoardMetrics(manager).tileSize * (options.scale ?? DEFAULT_SCALE));
     resetDiceMaterialColors(clone);
     const animationOptions = { ...options };
     const upstreamOnSettle =
       typeof animationOptions.onSettle === 'function' ? animationOptions.onSettle : null;
-    if (typeof animationOptions.restHeight !== 'number') {
-      animationOptions.restHeight = DEFAULT_REST_HEIGHT;
-    }
-    if (animationOptions.dismissOnClick !== false) {
-      try {
-        clickDismissCleanup = _attachDieDismissOnClick(manager, clone);
-      } catch (_) {
-        clickDismissCleanup = null;
-      }
-    }
 
     let settled = false;
     let settleResolver;
@@ -261,7 +221,9 @@ export async function playD20RollOnGrid(options = {}) {
       settleResolver({ success: false, value: null, reason: 'physics-error', error });
     };
 
-    animationState = await scheduleRollAnimation(manager, clone, metrics, animationOptions);
+    animationState = await scheduleRollAnimation(manager, clone, animationOptions);
+    if (options.dismissOnClick !== false)
+      clickDismissCleanup = _attachDieDismissOnClick(manager, clone);
     manager.scene.add(clone);
     diceState.activeDieState = {
       mesh: clone,
@@ -296,7 +258,7 @@ export async function playD20RollOnGrid(options = {}) {
   }
 }
 
-export async function playPlayerDieRollOnGrid(options = {}) {
+export async function playPlayerDieRoll(options = {}) {
   if (!hasWindow()) return { success: false, value: null, reason: 'no-window' };
   const manager = getSceneManager();
   if (!manager || manager.degraded || !manager.scene) {
@@ -316,6 +278,7 @@ export async function playPlayerDieRollOnGrid(options = {}) {
   }
 
   let mesh = null;
+  let rollGroup = null;
   const animationStates = [];
   let clickDismissCleanup = null;
   try {
@@ -336,11 +299,10 @@ export async function playPlayerDieRollOnGrid(options = {}) {
             },
           ]
         : [];
-    const metrics = getBoardMetrics(manager);
-    const tileSize = metrics.tileSize || 1;
-    const rollGroup = new three.Group();
+    rollGroup = new three.Group();
     rollGroup.name = 'player-dice-roll';
-    const individualScale = tileSize * (options.scale ?? (diceCount > 1 ? 0.68 : 0.82));
+    const individualScale =
+      getBoardMetrics(manager).tileSize * (options.scale ?? (diceCount > 1 ? 0.68 : 0.82));
     mesh.scale.setScalar(individualScale);
     resetDiceMaterialColors(mesh);
     rollGroup.add(mesh);
@@ -353,13 +315,6 @@ export async function playPlayerDieRollOnGrid(options = {}) {
     rollGroup.userData.diceSides = sides;
     rollGroup.userData.diceColor = color;
     const upstreamOnSettle = typeof options.onSettle === 'function' ? options.onSettle : null;
-    if (options.dismissOnClick !== false) {
-      try {
-        clickDismissCleanup = _attachDieDismissOnClick(manager, rollGroup);
-      } catch (_) {
-        clickDismissCleanup = null;
-      }
-    }
 
     const rollPromises = [];
     for (const [index, die] of rollGroup.children.entries()) {
@@ -371,7 +326,6 @@ export async function playPlayerDieRollOnGrid(options = {}) {
       const animationOptions = {
         ...options,
         playerDiceDefinition: definition,
-        restHeight: options.restHeight ?? DEFAULT_REST_HEIGHT,
       };
       animationOptions.onSettle = (payload) => {
         if (settled) return;
@@ -418,9 +372,11 @@ export async function playPlayerDieRollOnGrid(options = {}) {
         settled = true;
         settleResolver({ success: false, value: null, reason: 'physics-error', error });
       };
-      animationStates.push(await scheduleRollAnimation(manager, die, metrics, animationOptions));
+      animationStates.push(await scheduleRollAnimation(manager, die, animationOptions));
       rollPromises[index] = settlePromise;
     }
+    if (options.dismissOnClick !== false)
+      clickDismissCleanup = _attachDieDismissOnClick(manager, rollGroup);
     manager.scene.add(rollGroup);
     diceState.activeDieState = {
       mesh: rollGroup,
@@ -451,14 +407,16 @@ export async function playPlayerDieRollOnGrid(options = {}) {
       faceInfo: results.length === 1 ? results[0].faceInfo : null,
       ...(options.capture ? { physics: results.flatMap((entry) => entry.physics || []) } : {}),
     };
-    if (!result.success && diceState.activeDieState?.mesh === rollGroup) {
-      _clearActiveDie();
-    }
     return result;
   } catch (error) {
     clickDismissCleanup?.();
     for (const state of animationStates) state.dispose();
-    if (!animationStates.length && mesh) mesh.material?.dispose();
+    if (rollGroup)
+      rollGroup.traverse((child) => {
+        if (child.isMesh) child.material?.dispose();
+      });
+    else mesh?.material?.dispose();
+    rollGroup?.removeFromParent();
     logger.error(
       '[dice3d] Unable to play player die animation',
       { sides, color, error: toErrorPayload(error) },

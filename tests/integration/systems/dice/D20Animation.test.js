@@ -4,18 +4,17 @@ import { scheduleRollAnimation } from '../../../../src/systems/dice/DiceAnimatio
 import { loadD20Model } from '../../../helpers/d20-model.js';
 
 const model = loadD20Model();
-const metrics = { cols: 25, rows: 25, tileSize: 1, centerX: 12.5, centerZ: 12.5 };
 
 async function replay({
   seed = 8,
   fps = 60,
   randomValues = null,
-  boardSize = 25,
+  dieScale = 3.6,
   cancelAtFrame = null,
   useManagerRemoval = false,
 } = {}) {
   const mesh = model.clone(true);
-  mesh.scale.setScalar(3.6);
+  mesh.scale.setScalar(dieScale);
   let rng = seed >>> 0;
   let randomIndex = 0;
   const random = jest.spyOn(Math, 'random').mockImplementation(() => {
@@ -31,16 +30,15 @@ async function replay({
   let cancellationCount = 0;
   const remove = jest.fn();
   const manager = {
+    three,
+    camera: new three.OrthographicCamera(-12, 12, 12, -12, 0.1, 200),
+    getCameraTarget: () => ({ x: 12.5, y: 0, z: 12.5 }),
     gameManager: {
-      cols: boardSize,
-      rows: boardSize,
+      cols: 25,
+      rows: 25,
       placedTokens: [],
+      spatial: { tileWorldSize: 1 },
       getTerrainHeight: () => 0,
-      spatial: {
-        tileWorldSize: 1,
-        elevationUnit: 0.3,
-        worldToGrid: (x, z) => ({ gridX: Math.floor(x), gridY: Math.floor(z) }),
-      },
     },
     addAnimationCallback: (fn) => {
       callback = fn;
@@ -48,31 +46,30 @@ async function replay({
     },
     removeAnimationCallback: remove,
   };
+  manager.camera.position.set(12.5, 50, 12.5);
+  manager.camera.up.set(0, 0, -1);
+  manager.camera.lookAt(12.5, 0, 12.5);
+  manager.camera.updateMatrixWorld(true);
   diceState.threeNamespace = three;
   let animation;
   const samples = [];
   try {
-    animation = await scheduleRollAnimation(
-      manager,
-      mesh,
-      { ...metrics, cols: boardSize, rows: boardSize },
-      {
-        onSettle: (payload) => {
-          settled = payload;
-        },
-        onError: (failure) => {
-          error = failure;
-        },
-        onCancel: (payload) => {
-          cancelled = payload;
-          cancellationCount += 1;
-        },
-        onCocked: (payload) => {
-          cocked = payload;
-        },
-      }
-    );
-    for (let frame = 0; frame <= fps * 8; frame += 1) {
+    animation = await scheduleRollAnimation(manager, mesh, {
+      onSettle: (payload) => {
+        settled = payload;
+      },
+      onError: (failure) => {
+        error = failure;
+      },
+      onCancel: (payload) => {
+        cancelled = payload;
+        cancellationCount += 1;
+      },
+      onCocked: (payload) => {
+        cocked = payload;
+      },
+    });
+    for (let frame = 0; frame <= fps * 19; frame += 1) {
       if (frame === cancelAtFrame) animation.stopAnimation();
       callback((frame * 1000) / fps);
       samples.push({
@@ -110,12 +107,12 @@ describe('Large d20 rolling', () => {
     expect(result.remove).toHaveBeenCalledWith(expect.any(Function));
   });
 
-  test('fits the large die inside the minimum supported board', async () => {
-    const result = await replay({ seed: 42, boardSize: 5 });
+  test('caps a large die so it has room to roll on the visible board', async () => {
+    const result = await replay({ seed: 42, dieScale: 80 });
 
     expect(result.error).toBeNull();
     expect(result.settled).not.toBeNull();
-    expect(result.scale).toBeLessThan(3.6);
+    expect(result.scale).toBeLessThan(80);
   });
 
   test('keeps cross-board throws bounded instead of extending arbitrary paths', async () => {

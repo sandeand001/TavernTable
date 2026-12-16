@@ -22,7 +22,7 @@
 import { DICE_CONFIG } from '../../config/GameConstants.js';
 import { PLAYER_DICE_SIDES } from '../../config/PlayerDiceCatalog.js';
 
-import { playD20RollOnGrid, playPlayerDieRollOnGrid } from './dice3d.js';
+import { playD20Roll, playPlayerDieRoll } from './dice3d.js';
 
 import { GameValidators } from '../../utils/Validation.js';
 import { logger, LOG_LEVEL, LOG_CATEGORY } from '../../utils/logger/Logger.js';
@@ -78,10 +78,10 @@ function _disableRollControls() {
 function _maybePlay3DDice({ sides, diceCount, goldD20 = false, capture = false } = {}) {
   if (goldD20) {
     return sides === 20 && diceCount === 1
-      ? playD20RollOnGrid({ dismissOnClick: true, capture })
+      ? playD20Roll({ dismissOnClick: true, capture })
       : Promise.resolve(null);
   }
-  return playPlayerDieRollOnGrid({ sides, diceCount, dismissOnClick: true, capture });
+  return playPlayerDieRoll({ sides, diceCount, dismissOnClick: true, capture });
 }
 
 function _localRollContext() {

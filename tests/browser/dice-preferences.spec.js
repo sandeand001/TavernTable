@@ -147,9 +147,9 @@ test.afterAll(async () => {
   if (siteRoot) await fs.rm(siteRoot, { recursive: true, force: true });
 });
 
-async function contextFor(browser) {
+async function contextFor(browser, viewport) {
   const context = await browser.newContext({
-    viewport: { width: 1024, height: 768 },
+    viewport,
     deviceScaleFactor: 0.5,
   });
   await context.addInitScript(() => {
@@ -190,9 +190,49 @@ async function watchDice(page) {
       };
       window.__diceStarted.push(entry);
       return original.call(this, roll, options).then((result) => {
+        const bounds = window.__diceViewport;
+        if (entry.trace.length && bounds) entry.viewport = { ...bounds };
         window.__diceFinished.push({ ...entry, ...result });
         return result;
       });
+    };
+    const render = window.gameManager.threeSceneManager.renderer.render;
+    const renderer = window.gameManager.threeSceneManager.renderer;
+    const three = window.gameManager.threeSceneManager.three;
+    const point = new three.Vector3();
+    renderer.render = function (scene, camera) {
+      render.call(this, scene, camera);
+      const group = scene.getObjectByName('authoritative-dice-roll');
+      if (!group) return;
+      const id = group.userData.commandId;
+      let measure = window.__diceViewport;
+      if (measure?.id !== id) {
+        measure = {
+          id,
+          inside: true,
+          frames: 0,
+          result: null,
+          isOnGrid:
+            scene === window.gameManager.threeSceneManager.scene &&
+            camera === window.gameManager.threeSceneManager.camera,
+        };
+        window.__diceViewport = measure;
+      }
+      const { width, height } = renderer.domElement.getBoundingClientRect();
+      let max = 0;
+      group.traverse((mesh) => {
+        if (!mesh.isMesh) return;
+        const vertices = mesh.geometry.attributes.position;
+        for (let index = 0; index < vertices.count; index++) {
+          point.fromBufferAttribute(vertices, index).applyMatrix4(mesh.matrixWorld).project(camera);
+          max = Math.max(max, Math.abs(point.x), Math.abs(point.y));
+        }
+      });
+      measure.inside &&= max <= 1 + 1e-5;
+      measure.width = width;
+      measure.height = height;
+      measure.frames++;
+      measure.result = group.children[0].quaternion.toArray();
     };
   });
 }
@@ -237,11 +277,13 @@ test('own preference, three campaign modes and real shared dice work across the 
   browser,
 }) => {
   test.setTimeout(240000);
-  const contexts = await Promise.all([
-    contextFor(browser),
-    contextFor(browser),
-    contextFor(browser),
-  ]);
+  const contexts = await Promise.all(
+    [
+      { width: 1512, height: 720 },
+      { width: 1024, height: 768 },
+      { width: 520, height: 890 },
+    ].map((viewport) => contextFor(browser, viewport))
+  );
   const [dm, first, second] = await Promise.all(contexts.map((context) => context.newPage()));
   try {
     await dm.goto(url);
@@ -284,6 +326,18 @@ test('own preference, three campaign modes and real shared dice work across the 
     );
     expect(firstDice.trace).toEqual(secondDice.trace);
     expect(dmDice.trace).toEqual(secondDice.trace);
+    expect(
+      new Set([dmDice, firstDice, secondDice].map(({ viewport }) => viewport.width)).size
+    ).toBe(3);
+    for (const entry of [dmDice, firstDice, secondDice]) {
+      expect(entry.viewport).toMatchObject({
+        id: physical.commandId,
+        inside: true,
+        isOnGrid: true,
+      });
+      expect(entry.viewport.frames).toBeGreaterThan(3);
+      expect(entry.total).toBe(physical.total);
+    }
     expect(dmDice.trace[0].count).toBeGreaterThan(20);
     const override = dm.getByRole('combobox', { name: 'Campaign dice', exact: true });
     await override.selectOption('on');
@@ -328,20 +382,68 @@ test('own preference, three campaign modes and real shared dice work across the 
     const local = await dm.evaluate(async () => {
       const { rollDiceExpression } = await import('/src/systems/dice/dice.js');
       const gm = window.gameManager;
-      const result = await rollDiceExpression({
-        expression: 'd6+2',
-        label: 'DM local physical check',
-      });
-      const commandId = [...gm.sceneAutosave.dicePresentations.keys()].at(-1);
-      await gm.sceneAutosave.flush();
-      return { commandId, physical: result.physical, total: result.total };
+      const original = gm.threeSceneManager.renderer.render;
+      const { camera, three } = gm.threeSceneManager;
+      const vertex = new three.Vector3();
+      const localCamera = new three.OrthographicCamera(-1.6, 1.6, 1.1, -1.1, 0.1, 100);
+      localCamera.up.set(0, 0, -1);
+      localCamera.position.set(1.7, 30, 2.8);
+      localCamera.lookAt(1.7, 0, 2.8);
+      localCamera.updateMatrixWorld(true);
+      gm.threeSceneManager.camera = localCamera;
+      let localFrames = 0;
+      let allInView = true;
+      gm.threeSceneManager.renderer.render = function (scene, camera) {
+        original.call(this, scene, camera);
+        if (
+          scene.getObjectByName('player-dice-roll') &&
+          scene === gm.threeSceneManager.scene &&
+          camera === gm.threeSceneManager.camera
+        ) {
+          localFrames++;
+          const dice = scene.getObjectByName('player-dice-roll');
+          dice.traverse((mesh) => {
+            if (!mesh.isMesh) return;
+            const vertices = mesh.geometry.attributes.position;
+            for (let index = 0; index < vertices.count; index++) {
+              vertex
+                .fromBufferAttribute(vertices, index)
+                .applyMatrix4(mesh.matrixWorld)
+                .project(camera);
+              allInView &&= Math.max(Math.abs(vertex.x), Math.abs(vertex.y)) <= 1 + 1e-5;
+            }
+          });
+        }
+      };
+      try {
+        const result = await rollDiceExpression({
+          expression: 'd6+2',
+          label: 'DM local physical check',
+        });
+        const commandId = [...gm.sceneAutosave.dicePresentations.keys()].at(-1);
+        await gm.sceneAutosave.flush();
+        return {
+          commandId,
+          physical: result.physical,
+          total: result.total,
+          localFrames,
+          allInView,
+        };
+      } finally {
+        gm.threeSceneManager.camera = camera;
+        gm.threeSceneManager.renderer.render = original;
+      }
     });
     expect(local.physical).toBe(true);
+    expect(local.localFrames).toBeGreaterThan(3);
+    expect(local.allInView).toBe(true);
     const [localFirst, localSecond] = await Promise.all([
       observed(first, local.commandId, true),
       observed(second, local.commandId, true),
     ]);
     expect(localFirst.trace).toEqual(localSecond.trace);
+    for (const entry of [localFirst, localSecond])
+      expect(entry.viewport).toMatchObject({ id: local.commandId, inside: true, isOnGrid: true });
     expect(localFirst.total).toBe(local.total);
     expect(
       await dm.evaluate(() => window.gameManager.sceneAutosave.sharedConflict?.message || null)

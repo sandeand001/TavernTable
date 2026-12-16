@@ -7,7 +7,20 @@ import {
   ensureAuthoritativePlayerDiceBlueprint,
   clonePlayerDie,
 } from './PlayerDiceModelManager.js';
-import { resolveUpFacingFace, resolvePlayerDiceFace } from './DiceState.js';
+import {
+  getD20ColliderData,
+  getPlayerDiceColliderData,
+  resolveUpFacingFace,
+  resolvePlayerDiceFace,
+} from './DiceState.js';
+import {
+  diceBoardPolygon,
+  diceGroundAt,
+  diceRegion,
+  fitDicePosition,
+  fitDiceScale,
+} from './DiceBoard.js';
+import { diceModelFitsView, readDiceBoard, visibleDiceRegion } from './DiceBoardView.js';
 import { getPlayerDiceDefinition } from '../../config/PlayerDiceCatalog.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { validateAuthoritativeRoll } from './AuthoritativeRollProtocol.js';
@@ -61,7 +74,8 @@ export default class AuthoritativeDiceReplay {
     const viewMap = world.getMap(gm.campaignMapId);
     if (!world.sharesLocation(roll.mapId, gm.campaignMapId))
       throw new Error('The physical dice roll is outside the authorized location');
-    const three = gm.threeSceneManager.three;
+    const manager = gm.threeSceneManager;
+    const three = manager.three;
     const roots = await Promise.all(
       roll.physics.map((die) =>
         die.type === 'physical-die'
@@ -79,6 +93,16 @@ export default class AuthoritativeDiceReplay {
       ((viewMap.quarterTurns - sourceMap.quarterTurns) * Math.PI) / 2
     );
     const scale = viewMap.grid.tileWorldSize / sourceMap.grid.tileWorldSize;
+    const sourceGrid = { ...sourceMap.grid, tileSize: sourceMap.grid.tileWorldSize };
+    const sourceBoard = diceBoardPolygon(sourceGrid);
+    const board = readDiceBoard(manager);
+    const sourceGround = sourceMap.terrain.heights.map((row) =>
+      row.map((height) => height * sourceMap.terrain.worldElevationUnit)
+    );
+    const toView = (position) =>
+      roll.mapId === viewMap.id
+        ? position
+        : world.toMapPosition(viewMap.id, world.toCampaignPosition(roll.mapId, position));
     const dice = [];
     for (let index = 0; index < roll.physics.length; index += 1) {
       const descriptor = roll.physics[index];
@@ -88,7 +112,53 @@ export default class AuthoritativeDiceReplay {
           : cloneDice(roots[index]);
       mesh.scale.setScalar(descriptor.scale * scale);
       group.add(mesh);
-      dice.push({ mesh, descriptor, index: 0 });
+      const playerDefinition =
+        descriptor.type === 'physical-die' ? getPlayerDiceDefinition(descriptor.sides) : null;
+      const geometry = playerDefinition
+        ? getPlayerDiceColliderData(mesh, playerDefinition, three)
+        : getD20ColliderData(mesh, three);
+      const radius = geometry.radius * descriptor.scale;
+      const sourceRegion = diceRegion(
+        (descriptor.polygon ?? sourceBoard).map(({ x, z }) => toView({ x, y: 0, z }))
+      );
+      if (!sourceRegion) throw new Error('The roll has an invalid source grid');
+      const floorAt = ({ x, z }) => diceGroundAt(sourceGround, sourceGrid, x, z);
+      const lift =
+        Math.max(...descriptor.frames.map(({ position }) => position.y - floorAt(position))) *
+          scale +
+        radius * scale;
+      const region = visibleDiceRegion(manager, board, lift);
+      const keepPath =
+        region &&
+        descriptor.frames.every(({ position, quaternion }) => {
+          const point = toView(position);
+          if (
+            point.x < 0 ||
+            point.z < 0 ||
+            point.x > board.metrics.cols * board.metrics.tileSize ||
+            point.z > board.metrics.rows * board.metrics.tileSize
+          )
+            return false;
+          mesh.position.copy(point);
+          mesh.quaternion
+            .set(quaternion.x, quaternion.y, quaternion.z, quaternion.w)
+            .premultiply(yaw);
+          return diceModelFitsView(manager, mesh, geometry);
+        });
+      if (region && !keepPath)
+        mesh.scale.setScalar(fitDiceScale(mesh.scale.x, geometry.radius, region));
+      dice.push({
+        mesh,
+        descriptor,
+        index: 0,
+        geometry,
+        playerDefinition,
+        radius,
+        sourceRegion,
+        region,
+        keepPath,
+        floorAt,
+      });
     }
     if (this.destroyed || generation !== this.generation) {
       group.traverse((node) => {
@@ -98,8 +168,8 @@ export default class AuthoritativeDiceReplay {
       });
       return { completed: false, reason: 'presentation-replaced' };
     }
+    manager.scene.add(group);
     this.group = group;
-    gm.threeSceneManager.scene.add(group);
     this.seen.add(commandId);
     if (this.seen.size > 512) this.seen.delete(this.seen.values().next().value);
     let resolve;
@@ -108,8 +178,14 @@ export default class AuthoritativeDiceReplay {
       resolve = accepted;
       reject = failed;
     });
-    this.job = { dice, elapsed: 0, roll, yaw, resolve, reject };
-    this.advance(0);
+    this.job = { dice, elapsed: 0, roll, yaw, toView, board, scale, resolve, reject };
+    try {
+      this.advance(0);
+    } catch (error) {
+      this._finish(error);
+      this._clearActive();
+      return done;
+    }
     let lastTime = performance.now();
     this.frame = () => {
       const now = performance.now();
@@ -117,6 +193,7 @@ export default class AuthoritativeDiceReplay {
         this.advance(Math.max(0, (now - lastTime) / 1000));
       } catch (error) {
         this._finish(error);
+        this._clearActive();
         GameErrors.rendering(error, { component: 'AuthoritativeDiceReplay', operation: 'frame' });
       }
       lastTime = now;
@@ -143,19 +220,15 @@ export default class AuthoritativeDiceReplay {
       const from = frames[die.index];
       const to = frames[Math.min(die.index + 1, frames.length - 1)];
       const fraction =
-        from === to ? 0 : (job.elapsed - from.timeSeconds) / (to.timeSeconds - from.timeSeconds);
+        from === to || to.relaunch
+          ? 0
+          : (job.elapsed - from.timeSeconds) / (to.timeSeconds - from.timeSeconds);
       const position = new three.Vector3(from.position.x, from.position.y, from.position.z).lerp(
         new three.Vector3(to.position.x, to.position.y, to.position.z),
         fraction
       );
-      const projected =
-        job.roll.mapId === gm.campaignMapId
-          ? position
-          : gm.campaignWorld.toMapPosition(
-              gm.campaignMapId,
-              gm.campaignWorld.toCampaignPosition(job.roll.mapId, position)
-            );
-      die.mesh.position.set(projected.x, projected.y, projected.z);
+      const projected = job.toView(position);
+      die.mesh.visible = die.region !== null;
       die.mesh.quaternion
         .set(from.quaternion.x, from.quaternion.y, from.quaternion.z, from.quaternion.w)
         .slerp(
@@ -163,13 +236,36 @@ export default class AuthoritativeDiceReplay {
           fraction
         )
         .premultiply(job.yaw);
+      if (die.region && !die.keepPath) {
+        const viewRadius = die.geometry.radius * die.mesh.scale.x;
+        const { x, z } = fitDicePosition(
+          projected,
+          die.sourceRegion,
+          die.region,
+          die.radius * job.scale,
+          viewRadius
+        );
+        const relativeY = Math.max(0, position.y - die.floorAt(position));
+        const corner = new three.Vector3();
+        let support = 0;
+        for (const vertex of die.geometry.vertices)
+          support = Math.max(support, -corner.copy(vertex).applyQuaternion(die.mesh.quaternion).y);
+        const height = Math.max(
+          support * die.mesh.scale.x,
+          (relativeY * die.mesh.scale.x) / die.descriptor.scale
+        );
+        die.mesh.position.set(
+          x,
+          diceGroundAt(job.board.groundHeights, job.board.metrics, x, z) + height,
+          z
+        );
+      } else die.mesh.position.set(projected.x, projected.y, projected.z);
       die.mesh.updateMatrixWorld(true);
       if (die.index !== frames.length - 1) settled = false;
       else if (!die.descriptor.cocked) {
-        const face =
-          die.descriptor.type === 'physical-die'
-            ? resolvePlayerDiceFace(die.mesh, getPlayerDiceDefinition(die.descriptor.sides), three)
-            : resolveUpFacingFace(die.mesh, three);
+        const face = die.playerDefinition
+          ? resolvePlayerDiceFace(die.mesh, die.playerDefinition, three)
+          : resolveUpFacingFace(die.mesh, three);
         if (face?.value !== die.descriptor.value || face.faceIndex !== die.descriptor.faceIndex)
           throw new Error('The visible physical die does not match the host-settled face');
         if (

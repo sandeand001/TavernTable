@@ -32,6 +32,11 @@ function gameBoard() {
     },
   };
   const frames = new Set();
+  const camera = new three.OrthographicCamera(-40, 40, 40, -40, 0.1, 150);
+  camera.up.set(0, 0, -1);
+  camera.position.set(12.5, 50, 12.5);
+  camera.lookAt(12.5, 0, 12.5);
+  camera.updateMatrixWorld(true);
   return {
     campaignMapId: map.id,
     campaignWorld: new PublicPlayerLocation({
@@ -42,6 +47,14 @@ function gameBoard() {
     threeSceneManager: {
       three,
       scene: new three.Scene(),
+      camera,
+      getCameraTarget: () => ({ x: 12.5, y: 0, z: 12.5 }),
+      gameManager: {
+        cols: map.grid.cols,
+        rows: map.grid.rows,
+        spatial: { tileWorldSize: 1 },
+        getTerrainHeight: () => 0,
+      },
       addAnimationCallback: (frame) => frames.add(frame),
       removeAnimationCallback: (frame) => frames.delete(frame),
     },
