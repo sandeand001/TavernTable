@@ -138,7 +138,8 @@ export function alderWindowBays(source) {
     roundBay('manuscripts', 4, west, centerZ, 'west'),
     roundBay('manuscripts', 4, centerX, rear, 'south'),
     roundBay('manuscripts', 4, centerX, front, 'north'),
-    { room: 'solar', inner: [22.2, 12], outer: [18, 4, 8], side: 'north', size: 'small' },
+    // The outer bay carries the arcade ridge. The inner bay fronts the solar.
+    { room: 'solar', inner: [22.2, 12], outer: [14, 4, 8], side: 'north', size: 'small' },
   ];
 }
 
@@ -269,6 +270,7 @@ function connectHallCasement(map, index) {
 function fitRoomCasement(map, room, bay, center, bounds, heightFeet, innerFace) {
   const inside = map.terrain.geometry.volumes;
   const normal = wallAxis(bay.side);
+  const revealFace = innerFace + roomDirection(bay.side) * 0.19;
   const along = normal === 'z' ? 'x' : 'z';
   const a = along === 'x' ? 0 : 1;
   const wallIndex = room.walls.findIndex(
@@ -291,16 +293,16 @@ function fitRoomCasement(map, room, bay, center, bounds, heightFeet, innerFace) 
     old ? (old.bounds.max[along] - old.bounds.min[along]) / 2 : Infinity,
     (bounds.max[along] - bounds.min[along]) / 2
   );
-  const wallBox = (lo, hi, bottom, top) => ({
-    min: { [along]: lo, y: bottom, [normal]: Math.min(innerFace, center[normal]) },
-    max: { [along]: hi, y: top, [normal]: Math.max(innerFace, center[normal]) },
+  const wallBox = (lo, hi, bottom, top, face = innerFace) => ({
+    min: { [along]: lo, y: bottom, [normal]: Math.min(face, center[normal]) },
+    max: { [along]: hi, y: top, [normal]: Math.max(face, center[normal]) },
   });
   const add = (name, lo, hi, bottom, top, material = MATERIAL) => {
     if (hi - lo > 1e-6 && top - bottom > 1e-6)
       inside.push({
         id: `${prefix}:casement-${name}`,
         operation: 'add',
-        bounds: wallBox(lo, hi, bottom, top),
+        bounds: wallBox(lo, hi, bottom, top, material === LINING ? revealFace : innerFace),
         ...material,
       });
   };
@@ -315,9 +317,20 @@ function fitRoomCasement(map, room, bay, center, bounds, heightFeet, innerFace) 
   }
   const lip = 0.14;
   add('lining-sill', lo - lip, hi + lip, sillFeet - lip, sillFeet, LINING);
-  add('lining-head', lo - lip, hi + lip, top, top + lip, LINING);
   add('lining-left', lo - lip, lo, sillFeet, top, LINING);
   add('lining-right', hi, hi + lip, sillFeet, top, LINING);
+  inside.push({
+    id: `${prefix}:casement-lining-head`,
+    operation: 'add',
+    bounds: wallBox(lo - lip, hi + lip, top, top + 0.48, revealFace),
+    shape: windowProfileShape(
+      lancetProfile(halfWidth + lip, top, top + 0.12, 0.36),
+      center[normal],
+      revealFace,
+      (span, y, depth) => ({ [along]: center[along] + span, y, [normal]: depth })
+    ),
+    ...LINING,
+  });
   const niche = {
     id: `${prefix}:casement-opening`,
     operation: 'subtract',

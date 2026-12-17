@@ -7,6 +7,7 @@ import {
   connectionFeatureBounds,
   connectionOpeningAxis,
   connectionGroundEntry,
+  physicalDoorwayAlignment,
   connectionWideCoordinate,
   windowCreatureDimensions,
   windowCreatureFitsSize,
@@ -22,7 +23,7 @@ import {
   HEARTHFOLD_ROOF_HATCH,
   isHearthfoldCastleHatch,
 } from './HearthfoldCellarHatch.js';
-import { ALDER_GATE, ALDER_TURRET_DOOR } from './HearthfoldAlderFittings.js';
+import { ALDER_GATE, ALDER_KEEP_DOORS, ALDER_TURRET_DOOR } from './HearthfoldAlderFittings.js';
 
 export {
   ConnectionUnavailableError,
@@ -114,6 +115,7 @@ export function validateConnections(connections, maps) {
           HEARTHFOLD_ROOF_HATCH,
           ALDER_GATE,
           ALDER_TURRET_DOOR,
+          ...Object.values(ALDER_KEEP_DOORS),
         ].includes(connection.doorProfile) ||
           connection.kind !== 'door' ||
           sameMap !== (connection.doorProfile === ALDER_GATE) ||
@@ -123,6 +125,10 @@ export function validateConnections(connections, maps) {
               : connection.ends.some(
                   ({ mapId }) =>
                     !byId.get(mapId).castleRoom &&
+                    !(
+                      Object.values(ALDER_KEEP_DOORS).includes(connection.doorProfile) &&
+                      connection.ends.some((end) => byId.get(end.mapId).castleRoom)
+                    ) &&
                     !(
                       connection.doorProfile === HEARTHFOLD_ROOF_HATCH &&
                       mapId === feature.mapId &&
@@ -559,6 +565,12 @@ export function planConnection(world, connection, mapId, localWorld, options = {
   }
   const targetMapId = connection.ends[1 - index].mapId;
   const targetWorld = world.toMapPosition(targetMapId, flying ? flightPoint(exit) : exit);
+  const doorway = physicalDoorwayAlignment(
+    world,
+    connection,
+    connection.ends[index],
+    connection.ends[1 - index]
+  );
   let ladderFacing = null;
   if (ladder) {
     const height = Math.max(...featureBounds.map((bounds) => bounds.max.y - bounds.min.y));
@@ -585,6 +597,7 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     routeFeet,
     ...(ladder ? { connectionMotion: 'ladder' } : {}),
     ...(ladderFacing !== null ? { targetFacingAngle: ladderFacing } : {}),
+    ...doorway,
     costFeet: Math.max(0, Math.ceil(cost / 5 - EPSILON) * 5),
     ...(flying ? { travelMode: 'fly', targetPose: { kind: 'flight', world: targetWorld } } : {}),
     facingDelta:

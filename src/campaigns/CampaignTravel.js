@@ -20,6 +20,9 @@ import { INTERIOR_VERTICAL_CONNECTION_KINDS } from './InteriorLayoutPlan.js';
 import { mappedWindowView } from './CampaignLogicalPassages.js';
 import {
   COMPACT_STAIR_PROFILE,
+  doorwayView,
+  logicalDoorwayAlignment,
+  physicalDoorwayAlignment,
   windowCreatureDimensions,
   windowCreatureFitsSize,
 } from './CampaignConnectionGeometry.js';
@@ -288,15 +291,24 @@ function logicalPassageOption(gm, token, passage, action) {
   };
   if (!token) {
     const view = viewWithoutCreature(gm, option, destination, action);
-    return portal && view.allowed
-      ? {
-          ...view,
-          targetWorld: logicalPassageEndpoint(
-            gm.campaignWorld.getMap(destination.mapId),
-            destination
-          ).world,
-        }
-      : view;
+    if (!view.allowed) return view;
+    const map = gm.campaignWorld.getMap(destination.mapId);
+    if (portal) return { ...view, targetWorld: logicalPassageEndpoint(map, destination).world };
+    if (passage.kind === 'door')
+      return {
+        ...view,
+        doorway: doorwayView(
+          logicalDoorwayAlignment(
+            passage,
+            source,
+            destination,
+            gm.campaignWorld.getMapSnapshot(mapId),
+            map
+          )
+        ),
+        targetWorld: logicalPassageMapEndpoint(gm.campaignWorld, passage, map, destination).world,
+      };
+    return view;
   }
   if (['door', 'trap-door'].includes(passage.kind) && passage.open !== true)
     return { ...option, allowed: false, reason: 'The door is closed.' };
@@ -684,7 +696,21 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
     targetName: gm.campaignWorld.getMap(destination.mapId).name,
     actionLabel: actionLabel(connection, token, source.mapId, action),
   };
-  if (!token) return viewWithoutCreature(gm, option, destination, action);
+  if (!token) {
+    const view = viewWithoutCreature(gm, option, destination, action);
+    if (!view.allowed) return view;
+    const doorway = physicalDoorwayAlignment(gm.campaignWorld, connection, source, destination);
+    return doorway
+      ? {
+          ...view,
+          doorway: doorwayView(doorway),
+          targetWorld: mapFeetToLocalWorld(
+            gm.campaignWorld.getMap(destination.mapId),
+            destination.positionFeet
+          ),
+        }
+      : view;
+  }
   try {
     assertConnectionActor(gm, token, false, id);
     if (connection.enabled === false) denied('This connection is unavailable');

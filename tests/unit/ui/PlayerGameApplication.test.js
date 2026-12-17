@@ -1371,6 +1371,74 @@ test('a changed authorized map scope applies the host destination without replay
   await app.destroy();
 });
 
+test.each([
+  [false, { doorwayTurn: -Math.PI / 2 }, Math.PI / 2],
+  [true, { doorwayTurn: -Math.PI / 2 }, Math.PI / 2],
+  [false, { doorwayYaw: -Math.PI / 2 }, -Math.PI / 2],
+  [true, { doorwayYaw: -Math.PI / 2 }, -Math.PI / 2],
+])(
+  'an authorized doorway frames the observer once (already rendered: %s, view: %j)',
+  async (roomAlreadyRendered, doorway, yaw) => {
+    const { app, state, gameManager } = fixture();
+    try {
+      await app.start();
+      const manager = gameManager.threeSceneManager;
+      const camera = { ...manager.snapshotView(), yaw: Math.PI, zoom: 1.7 };
+      manager.restoreView(camera);
+      const next = copy(state);
+      next.sceneRevision++;
+      next.maps = [{ id: 'room', name: 'Room' }];
+      next.observers[0].mapId = 'room';
+      next.gameplay.ownedTokens[0].mapId = 'room';
+      next.publicScene.assetKey = 'room-assets';
+      const map = next.publicScene.assets.maps[0];
+      Object.assign(map, next.maps[0]);
+      next.publicScene.presentation.mapId = 'room';
+      const arrival = next.publicScene.actors[0];
+      Object.assign(arrival, {
+        mapId: 'room',
+        gridX: 2,
+        facingAngle: Math.PI / 2,
+        pose: { kind: 'ground', world: { x: 2.5, y: 0, z: 1.5 } },
+      });
+      if (roomAlreadyRendered) await app.showState(next);
+      const crossing = {
+        state: next,
+        outcome: 'applied',
+        applied: { sceneRevision: next.sceneRevision, charactersRevision: next.revision },
+        receipt: { kind: 'traverse', tokenId: state.observerTokenId, ...doorway },
+      };
+      const context = {
+        animate: !roomAlreadyRendered,
+        command: {
+          kind: 'traverse',
+          tokenId: state.observerTokenId,
+          observerTokenId: state.observerTokenId,
+          view: { mapId: state.publicScene.presentation.mapId },
+        },
+      };
+      await app.receiveReceipt(crossing, context);
+      expect(gameManager.placedTokens[0]).toMatchObject({
+        mapId: 'room',
+        facingAngle: Math.PI / 2,
+      });
+      expect(manager.snapshotView()).toMatchObject({
+        yaw,
+        zoom: camera.zoom,
+        target: arrival.pose.world,
+      });
+      manager.restoreView({ ...manager.snapshotView(), yaw: 0.6 });
+      await app.receiveReceipt(
+        { ...crossing, outcome: 'duplicate' },
+        { ...context, animate: false }
+      );
+      expect(manager.snapshotView().yaw).toBeCloseTo(0.6);
+    } finally {
+      await app.destroy();
+    }
+  }
+);
+
 test('a rebased receipt animates when the assigned actor origin and destination still match', async () => {
   const { app, state, gameManager } = fixture();
   await app.start();

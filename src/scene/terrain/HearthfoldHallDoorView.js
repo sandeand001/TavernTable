@@ -6,8 +6,10 @@ import {
 import { HEARTHFOLD_CELLAR_HATCH_MODEL } from '../../campaigns/HearthfoldCellarHatch.js';
 import { ALDER_TURRET_REVEAL } from '../../config/assets/HearthfoldAlderTurretAssets.js';
 import {
-  ALDER_TURRET_LEAVES,
-  alderTurretArchPlanes,
+  ALDER_DOOR_LEAVES,
+  alderDoorArchPlanes,
+  alderDoorSwing,
+  alderDoorThickness,
   alderTurretRevealCells,
 } from '../../campaigns/HearthfoldAlderFittings.js';
 import {
@@ -77,14 +79,52 @@ async function loadNormalizedDoorModel(three, cache, key) {
 }
 
 export async function loadHearthfoldCellarHatchModels(three, cache) {
-  return { lid: await loadNormalizedDoorModel(three, cache, HEARTHFOLD_CELLAR_HATCH_MODEL) };
+  const native = await loadDoorModel(three, cache, HEARTHFOLD_CELLAR_HATCH_MODEL);
+  // The four rim rails, corner plates and rear hinge barrels are separate source components.
+  const rim = [];
+  for (const x of [-1, 1]) {
+    const [minX, maxX] = x < 0 ? [-0.426, -0.354] : [0.354, 0.426];
+    rim.push({ minX, maxX, minY: -0.001, maxY: 0.071, minZ: -0.426, maxZ: 0.426 });
+    for (const z of [-1, 1]) {
+      rim.push({
+        minX: x < 0 ? -0.426 : 0.274,
+        maxX: x < 0 ? -0.274 : 0.426,
+        minY: -0.001,
+        maxY: 0.071,
+        minZ: z < 0 ? -0.426 : 0.274,
+        maxZ: z < 0 ? -0.274 : 0.426,
+      });
+    }
+  }
+  rim.push(
+    { minX: -0.426, maxX: 0.426, minY: -0.001, maxY: 0.071, minZ: -0.426, maxZ: -0.354 },
+    { minX: -0.426, maxX: 0.426, minY: -0.001, maxY: 0.071, minZ: 0.354, maxZ: 0.426 }
+  );
+  const copy = native.geometry.clone();
+  const parts = {};
+  try {
+    parts.lid = { material: native.material, geometry: excludeBoundedComponents(copy, rim) };
+    parts.frame = {
+      material: native.material,
+      geometry: excludeBoundedComponents(native.geometry, rim, true),
+    };
+    normalizeDoorModel(parts.lid, HEARTHFOLD_CELLAR_HATCH_MODEL)(parts.frame.geometry);
+    return parts;
+  } catch (error) {
+    releaseHearthfoldHallDoorModels(parts);
+    throw error;
+  } finally {
+    copy.dispose();
+    native.geometry.dispose();
+  }
 }
 
 export async function loadAlderTurretDoorModels(three, cache) {
   const parts = {};
   try {
-    parts.arched = await loadNormalizedDoorModel(three, cache, ALDER_TURRET_LEAVES.arched);
-    const native = await loadDoorModel(three, cache, ALDER_TURRET_LEAVES.square);
+    parts.arched = await loadNormalizedDoorModel(three, cache, ALDER_DOOR_LEAVES.arched);
+    parts.privateFrame = await loadDoorModel(three, cache, ALDER_DOOR_LEAVES.private);
+    const native = await loadDoorModel(three, cache, ALDER_DOOR_LEAVES.square);
     // Keep the source jambs, lintel and sill fixed; the braced leaf and its hardware swing.
     const limits = [
       [-0.41, 1.09225, -0.03, 0.41, 1.3, 0.11],
@@ -102,7 +142,7 @@ export async function loadAlderTurretDoorModels(three, cache) {
         material: native.material,
         geometry: excludeBoundedComponents(native.geometry, limits, true),
       };
-      normalizeDoorModel(parts.square, ALDER_TURRET_LEAVES.square)(parts.frame.geometry);
+      normalizeDoorModel(parts.square, ALDER_DOOR_LEAVES.square)(parts.frame.geometry);
     } finally {
       leafSource.dispose();
       native.geometry.dispose();
@@ -114,27 +154,30 @@ export async function loadAlderTurretDoorModels(three, cache) {
   }
 }
 
-export function fitAlderTurretDoor(three, parts, view, masonry) {
+export function fitAlderSingleDoor(three, parts, view, masonry) {
   const { style, pointFeet, angleRadians, widthFeet, heightFeet, open } = view;
-  const { geometry: original, material } = parts[style];
-  const arched = style === 'arched';
-  let geometry = original.clone().scale(widthFeet - 0.035, heightFeet - 0.024, arched ? 0.8 : 0.55);
-  if (arched) {
+  const { geometry: original, material } = parts[style === 'arched' ? 'arched' : 'square'];
+  const thickness = alderDoorThickness(style);
+  const { side, hinge } = alderDoorSwing(widthFeet, style);
+  const arch = alderDoorArchPlanes(widthFeet, heightFeet, style);
+  let geometry = original.clone().scale(widthFeet - 0.035, heightFeet - 0.024, thickness);
+  if (side > 0) geometry.rotateY(Math.PI);
+  if (arch.length) {
     const clipped = new TerrainSightMask({ three, unrestricted: true }).apply(geometry, {
-      clipPlanes: alderTurretArchPlanes(widthFeet, heightFeet),
+      clipPlanes: arch,
     });
     geometry.dispose();
     geometry = clipped;
   }
   if (open)
     geometry
-      .translate(widthFeet / 2, 0, 0)
-      .rotateY(-Math.PI / 2)
-      .translate(-widthFeet / 2, 0, 0);
+      .translate(-hinge, 0, 0)
+      .rotateY((side * Math.PI) / 2)
+      .translate(hinge, 0, 0);
   geometry.rotateY(angleRadians).translate(pointFeet.x, pointFeet.y + 0.012, pointFeet.z);
   const result = [{ geometry, material }];
-  if (!arched) {
-    const reveal = alderTurretRevealCells(view);
+  const reveal = alderTurretRevealCells(view);
+  if (reveal.length) {
     result.push({
       name: 'reveal',
       material: masonry,
@@ -144,12 +187,29 @@ export function fitAlderTurretDoor(three, parts, view, masonry) {
         worldUnitsPerFoot: 1,
       }),
     });
-    const frame = parts.frame.geometry.clone().scale(widthFeet, heightFeet, 0.55);
+  }
+  if (style === 'private') {
+    const { geometry, material } = parts.privateFrame;
+    result.push({
+      name: 'frame',
+      material,
+      geometry: geometry
+        .clone()
+        .scale(widthFeet / 0.7126, heightFeet / 1.1181, 11)
+        .rotateY(angleRadians)
+        .translate(pointFeet.x, pointFeet.y, pointFeet.z),
+    });
+  } else if (['square', 'service', 'service-entry', 'guarded'].includes(style)) {
+    const frame = parts.frame.geometry.clone().scale(widthFeet, heightFeet, thickness);
     frame.computeBoundingBox();
+    if (style !== 'square') {
+      const { min, max } = frame.boundingBox;
+      frame.translate(0, 0, -(min.z + max.z) / 2).scale(1, 1, 1.12 / (max.z - min.z));
+    }
     const head = frame.boundingBox.max.y - heightFeet;
     if (!(head > 0)) {
       frame.dispose();
-      throw new Error('The timber turret frame is missing its native lintel');
+      throw new Error('The timber frame is missing its native lintel');
     }
     // Fit only the header to the stone reveal; keep the jambs and working leaf at full height.
     const points = frame.getAttribute('position');
@@ -165,24 +225,26 @@ export function fitAlderTurretDoor(three, parts, view, masonry) {
   return result;
 }
 
-export function fitHearthfoldCellarHatch(parts, { open, hingeAtMinZ, bounds: { min, max } }) {
-  const { geometry: original, material } = parts.lid;
-  const x = (min.x + max.x) / 2;
-  const depth = max.z - min.z;
+export function fitHearthfoldCellarHatch(parts, { open, hingeSide, roof, bounds: { min, max } }) {
+  const yaw = { minZ: 0, minX: Math.PI / 2, maxZ: Math.PI, maxX: -Math.PI / 2 }[hingeSide];
+  if (!Number.isFinite(yaw)) throw new Error('The rendered castle hatch has no valid hinge');
+  const acrossX = hingeSide.endsWith('X');
+  const width = acrossX ? max.z - min.z : max.x - min.x;
+  const depth = acrossX ? max.x - min.x : max.z - min.z;
   const thickness = max.y - min.y;
-  const geometry = original.clone().scale(max.x - min.x, thickness, depth);
-  if (open && hingeAtMinZ)
-    geometry
-      .translate(0, -thickness, depth / 2)
-      .rotateX(-Math.PI / 2)
-      .translate(x, max.y, min.z);
-  else if (open)
-    geometry
-      .translate(0, -thickness, -depth / 2)
-      .rotateX(Math.PI / 2)
-      .translate(x, max.y, max.z);
-  else geometry.translate(x, min.y, (min.z + max.z) / 2);
-  return [{ geometry, material }];
+  return ['lid', 'frame'].map((key) => {
+    const { geometry: original, material } = parts[key];
+    const geometry = original.clone().scale(width, thickness, depth);
+    if (open && key === 'lid')
+      geometry
+        .translate(0, -thickness, depth / 2)
+        .rotateX(-Math.PI / 2)
+        .translate(0, thickness, -depth / 2);
+    // The stone cap overlaps the outer rim, so seat its decorative face above the lid datum.
+    const rimLift = roof && key === 'frame' ? 0.135 : 0;
+    geometry.rotateY(yaw).translate((min.x + max.x) / 2, min.y + rimLift, (min.z + max.z) / 2);
+    return { name: key === 'frame' ? key : undefined, geometry, material };
+  });
 }
 
 export function releaseHearthfoldHallDoorModels(parts) {

@@ -1,5 +1,6 @@
 import { clipCell, createBoxCell, createConvexCell } from '../terrain/ConvexGeometry.js';
 import { HEARTHFOLD_PORTCULLIS_BARS } from '../config/assets/HearthfoldCityDefenceAssets.js';
+import { ALDER_POSTERN } from '../config/assets/HearthfoldAlderEntryAssets.js';
 import {
   ALDER_GRATE_FIT,
   ALDER_TURRET_DOORWAYS,
@@ -9,15 +10,31 @@ import { connectionEndpointFeet } from './CampaignConnectionGeometry.js';
 import { campaignToMapFeet } from './CampaignCoordinates.js';
 
 export const ALDER_TURRET_DOOR = 'hearthfold-alder-turret-single';
+export const ALDER_KEEP_DOORS = Object.freeze({
+  service: 'hearthfold-alder-service-door',
+  guarded: 'hearthfold-alder-guarded-door',
+  private: 'hearthfold-alder-private-door',
+  archive: 'hearthfold-alder-archive-iron-door',
+});
+export const ALDER_SINGLE_DOOR_STYLES = Object.freeze([
+  'arched',
+  'square',
+  'service',
+  'guarded',
+  'private',
+  'postern',
+  'service-entry',
+]);
 export const ALDER_GATE = 'hearthfold-alder-portcullis';
 export const ALDER_GATE_MODEL = ALDER_GRATE_FIT.modelKey;
 export const ALDER_GATE_LEVER = 'hearthfold-castles-dun-lever-wall-01-31f95354';
-export const ALDER_TURRET_LEAVES = Object.freeze({
+export const ALDER_DOOR_LEAVES = Object.freeze({
   arched: 'hearthfold-castles-dun-door-iron-01-ff38834a',
   square: 'hearthfold-castles-mod-door-ledgedbraced-01-0268c8a8',
+  private: 'hearthfold-inn-door-frame',
 });
 const feet = (metres) => metres / 0.3;
-const ARCH = [
+export const ALDER_IRON_ARCH = Object.freeze([
   [-1, 0.67],
   [-0.9, 0.85],
   [-0.72, 0.93],
@@ -27,7 +44,7 @@ const ARCH = [
   [0.72, 0.93],
   [0.9, 0.85],
   [1, 0.67],
-];
+]);
 const WIDTH_SCALE = 3.48 / 3.52;
 const HEIGHT_SCALE = (ALDER_GRATE_FIT.beam - ALDER_GRATE_FIT.sill) / ALDER_GRATE_FIT.sourceBeam;
 
@@ -37,8 +54,43 @@ function opening(world, connection, options) {
   const aperture = geometry.getVolume(volumeIds[0]);
   if (volumeIds.length !== 1 || aperture?.operation !== 'subtract')
     throw new Error('The Alder fitting requires its measured wall opening');
-  const { min, max } = aperture.bounds;
+  return aperture.bounds;
+}
+
+function sillCenter({ min, max }) {
   return { x: (min.x + max.x) / 2, y: min.y, z: (min.z + max.z) / 2 };
+}
+
+export function alderMappedDoorView(map, end, open) {
+  if (!end?.apertureId) return null;
+  const aperture = map.terrain.geometry.volumes.find(({ id }) => id === end.apertureId);
+  if (aperture?.operation !== 'subtract')
+    throw new Error('The Alder entry lost its measured doorway');
+  const { min, max } = aperture.bounds;
+  const pointFeet = sillCenter(aperture.bounds);
+  const normal = ['north', 'south'].includes(end.side) ? 'z' : 'x';
+  const along = normal === 'z' ? 'x' : 'z';
+  const sign = ['north', 'west'].includes(end.side) ? 1 : -1;
+  pointFeet[normal] = end.wallFeet;
+  const approach = sign > 0 ? max[normal] + 1.15 : min[normal] - 1.15;
+  return {
+    pointFeet,
+    angleRadians: normal === 'z' ? 0 : Math.PI / 2,
+    widthFeet: max[along] - min[along],
+    heightFeet: max.y - min.y,
+    style:
+      aperture.shape?.kind === 'polyhedron'
+        ? 'postern'
+        : map.id.endsWith(':alder-exterior')
+          ? 'service-entry'
+          : 'service',
+    approachFeet: {
+      ...pointFeet,
+      y: end.heightFeet ?? pointFeet.y,
+      [normal]: pointFeet[normal] + sign * Math.min(sign * (approach - pointFeet[normal]), 4.75),
+    },
+    open,
+  };
 }
 
 export function alderTurretDoorView(world, connection, options = {}) {
@@ -54,7 +106,7 @@ export function alderTurretDoorView(world, connection, options = {}) {
       : 'wall';
   const { halfWidth, sill, head, approach } = ALDER_TURRET_DOORWAYS[role];
   const angleRadians = Math.atan2(outside.x - inside.x, outside.z - inside.z);
-  const pointFeet = opening(world, connection, options);
+  const pointFeet = sillCenter(opening(world, connection, options));
   if (role !== 'ward') {
     const map = world.getMapSnapshot(mapId);
     const stance = campaignToMapFeet(map, connectionEndpointFeet(world, connection.ends[0]));
@@ -70,6 +122,41 @@ export function alderTurretDoorView(world, connection, options = {}) {
     style: role === 'ward' ? 'arched' : 'square',
     open: options.open ?? connection.open === true,
   };
+}
+
+export function alderSingleDoorView(world, connection, options = {}) {
+  const turret = alderTurretDoorView(world, connection, options);
+  if (turret) return turret;
+  const style = Object.keys(ALDER_KEEP_DOORS).find(
+    (key) => ALDER_KEEP_DOORS[key] === connection.doorProfile
+  );
+  if (!style) return null;
+  const { mapId } = connection.feature;
+  const [from, to] = connection.ends.map((end) =>
+    world.toMapPosition(mapId, connectionEndpointFeet(world, end))
+  );
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  const { min, max } = opening(world, connection, options);
+  const along = Math.abs(dx) > Math.abs(dz) ? 'z' : 'x';
+  return {
+    pointFeet: sillCenter({ min, max }),
+    angleRadians: Math.atan2(dx, dz),
+    widthFeet: max[along] - min[along],
+    heightFeet: max.y - min.y,
+    style: style === 'archive' ? 'arched' : style,
+    open: options.open ?? connection.open === true,
+  };
+}
+
+export function alderDoorThickness(style) {
+  return style === 'arched' ? 0.8 : 0.55;
+}
+
+export function alderDoorSwing(widthFeet, style) {
+  const side = style === 'postern' || style === 'service-entry' ? 1 : -1;
+  // The barrel must sit inside the clear opening once the leaf's depth turns across the jamb.
+  return { side, hinge: side * (widthFeet / 2 - alderDoorThickness(style) / 2 - 0.04) };
 }
 
 export function alderTurretRevealCells({ pointFeet, angleRadians, widthFeet, heightFeet, style }) {
@@ -104,9 +191,15 @@ export function alderTurretRevealCells({ pointFeet, angleRadians, widthFeet, hei
   });
 }
 
-export function alderTurretArchPlanes(widthFeet, heightFeet) {
-  return ARCH.slice(1).map(([b, high], index) => {
-    const [a, low] = ARCH[index];
+export function alderDoorArchPlanes(widthFeet, heightFeet, style) {
+  const profile =
+    style === 'postern'
+      ? ALDER_POSTERN.arch.map(([x, y]) => [x, y / ALDER_POSTERN.height])
+      : style === 'arched'
+        ? ALDER_IRON_ARCH
+        : [];
+  return profile.slice(1).map(([b, high], index) => {
+    const [a, low] = profile[index];
     const slope = ((high - low) * heightFeet) / (((b - a) * widthFeet) / 2);
     return {
       normal: { x: -slope, y: 1, z: 0 },
@@ -115,7 +208,7 @@ export function alderTurretArchPlanes(widthFeet, heightFeet) {
   });
 }
 
-export function alderTurretDoorCells({
+export function alderSingleDoorCells({
   pointFeet,
   angleRadians,
   widthFeet,
@@ -124,7 +217,8 @@ export function alderTurretDoorCells({
   open,
 }) {
   const half = widthFeet / 2;
-  const thickness = style === 'arched' ? 0.8 : 0.55;
+  const thickness = alderDoorThickness(style);
+  const { side, hinge } = alderDoorSwing(widthFeet, style);
   const base = (halfDepth) =>
     createBoxCell({
       min: { x: -half, y: 0, z: -halfDepth },
@@ -133,7 +227,7 @@ export function alderTurretDoorCells({
   let clear = base(thickness / 2);
   let crown = base(thickness);
   const trim = [];
-  const planes = style === 'arched' ? alderTurretArchPlanes(widthFeet, heightFeet) : [];
+  const planes = alderDoorArchPlanes(widthFeet, heightFeet, style);
   for (const plane of planes) {
     clear = clipCell(clear, plane);
     const outside = clipCell(crown, {
@@ -149,8 +243,8 @@ export function alderTurretDoorCells({
     const fitted = createConvexCell(
       cell.faces.map((face) =>
         face.vertices.map(({ x, y, z }) => {
-          const u = swing ? -half - z : x;
-          const v = swing ? x + half : z;
+          const u = swing ? hinge + side * z : x;
+          const v = swing ? side * (hinge - x) : z;
           return {
             x: pointFeet.x + u * c + v * s,
             y: pointFeet.y + y,
@@ -162,12 +256,15 @@ export function alderTurretDoorCells({
     if (!fitted) throw new Error('A turret door part cannot fit its frame');
     return fitted;
   };
-  return { leaf: place(clear, open), trim: trim.map((cell) => place(cell, false)) };
+  return {
+    leaf: place(clear, open),
+    trim: style === 'postern' ? [] : trim.map((cell) => place(cell, false)),
+  };
 }
 
 export function alderGateView(world, connection, options = {}) {
   if (connection.doorProfile !== ALDER_GATE) return null;
-  const center = opening(world, connection, options);
+  const center = sillCenter(opening(world, connection, options));
   return {
     id: connection.id,
     modelKey: ALDER_GATE_MODEL,

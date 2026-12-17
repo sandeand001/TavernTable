@@ -11,6 +11,7 @@ import {
   validatePlayerState,
 } from '../../campaigns/PlayerPublicProtocol.js';
 import { isCloudWorldCommandReceipt } from '../../campaigns/CloudProtocol.js';
+import { doorwayView } from '../../campaigns/CampaignConnectionGeometry.js';
 import AuthoritativeDiceReplay from '../../systems/dice/AuthoritativeDiceReplay.js';
 import CampaignTraversalPopup from '../campaigns/CampaignTraversalPopup.js';
 import { samePlacement } from '../../scene/token-adapter/SavedPlacements.js';
@@ -516,6 +517,17 @@ export default class PlayerGameApplication {
     if (command.kind === 'place') this.placementGrantId = null;
     const before = this.state.publicScene.actors.find(({ id }) => id === command.tokenId);
     const after = receipt.state.publicScene.actors.find(({ id }) => id === command.tokenId);
+    const sourceMapId = command.view?.mapId;
+    const doorway =
+      receipt.outcome === 'applied' &&
+      receipt.state.sceneRevision === receipt.applied.sceneRevision &&
+      receipt.state.observerTokenId === command.tokenId &&
+      after?.owned &&
+      sourceMapId &&
+      after.mapId !== sourceMapId &&
+      (this.mapId === sourceMapId || this.mapId === after.mapId)
+        ? doorwayView(receipt.receipt)
+        : undefined;
     const canAnimate =
       animate &&
       receipt.receipt.motion &&
@@ -543,7 +555,7 @@ export default class PlayerGameApplication {
       this.state.revision === receipt.state.revision;
     const result = alreadyRenderedVisual
       ? { applied: true, reason: 'already-rendered' }
-      : await this.showState(receipt.state, this.selectionVersion, { movement });
+      : await this.showState(receipt.state, this.selectionVersion, { movement, doorway });
     if (!result.applied) return result;
     if (result.presentation)
       Object.defineProperty(receipt, 'presentation', {

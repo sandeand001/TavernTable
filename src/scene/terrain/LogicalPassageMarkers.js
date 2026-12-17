@@ -545,7 +545,12 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       group.add(top);
       addHitTarget(top.position, `LogicalPassageTopHit:${entry.id}`, entry.id, stair);
     }
-    if (entry.kind === 'door' && entry.open !== true && entry.door?.mechanism !== 'portcullis') {
+    if (
+      entry.kind === 'door' &&
+      entry.open !== true &&
+      !entry.door?.native &&
+      entry.door?.mechanism !== 'portcullis'
+    ) {
       if (!entry.door) doorGeometry ||= new three.BoxGeometry(tile * 0.9, tile * 1.6, tile * 0.06);
       doorMaterial ||= new three.MeshLambertMaterial({ color: 0x765034 });
       const shape = entry.door ? doorGeometryFor(three, entry.door, tile, true) : doorGeometry;

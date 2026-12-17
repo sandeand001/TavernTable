@@ -202,24 +202,29 @@ export class TerrainGeometry {
     this.invalidate();
   }
 
-  getSolidSpansAt(x, z) {
+  getSolidSpansAt(x, z, visibleLayers = null) {
     this._validatePosition(x, z);
     const terrainHeight = this._getTerrainHeightFeet(x, z);
     if (!Number.isFinite(terrainHeight)) throw new Error('The terrain support height is invalid');
-    let spans = [
-      {
-        bottom:
-          this.terrainThicknessFeet === null
-            ? -Infinity
-            : terrainHeight - this.terrainThicknessFeet,
-        top: terrainHeight,
-        id: 'terrain',
-        layerId: 'ground',
-      },
-    ];
+    let spans =
+      visibleLayers && !visibleLayers.includes('ground')
+        ? []
+        : [
+            {
+              bottom:
+                this.terrainThicknessFeet === null
+                  ? -Infinity
+                  : terrainHeight - this.terrainThicknessFeet,
+              top: terrainHeight,
+              id: 'terrain',
+              layerId: 'ground',
+            },
+          ];
     this._volumeIndex ??= new FootprintIndex(this._operations.values());
     const volumes = this._volumeIndex.atPoint(x, z);
     for (const volume of volumes) {
+      if (volume.operation === 'add' && visibleLayers && !visibleLayers.includes(volume.layerId))
+        continue;
       const interval = volumeIntervalAt(volume, this._cells.get(volume.id), x, z);
       if (interval) {
         const { top } = interval;

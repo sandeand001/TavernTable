@@ -31,6 +31,8 @@ import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageA
 import { getBiomeSceneryAsset } from '../config/assets/BiomeSceneryAssets.js';
 import { campaignToMapFeet } from './CampaignCoordinates.js';
 import { connectionFeatureBounds, connectionOpeningAxis } from './CampaignConnectionGeometry.js';
+import { alderMappedDoorView } from './HearthfoldAlderFittings.js';
+import { HEARTHFOLD_HALL_DOOR_PROFILE } from './HearthfoldHallDoor.js';
 
 const identifier = (value) =>
   typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
@@ -162,6 +164,15 @@ export function nativeWindowPassage(world, connection, end) {
 }
 
 export function logicalBuildingDoorView(world, passage, mapId) {
+  const local = passage.ends?.find((end) => end.mapId === mapId);
+  if (local?.apertureId) {
+    const { pointFeet, approachFeet, widthFeet, heightFeet } = alderMappedDoorView(
+      world.getMap(mapId),
+      local,
+      passage.open
+    );
+    return { center: pointFeet, approachFeet, widthFeet, heightFeet, native: true };
+  }
   if (passage.version !== 5) return null;
   const spec = world
     .getMap(passage.building.ownerMapId)
@@ -500,6 +511,7 @@ export function validateLogicalPassages(passages, maps, connections = []) {
                   'open',
                   'locked',
                   ...(buildingDoor ? ['building'] : []),
+                  ...(passage.version === 2 ? ['doorProfile'] : []),
                 ]
               : ['version', 'id', 'kind', 'ends', ...(buildingDoor ? ['building'] : [])]
       ) ||
@@ -550,11 +562,14 @@ export function validateLogicalPassages(passages, maps, connections = []) {
                   'side',
                   'offsetFeet',
                   'wallFeet',
-                  ...(buildingDoor || buildingWindow ? ['heightFeet'] : []),
+                  ...(buildingDoor || buildingWindow || end.apertureId !== undefined
+                    ? ['heightFeet']
+                    : []),
+                  ...(passage.version === 2 && passage.kind === 'door' ? ['apertureId'] : []),
                 ]
           ) ||
           !CAVERN_SIDES.includes(end.side) ||
-          ((buildingDoor || buildingWindow) &&
+          ((buildingDoor || buildingWindow || end.apertureId !== undefined) &&
             (!Number.isFinite(end.heightFeet) || Math.abs(end.heightFeet) > 1000000)) ||
           !validInteriorWallCoordinate(
             { widthFeet: map.grid.cols * 5, depthFeet: map.grid.rows * 5 },
@@ -577,11 +592,65 @@ export function validateLogicalPassages(passages, maps, connections = []) {
             mapLocationId(byId.get(passage.ends[1].mapId))) ||
       (passage.version === 2 &&
         oppositeCavernSide(passage.ends[0].side) !== passage.ends[1].side) ||
+      (passage.doorProfile !== undefined &&
+        (passage.doorProfile !== HEARTHFOLD_HALL_DOOR_PROFILE ||
+          passage.version !== 2 ||
+          passage.kind !== 'door' ||
+          !passage.ends[1].mapId.endsWith(':alder:hall') ||
+          !passage.ends.every(({ apertureId }) => apertureId))) ||
       (vertical &&
         byId.get(passage.ends[0].mapId).originFeet.y ===
           byId.get(passage.ends[1].mapId).originFeet.y)
     )
       invalid();
+    if (passage.ends.some(({ apertureId }) => apertureId !== undefined)) {
+      const [outside, room] = passage.ends;
+      if (
+        !outside.mapId.endsWith(':alder-exterior') ||
+        !byId.get(room.mapId).castleRoom ||
+        !(
+          (outside.side === 'south' && room.side === 'north') ||
+          (outside.side === 'west' && room.side === 'east')
+        ) ||
+        !identifier(outside.apertureId) ||
+        !outside.apertureId.startsWith(`${outside.mapId}:alder-exterior-solid:`) ||
+        room.apertureId !== passage.id
+      )
+        invalid();
+      for (const end of passage.ends) {
+        const map = byId.get(end.mapId);
+        const aperture = map.terrain.geometry?.volumes.find(({ id }) => id === end.apertureId);
+        if (
+          !identifier(end.apertureId) ||
+          aperture?.operation !== 'subtract' ||
+          (aperture.shape && aperture.shape.kind !== 'polyhedron')
+        )
+          invalid();
+        const { approachFeet, pointFeet, widthFeet, heightFeet } = alderMappedDoorView(
+          map,
+          end,
+          false
+        );
+        const normal = ['north', 'south'].includes(end.side) ? 'z' : 'x';
+        const along = normal === 'z' ? 'x' : 'z';
+        if (
+          !Number.isFinite(pointFeet[normal]) ||
+          pointFeet[normal] < aperture.bounds.min[normal] ||
+          pointFeet[normal] > aperture.bounds.max[normal] ||
+          pointFeet[along] < end.offsetFeet - 1e-5 ||
+          pointFeet[along] > end.offsetFeet + 5 + 1e-5 ||
+          widthFeet < 2.5 ||
+          widthFeet > 20 ||
+          heightFeet < 5 ||
+          heightFeet > 20 ||
+          approachFeet.x < 0 ||
+          approachFeet.x >= map.grid.cols * 5 ||
+          approachFeet.z < 0 ||
+          approachFeet.z >= map.grid.rows * 5
+        )
+          invalid();
+      }
+    }
     let doorwayHeight = 0;
     if (buildingDoor) {
       const owner = byId.get(passage.building?.ownerMapId);

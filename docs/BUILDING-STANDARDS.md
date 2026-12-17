@@ -164,6 +164,15 @@ is necessary, but does not make a placement believable or useful.
   and structural supports when adapting a source balcony for this purpose.
 - Doors between rooms already visible on the same map offer door-state controls,
   not a redundant view/travel action. Entrances to another map retain navigation.
+- Cross-map doors face the creature in the direction of travel. When entering
+  a building or passing between rooms, keep the camera's bearing relative to
+  travel. On a building exit, place the camera ahead of the outward-facing
+  creature, looking back at its face and the door behind it, regardless of the
+  indoor viewing angle. If foreground masonry or a covered approach blocks that
+  view, frame the sprite and doorway from inside the obstruction, on the same
+  bearing. Do not carry this automatic close-up into the next room. Use the
+  same bearings for **View area** without moving a creature. Selecting a map
+  directly still restores its own saved view.
 - Exterior-only native buildings cut away only the connected roof range above
   the selected or focused creature. Unselected creatures and open courtyards
   do not hide roofs. Restore the roof on deselection, departure or standing
@@ -439,6 +448,8 @@ the hall. Furnish for the chosen feasting capacity with grand tables and seating
 not chapel pews. Pair coherent household livery, banners and heraldry with
 appropriately mounted candles, candelabra and chandeliers. Preserve service
 routes and ceremonial space without leaving the room barren.
+Authored candle flames remain visibly emissive even when their fixture is not
+selected for one of the room's limited point lights.
 
 The previous fixed 79-case archive layout is rejected. Preserve the dense archive
 purpose through radial subject collections, reading/sorting work, restricted
@@ -563,8 +574,9 @@ room maps. Only deliberately open joins share a room map: the library and intake
 gallery, and the private range and its joined cloister. Keep the approved room
 outlines, native fixture scale, openings and relative elevations. The host's
 active room renders on its own so upstairs floors cannot cover the sprite.
-Keep the adjacent stair treads visible through their real well without drawing
-the whole neighboring map. Collision and sight still use the real geometry.
+Show only the uppermost steps of the lower flight through its actual well,
+and hide them when a hatch closes. Guard the unused sides of open wells.
+Collision and sight still use the real geometry.
 Stacked stair flights preserve
 the approved well centres and check swept actor clearance across maps, not just
 landings. Test both directions again after loading the original furnishings.
@@ -581,12 +593,58 @@ the boundary-wall cutaway on the actual room footprint, including its piers,
 glazing and wall-mounted scenery, not the padded grid edge. Active room
 cutaways are render-only: the physical roof and walls still govern collision
 and sight. Do not truncate the Great Hall using the frame of a nearby upper map.
-The receiving-to-hall entrance uses the fitted native arched surround,
-heraldry, and two iron-banded leaves. Both leaves swing toward the hall on
-the same saved door state. Do not widen the connection or use this ceremonial
-treatment on the separate pantry door.
+The native route goes directly from the courtyard to the Great Hall.
+Fit the original arched surround, heraldry, and two iron-banded leaves to
+each side's masonry at its own scale. Both leaves swing toward the hall,
+with one saved state across the two maps. Preserve the knight statues and
+put the outdoor guard post beside the approach, not across the aisle.
+Do not use the ceremonial treatment on the pantry door. The separate
+linked-room review retains its receiving-to-hall entrance.
+Use wall-backed sconces in the galleries and bracket lanterns
+in service and watch rooms, not tabletop candelabra suspended in mid-air.
+Keep serving supplies on the kitchen route and dispatch records in dedicated
+scroll racks. Put watch seating or lockers against the ground-level turret
+walls, away from the door and stair approaches; keep upper landings clear.
+For the native review, the kitchen and serving pantry connect through an
+enclosed serving hall with stock against one wall and an unobstructed route
+between the two working doors. The walls remain visible when the roof cuts
+away. The exterior uses native textured stone modules and meets both buildings,
+not a courtyard canopy or blind exterior doorway.
+Keep delivery access to the kitchen and a controlled service door into the Hall.
+Keep the private wing's side wall in line through both storeys. Centre the
+arched doorway in the outermost front bay, not on the corner. Move the entire
+arcade, its column footings, roof, paving and arrival point inward together
+onto that axis. Leave the garden intact and keep the paving at its original
+grade up to the sill. Seat the slate above the capitals and keep the adjacent
+sitting-room casement clear of the ridge and the Hall wall.
+The outside door enters Guard & antechamber. Walk straight down the east
+gallery through its end door into the guarded stair. The stair room occupies
+the rear corner, with the private Hall door on the right-hand wall as you
+enter. Keep the spiral aligned with the original upper well and landing.
+
+The indoor route runs from the last bay beside the throne through a locked
+timber door directly into that stair room. Keep the front of the Great Hall
+closed to the antechamber. Keep the paired hunting tapestries above the rear
+lintel and the way from the formal aisle clear. Upstairs all five doors show
+the same face to the Household landing and swing into the rooms, including
+the upper stair room. Mark the principal chamber with paired heraldry. Align
+the royal canopy, foot chest and runner with its door, and keep both sides of
+the bed accessible past the fireside seats and the lord's writing desk.
+Do not expose the provisional courts as a playable area of the native save.
+Keep the separate standalone layout review unchanged.
 For the native exterior, map the real unscaled thresholds to the enlarged
 rooms without projecting neighboring room geometry into the outer ward.
+Fit both ends of each ward entrance to its own stone opening with one shared
+door state. Keep the braced kitchen entrance and the public entry.
+The native archive uses one locked solid iron door from the rear of the Hall;
+both former outside bays are masonry without misleading entrance dressings.
+Retain every existing casement's size limit and physical approach. Fit the
+visible opening through stock stone and nearby parapets; inspect its width and
+height rather than testing only a center ray. Preserve the open join between the
+intake and round library and its upper stair.
+Use square-headed timber leaves with iron hardware throughout the ordinary
+keep rooms. Household trim may be simpler, but service and guarded doors
+use the same leaf shape. Keep the dressing-room swing clear of its bench.
 Face curtain-turret doors into the courtyard, clear of the joined walls.
 Keep each native turret's silhouette and footprint. Alder uses its six
 turret guardrooms and interior stairs for all five curtain walks, with paired
@@ -603,15 +661,20 @@ so the gate-turret frame stays under the deck. Align the entrance knight
 statues to face the approach, using the model's actual visor and sword as
 the front reference rather than the source yaw.
 Hang both types to open away from the circular landing, leaving the full
-standing floor selectable around the guarded well. The original portcullis
-travels in the gate vault, not above the battlements; use the wall lever beside the courtyard arch to
-raise or lower it. Fit its lowered edge to the native road sill and its
+standing floor selectable around the guarded well. Allow for the moving
+leaf's full thickness at the hinge so it clears the stone jamb.
+The original portcullis travels in the gate vault, not above the battlements.
+Players raise or lower it only from the inside wall lever; the grate never
+offers an ordinary hand-operated door. The DM retains an override. Fit its lowered edge to the native road sill and its
 top beam past the arch crown; the raised grate must still clear a walking
 creature without projecting through the gate deck.
 Keep each open turret top on the same board as the ward. Use the exposed
 stone deck built into the battlements, without the coplanar timber floor.
 Extend the interior stairs to a fitted iron-banded hatch that opens clear of the
 landing, supports a creature when closed, and can be reached from below.
+Keep the rim and hinge seats fixed in the stone, with an exposed rim at the
+finished deck. Pivot only the lid, on the edge opposite the stair's roof-side
+exit. Check the rendered face of all six rims, not just their mesh positions.
 Terminate the last handrail under the closed lid, with a supporting end post.
 Match the Great Hall's exterior rhythm to the three mirrored interior pairs:
 one upper sill line, matching arched surrounds, and two rear arches flanking
@@ -619,13 +682,19 @@ the fixed rose. Retain the native buttresses and smaller adjoining roofs.
 Use the smaller usable opening to qualify travel: two Hall casements support
 Medium creatures, and the others have recessed lintels for Small and Tiny
 travel, as in the other stock arches. Use stone in exterior blind bays.
-The iron cellar lid uses the compact stair's real well, shares normal door
-controls, and supports a creature when closed.
+Fit the buttery's square iron-banded lid below the finished floor surface,
+with guards on the sides of the well and its handrail below the lid. Keep the
+landing approach and the existing spiral stair route.
 Run `npm run manual:design:browser -- --grep "Alder Court keeps the revised hall"`
 with the private asset configuration to verify native fixtures, host/player
 travel, the unseen-room check, wall restoration while orbiting, and durable
 reopening in a disposable campaign.
 Use `--grep "Alder native ward reaches"` for the turret route and gate deck.
+Before accepting a castle, trace the full public, service, archive, household
+and defensive routes from the real exterior. Check that the normal walking graph
+reaches every intended room without a climbable window or provisional board.
+Measure both sides of each authored threshold and compare the exterior and
+interior route roles; passing a door probe by itself is not a layout check.
 Use `--grep "Alder native ward renders"` for the native exterior, mapped
 entrances and the cellar lid.
 The approach grounds are not the finished native exterior. The open cellar

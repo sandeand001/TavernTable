@@ -17,6 +17,7 @@ import { logger, LOG_CATEGORY } from '../../utils/logger/Logger.js';
 import {
   createAuthoredModelAnimation,
   createPlaceableModelGeometry,
+  applyHearthfoldTableCandleGlow,
 } from './placeableModelGeometry.js';
 import { applySceneryVisibilityMask } from './SceneryVisibilityMask.js';
 import { fitTreeScale } from './treeSupport.js';
@@ -30,6 +31,7 @@ import {
 } from '../../config/assets/BiomeSceneryAssets.js';
 import {
   HEARTHFOLD_CAVE_FLOOR_OFFSET,
+  HEARTHFOLD_DECOR_KIT,
   HEARTHFOLD_DUNGEON_TORCH,
   HEARTHFOLD_INTERIOR_WINDOWS,
 } from '../../config/assets/HearthfoldAssets.js';
@@ -1067,6 +1069,11 @@ export class PlaceableMeshPool {
               flame.emissive.setHex(0xff6a16);
               flame.emissiveIntensity = 0.85;
             }
+            if (
+              modelKey === HEARTHFOLD_DECOR_KIT.candles ||
+              getBiomeSceneryAsset(modelKey)?.source === 'HF_Fur_Candelabra_Brass_01'
+            )
+              applyHearthfoldTableCandleGlow(three, modelGeom, modelMat);
             const instanced = new three.InstancedMesh(modelGeom, modelMat, capacity);
             instanced.name = `Placeables:${key}`;
             try {

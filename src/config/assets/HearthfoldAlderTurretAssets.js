@@ -67,11 +67,107 @@ const wallZ = cutout(-wall.halfWidth, wall.sill - 4, 1.35, wall.halfWidth, wall.
 const grate = HEARTHFOLD_DEFENCE_ASSETS.find(
   ({ id }) => id === 'hearthfold-defences-portcullis-large-01'
 );
-if (!grate) throw new Error('Missing the original Alder portcullis');
+const body = HEARTHFOLD_DEFENCE_ASSETS.find(({ source }) => source === 'HF_Cas_Body_Straight_01');
+if (!grate || !body) throw new Error('Missing the original Alder gate or curtain masonry');
 const hatchHalf = ALDER_TURRET_ROOF.hatchHalfFeet * 0.3;
 const soffit = ALDER_TURRET_ROOF.entrySoffit;
 
+export const ALDER_TURRET_WARD_REVEALS = Object.freeze(
+  [
+    {
+      corner: [-19, -15],
+      direction: [1, 1],
+      bays: [
+        [-17, -15, Math.PI],
+        [-19, -11, -Math.PI / 2],
+      ],
+    },
+    {
+      corner: [39, -15],
+      direction: [-1, 1],
+      bays: [
+        [39, -13, Math.PI / 2],
+        [36.9, -15, Math.PI],
+      ],
+    },
+    {
+      corner: [39, 39],
+      direction: [-1, -1],
+      bays: [
+        [37, 39, 0],
+        [39, 35, Math.PI / 2],
+      ],
+    },
+    {
+      corner: [-19, 39],
+      direction: [1, -1],
+      bays: [
+        [-19, 37, -Math.PI / 2],
+        [-15, 39, 0],
+      ],
+    },
+  ].flatMap(({ corner, direction, bays }, index) =>
+    bays.map(([x, z, yaw], bay) => ({
+      corner,
+      direction,
+      position: [x, 0, z],
+      yaw,
+      modelKey: `hearthfold-alder-ward-reveal-${index + 1}-${bay + 1}`,
+    }))
+  )
+);
+
+function wardReveal({ corner: [cx, cz], direction: [sx, sz], position: [x, , z], yaw }) {
+  const { halfWidth, sill, head } = ALDER_TURRET_DOORWAYS.ward;
+  const dx = sx * Math.SQRT1_2;
+  const dz = sz * Math.SQRT1_2;
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  const rotate = (u, v) => [u * c - v * s, u * s + v * c];
+  const inner = 1.36;
+  const outer = 3.28;
+  const points = [inner, outer].flatMap((depth) =>
+    [-halfWidth, halfWidth].map((span) =>
+      rotate(cx - x + depth * dx - span * dz, cz - z + depth * dz + span * dx)
+    )
+  );
+  const plane = (u, v, distance) => {
+    const [nx, nz] = rotate(u, v);
+    return {
+      normal: { x: nx, y: 0, z: nz },
+      distance: (distance - u * (x - cx) - v * (z - cz)) / 2,
+    };
+  };
+  return {
+    ...cutout(
+      Math.min(...points.map(([u]) => u)),
+      sill,
+      Math.min(...points.map(([, v]) => v)),
+      Math.max(...points.map(([u]) => u)),
+      head,
+      Math.max(...points.map(([, v]) => v))
+    ),
+    planes: [
+      plane(dx, dz, outer),
+      plane(-dx, -dz, -inner),
+      plane(-dz, dx, halfWidth),
+      plane(dz, -dx, halfWidth),
+      { normal: { x: 0, y: -1, z: 0 }, distance: -sill / 2 },
+      { normal: { x: 0, y: 1, z: 0 }, distance: head / 2 },
+    ],
+  };
+}
+
 export const HEARTHFOLD_ALDER_TURRET_ASSETS = Object.freeze([
+  ...ALDER_TURRET_WARD_REVEALS.map((fit) =>
+    Object.freeze({
+      ...body,
+      id: fit.modelKey,
+      geometrySource: body.id,
+      protectedAssetId: body.id,
+      meshCutouts: [wardReveal(fit)],
+    })
+  ),
   derivative(ALDER_TURRET_MODELS.corner, mid, [wallX, wallZ]),
   derivative(ALDER_TURRET_MODELS.gateTower, mid, [
     wallX,

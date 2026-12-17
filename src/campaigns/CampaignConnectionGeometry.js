@@ -7,10 +7,98 @@ import {
 import { campaignToMapFeet, mapFeetToCampaign } from './CampaignCoordinates.js';
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 import { TARGET_CREATURE_SIZES } from '../config/targeting/SpellProfiles.js';
+import { facingAngleFromDirection } from '../entities/creatures/TokenMovement.js';
+import { isHearthfoldCastleHatch } from './HearthfoldCellarHatch.js';
 
 export class ConnectionUnavailableError extends Error {}
 
 export const COMPACT_STAIR_PROFILE = 'hearthfold-compact-spiral';
+
+const inward = {
+  north: { x: 0, z: 1 },
+  east: { x: -1, z: 0 },
+  south: { x: 0, z: -1 },
+  west: { x: 1, z: 0 },
+};
+
+function exitsBuilding(door, from, to) {
+  const ownerId = door.building?.ownerMapId ?? from.building?.ownerMapId;
+  if (ownerId) return to.id === ownerId;
+  if (from.terrain.cavern || to.terrain.cavern) return false;
+  // The standalone castle courtyard is paved (floor), but not an indoor room.
+  if (from.castleRoom) return !to.castleRoom && !to.building;
+  return from.base === 'floor' && to.base === 'ground';
+}
+
+function doorwayAlignment(departure, arrival, exiting) {
+  const targetFacingAngle = facingAngleFromDirection(arrival.x, arrival.z);
+  // Outside, put the camera ahead of the creature, looking back at its door.
+  if (exiting) return { doorwayYaw: Math.atan2(arrival.z, arrival.x), targetFacingAngle };
+  // Token facing is clockwise; camera yaw is measured in the opposite direction.
+  const turn = facingAngleFromDirection(departure.x, departure.z) - targetFacingAngle;
+  return { doorwayTurn: Math.atan2(Math.sin(turn), Math.cos(turn)), targetFacingAngle };
+}
+
+export function logicalPassageInwardDirection(side) {
+  if (!Object.hasOwn(inward, side)) throw new Error('The passage has no horizontal wall side');
+  return inward[side];
+}
+
+export function logicalDoorwayAlignment(passage, source, destination, from, to) {
+  const inside = logicalPassageInwardDirection(source.side);
+  return doorwayAlignment(
+    { x: -inside.x, z: -inside.z },
+    logicalPassageInwardDirection(destination.side),
+    exitsBuilding(passage, from, to)
+  );
+}
+
+export function physicalDoorwayAlignment(world, connection, source, destination) {
+  if (
+    connection.kind !== 'door' ||
+    isHearthfoldCastleHatch(connection) ||
+    source.mapId === destination.mapId
+  )
+    return null;
+  const a = connectionEndpointFeet(world, source);
+  const b = connectionEndpointFeet(world, destination);
+  if (Math.hypot(b.x - a.x, b.z - a.z) < 1e-6) return null;
+  const direction = (map) => {
+    const from = campaignToMapFeet(map, a);
+    const to = campaignToMapFeet(map, b);
+    return { x: to.x - from.x, z: to.z - from.z };
+  };
+  const from = world.getMapSnapshot(source.mapId);
+  const to = world.getMapSnapshot(destination.mapId);
+  return doorwayAlignment(direction(from), direction(to), exitsBuilding(connection, from, to));
+}
+
+export function doorwayView({ doorwayTurn, doorwayYaw }) {
+  if (doorwayYaw !== undefined) return { doorwayYaw };
+  if (doorwayTurn !== undefined) return { doorwayTurn };
+}
+
+export function validDoorwayView({ doorwayTurn, doorwayYaw }) {
+  const angle = doorwayTurn === undefined ? doorwayYaw : doorwayTurn;
+  return (
+    (doorwayTurn === undefined || doorwayYaw === undefined) &&
+    Number.isFinite(angle) &&
+    Math.abs(angle) <= Math.PI
+  );
+}
+
+export function doorwayArrivalCamera(source, target, { doorwayTurn, doorwayYaw }) {
+  const bearing = (yaw) => doorwayYaw ?? yaw + doorwayTurn;
+  const camera = {
+    ...source,
+    target: { ...target },
+    yaw: bearing(source.yaw),
+    orbit: source.orbit ? { ...source.orbit, yaw: bearing(source.orbit.yaw) } : null,
+  };
+  if (doorwayYaw !== undefined) camera.frameExit = true;
+  else delete camera.frameExit;
+  return camera;
+}
 
 export function compactStairApproach(world, connection, mapId) {
   if (connection.stairProfile !== COMPACT_STAIR_PROFILE || connection.enabled === false)

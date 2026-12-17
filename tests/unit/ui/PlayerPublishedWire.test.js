@@ -88,6 +88,57 @@ test('a defensive response does not disclose an attacker outside the authorized 
   expect(receipt.attackResponse.tokenId).toBe('hidden-attacker');
 });
 
+test.each(['doorwayTurn', 'doorwayYaw'])(
+  'a doorway receipt carries only a bounded %s at the owned observer’s authorized landing',
+  (field) => {
+    globalThis.structuredClone ??= (value) => deserialize(serialize(value));
+    const result = JSON.parse(JSON.stringify(wire.completedMoveResult));
+    const state = result.state;
+    const observer = state.publicScene.actors.find(({ id }) => id === state.observerTokenId);
+    const placement = result.receipt.placement;
+    state.maps = [{ id: placement.mapId, name: 'Room' }];
+    const receipt = {
+      kind: 'traverse',
+      tokenId: observer.id,
+      placement,
+      [field]: Math.PI / 2,
+      route: [placement],
+      motion: {
+        kind: 'traverse',
+        completed: true,
+        from: { ...result.receipt.motion.from, mapId: 'no-longer-visible' },
+        route: [placement],
+      },
+    };
+    result.receipt = scopePlayerReceipt(receipt, state);
+    expect(result.receipt).toEqual({
+      kind: 'traverse',
+      tokenId: observer.id,
+      [field]: Math.PI / 2,
+    });
+    expect(
+      validatePlayerCommandResult(result, { cachedAssets: wire.observerState.publicScene.assets })
+    ).toBe(result);
+    for (const turn of [Infinity, Math.PI + 0.01, '0', null]) {
+      expect(() =>
+        validatePlayerCommandResult({ ...result, receipt: { ...result.receipt, [field]: turn } })
+      ).toThrow(/doorway/i);
+    }
+    expect(() =>
+      validatePlayerCommandResult({ ...result, receipt: { ...result.receipt, kind: 'move' } })
+    ).toThrow(/doorway/i);
+    expect(() =>
+      validatePlayerCommandResult({
+        ...result,
+        receipt: { ...result.receipt, doorwayTurn: 0, doorwayYaw: 0 },
+      })
+    ).toThrow(/doorway/i);
+    expect(
+      scopePlayerReceipt({ ...receipt, placement: { ...placement, mapId: 'private' } }, state)
+    ).not.toHaveProperty(field);
+  }
+);
+
 test('authorized capstan controls accept bounded public coordinates and reject private or oversized metadata', () => {
   const state = JSON.parse(JSON.stringify(wire.observerState));
   const mapId = state.publicScene.presentation.mapId;

@@ -469,6 +469,11 @@ export class PickingService {
       const connections = world.getConnections(mapId);
       const markers = gm.threeSceneManager.scene.getObjectByName('LogicalPassageMarkers');
       const hitTargets = gm.threeSceneManager.scene.getObjectByName('LogicalPassageHitTargets');
+      const doors = gm.threeSceneManager.scene.getObjectByName('MapDoors');
+      const passages = new Map(connections.map((connection) => [connection.id, connection]));
+      if (markers?.visible || hitTargets?.visible || doors?.visible)
+        for (const passage of world.getLogicalPassages?.(mapId) || [])
+          passages.set(passage.id, passage);
       const hidden = gm.threeSceneManager._boundaryWallCutaway?.hidden;
       const hiddenWindows = new Set(
         (hitTargets?.children || [])
@@ -495,12 +500,6 @@ export class PickingService {
         }
       }
       if (markers?.visible || hitTargets?.visible) {
-        const passages = new Map(
-          [...connections, ...(world.getLogicalPassages?.(mapId) || [])].map((passage) => [
-            passage.id,
-            passage,
-          ])
-        );
         const targets = [
           ...(markers?.visible ? markers.children : []),
           ...(hitTargets?.visible ? hitTargets.children : []),
@@ -524,16 +523,12 @@ export class PickingService {
             };
         }
       }
-      const doors = gm.threeSceneManager.scene.getObjectByName('MapDoors');
       if (doors?.visible) {
-        const doorConnections = new Map(
-          connections.map((connection) => [connection.id, connection])
-        );
         for (const hit of this._raycaster.intersectObjects(
           doors.children.filter((object) => object.visible),
           false
         )) {
-          const connection = doorConnections.get(hit.object.userData.connectionId);
+          const connection = passages.get(hit.object.userData.connectionId);
           if (connection && (!closest || hit.distance < closest.distance))
             closest = {
               connection,

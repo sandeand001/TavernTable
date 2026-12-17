@@ -1,6 +1,35 @@
 import { HEARTHFOLD_CASTLE_ORIGINALS } from './HearthfoldCastleOriginals.js';
 import { HEARTHFOLD_DEFENCE_ASSETS } from './HearthfoldDefenceAssets.js';
 
+export const ALDER_GRAND_DOOR = Object.freeze({ width: 2.22, height: 2.94 });
+export const ALDER_GRAND_DOOR_ARCH = Object.freeze([
+  [-1, 0.66],
+  [-0.9, 0.8],
+  [-0.71, 0.9],
+  [-0.42, 0.97],
+  [0, 1],
+  [0.42, 0.97],
+  [0.71, 0.9],
+  [0.9, 0.8],
+  [1, 0.66],
+]);
+export const ALDER_GRAND_DOOR_WALL = 'hearthfold-alder-grand-door-wall';
+export const ALDER_STOCK_CASEMENT = 'hearthfold-alder-open-stock-casement';
+export const ALDER_STOCK_CASEMENT_SLOTS = Object.freeze([
+  [-0.44, 0.44, 1.5, 2.41],
+  [-0.3, 0.3, 2.41, 2.65],
+]);
+
+export function alderGrandDoorProfile(width, height) {
+  return [
+    [-width / 2, 0],
+    [width / 2, 0],
+    ...ALDER_GRAND_DOOR_ARCH.slice()
+      .reverse()
+      .map(([x, y]) => [(x * width) / 2, y * height]),
+  ];
+}
+
 export const ALDER_HALL_LANCET = Object.freeze({
   offset: 1.4,
   halfWidth: 0.47,
@@ -70,7 +99,12 @@ const body = HEARTHFOLD_DEFENCE_ASSETS.find(({ source }) => source === 'HF_Cas_B
 const buttress = HEARTHFOLD_CASTLE_ORIGINALS.find(
   ({ source }) => source === 'HF_Cas_Body_Buttress_01'
 );
-if (!body || !buttress) throw new Error('The Alder Hall facade needs its original stone bays');
+const stock = HEARTHFOLD_CASTLE_ORIGINALS.find(
+  ({ source }) => source === 'HF_Cas_Body_Window_Arched_01'
+);
+const top = HEARTHFOLD_DEFENCE_ASSETS.find(({ source }) => source === 'HF_Cas_Top_Straight_01');
+if (!body || !buttress || !stock || !top)
+  throw new Error('The Alder Hall facade needs its original stone bays');
 
 export const ALDER_HALL_ROSE_WALL = 'hearthfold-alder-hall-rose-wall';
 export function alderHallLancetModel(source, offset) {
@@ -78,18 +112,63 @@ export function alderHallLancetModel(source, offset) {
   return `hearthfold-alder-hall-${masonry}-lancet-${offset > 0 ? 'right' : 'left'}`;
 }
 
-function fittedWall(source, id, cut) {
+function fittedWall(source, id, ...meshCutouts) {
   return Object.freeze({
     ...source,
     id,
     geometrySource: source.id,
     protectedAssetId: source.id,
-    meshCutouts: [cut],
+    meshCutouts,
   });
 }
 
 const { offset, halfWidth, sill, spring, rise } = ALDER_HALL_LANCET;
+const rect = (left, right, bottom, top) => [
+  [left, bottom],
+  [right, bottom],
+  [right, top],
+  [left, top],
+];
+export const ALDER_LANCET_PARAPETS = Object.freeze([
+  {
+    modelKey: 'hearthfold-alder-east-lancet-parapet',
+    positions: [
+      [12, 8, 14],
+      [12, 8, 18],
+      [12, 8, 22],
+    ],
+    offset: -0.6,
+  },
+  {
+    modelKey: 'hearthfold-alder-library-lancet-parapet',
+    positions: [
+      [-1.5358983851641428, 8, 20],
+      [-2.535898385123697, 8, 16.267949192582066],
+    ],
+    offset: -1.4,
+  },
+]);
+
 export const HEARTHFOLD_ALDER_HALL_ASSETS = Object.freeze([
+  fittedWall(
+    body,
+    ALDER_GRAND_DOOR_WALL,
+    nativeCut(alderGrandDoorProfile(ALDER_GRAND_DOOR.width, ALDER_GRAND_DOOR.height), -1.43, 1.45)
+  ),
+  fittedWall(
+    stock,
+    ALDER_STOCK_CASEMENT,
+    ...ALDER_STOCK_CASEMENT_SLOTS.map(([left, right, bottom, top]) =>
+      nativeCut(rect(left, right, bottom, top), -1.45, 1.45)
+    )
+  ),
+  ...ALDER_LANCET_PARAPETS.map(({ modelKey, offset }) =>
+    fittedWall(
+      top,
+      modelKey,
+      nativeCut(rect(offset - 0.49, offset + 0.49, sill - 0.02, 2.36), -1.35, 1.35)
+    )
+  ),
   ...[body, buttress].flatMap((asset) =>
     [-offset, offset].map((shift) =>
       fittedWall(

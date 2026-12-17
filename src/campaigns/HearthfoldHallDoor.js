@@ -1,5 +1,6 @@
 import { clipCell, createBoxCell, createConvexCell } from '../terrain/ConvexGeometry.js';
 import { connectionEndpointFeet } from './CampaignConnectionGeometry.js';
+import { ALDER_GRAND_DOOR_ARCH } from '../config/assets/HearthfoldAlderHallAssets.js';
 
 export const HEARTHFOLD_HALL_DOOR_PROFILE = 'hearthfold-hall-double';
 export const HEARTHFOLD_HALL_DOOR_MODELS = Object.freeze({
@@ -9,17 +10,7 @@ export const HEARTHFOLD_HALL_DOOR_MODELS = Object.freeze({
 });
 export const HALL_DOOR_LEAF_DEPTH_FEET = 1.12;
 export const HALL_DOOR_SURROUND_DEPTH_FEET = 1.6;
-const ARCH = [
-  [-1, 0.66],
-  [-0.9, 0.8],
-  [-0.71, 0.9],
-  [-0.42, 0.97],
-  [0, 1],
-  [0.42, 0.97],
-  [0.71, 0.9],
-  [0.9, 0.8],
-  [1, 0.66],
-];
+const ARCH = ALDER_GRAND_DOOR_ARCH;
 
 export function hearthfoldHallDoorView(world, connection, options = {}) {
   if (connection.doorProfile !== HEARTHFOLD_HALL_DOOR_PROFILE) return null;

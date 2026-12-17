@@ -4,13 +4,19 @@ import {
   campaignFeetBounds,
   campaignToMapFeet,
 } from './CampaignCoordinates.js';
+import { rotateHatchHinge } from './HearthfoldCellarHatch.js';
 
 function localHatchView(map, hatch) {
   const a = campaignToMapFeet(map, hatch.bounds.min);
   const b = campaignToMapFeet(map, hatch.bounds.max);
   return {
     open: hatch.open,
-    hingeAtMinZ: hatch.hingeAtMinZ,
+    roof: hatch.roof === true,
+    hingeSide: hatch.hingeSide
+      ? rotateHatchHinge(hatch.hingeSide, -map.quarterTurns)
+      : hatch.hingeAtMinZ
+        ? 'minZ'
+        : 'maxZ',
     bounds: {
       min: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, Math.min(a[axis], b[axis])])),
       max: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, Math.max(a[axis], b[axis])])),

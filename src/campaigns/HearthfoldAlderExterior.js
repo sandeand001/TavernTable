@@ -3,15 +3,27 @@ import {
   ALDER_HALL_LANCET,
   ALDER_HALL_ROSE,
   ALDER_HALL_ROSE_WALL,
+  ALDER_GRAND_DOOR,
+  ALDER_GRAND_DOOR_WALL,
+  ALDER_LANCET_PARAPETS,
+  ALDER_STOCK_CASEMENT,
+  ALDER_STOCK_CASEMENT_SLOTS,
+  alderGrandDoorProfile,
   alderHallLancetModel,
   alderHallRoseProfile,
   lancetProfile,
 } from '../config/assets/HearthfoldAlderHallAssets.js';
 import {
+  ALDER_INTAKE_RELIEF,
+  ALDER_INTAKE_WALLS,
+  ALDER_POSTERN,
+} from '../config/assets/HearthfoldAlderEntryAssets.js';
+import {
   ALDER_GRATE_FIT,
   ALDER_TURRET_DOORWAYS,
   ALDER_TURRET_MODELS,
   ALDER_TURRET_ROOF,
+  ALDER_TURRET_WARD_REVEALS,
 } from '../config/assets/HearthfoldAlderTurretAssets.js';
 import { GRID_CONFIG } from '../config/GameConstants.js';
 import {
@@ -28,13 +40,14 @@ import {
 } from './CampaignCoordinates.js';
 import { ensureCampaignLocations } from './CampaignLocations.js';
 import { validateScene } from './CampaignScene.js';
+import CampaignWorld from './CampaignWorld.js';
 import { blankPilot, nativePilotModelCache } from './HearthfoldCottagePilot.js';
 import {
   alderWindowBays,
   attachAlderWindows,
   windowProfileShape,
 } from './HearthfoldAlderWindows.js';
-import { ALDER_GATE, ALDER_GATE_LEVER } from './HearthfoldAlderFittings.js';
+import { ALDER_GATE, ALDER_GATE_LEVER, alderMappedDoorView } from './HearthfoldAlderFittings.js';
 
 const feet = (metres) => metres / 0.3;
 const EPS = 1e-6;
@@ -46,6 +59,7 @@ const GATE = 'HF_Cas_Gate_Passage_Vault_01';
 const PORTCULLIS = 'HF_Cas_Portcullis_Large_01';
 const TOP = 'HF_Cas_Top_Straight_01';
 const STONE_DOOR = 'HF_Mod_Wall_Stone_Door_2m_01';
+const STOCK_LEAF = 'HF_Mod_Door_LedgedBraced_01';
 const ENTRANCE_GUARD = 'HF_Cas_Statue_Knight_01';
 const TURRET_BASE = 'HF_Cas_Tower_Round_Base_01';
 const TURRET_MID = 'HF_Cas_Tower_Round_Mid_01';
@@ -53,6 +67,7 @@ const TURRET_ROOF = 'HF_Cas_Tower_Round_Top_Battlement_01';
 const TURRET_FLOOR = 'HF_Cas_Tower_Floor_Round_01';
 const ROUND_TURRET = /^HF_Cas_Tower_Round_(?:Base|Mid|Top_Battlement)_01$/;
 const MASONRY = { layerId: 'castle', materialStyle: 'stone', materialColor: 0x9b8c76 };
+export const ALDER_SERVICE_EAVES = 2.92;
 const GATE_DECK_METRES = ALDER_GRATE_FIT.roof;
 const CURTAIN_DECK_METRES = ALDER_TURRET_DOORWAYS.wall.sill;
 export const ALDER_TURRET_INSIDE_RADIUS = 1.9;
@@ -62,10 +77,7 @@ const APERTURES = {
     [-0.88, 0.88, 0, 2.4],
     [-0.56, 0.56, 2.4, 2.8],
   ],
-  [WINDOW]: [
-    [-0.44, 0.44, 1.5, 2.41],
-    [-0.3, 0.3, 2.41, 2.65],
-  ],
+  [WINDOW]: ALDER_STOCK_CASEMENT_SLOTS,
   [STONE_DOOR]: [[0.52, 1.48, 0, 2.11]],
 };
 
@@ -212,13 +224,32 @@ export function alderTurretReferenceMap(map, source) {
   return { ...map, originFeet: mapFeetToCampaign(map, { x: -anchor.x, y: 0, z: -anchor.z }) };
 }
 
+function alderEntrances(source) {
+  const footprints = source.design.exteriorFootprints;
+  const footprint = (id) => {
+    const match = footprints.find((room) => room.id === id);
+    if (!match) throw new Error(`The approved exterior has no ${id} footprint`);
+    return match;
+  };
+  const entrance = (id) => {
+    const [point] = footprint(id).entrances;
+    if (!point) throw new Error(`The approved exterior has no ${id} threshold`);
+    return point;
+  };
+  const [left, near, right] = planarBounds(footprint('alder-library-intake').points);
+  return new Map([
+    ['porch', entrance('court-front-door')],
+    ['kitchen', entrance('kitchen-service-door')],
+    ['library', entrance('round-library')],
+    ['intake', [(left + right) / 2, near]],
+  ]);
+}
+
 export function alderExteriorParts(source) {
   if (source?.id !== 'court' || source.version !== 1)
     throw new Error('The Alder exterior requires its pinned native source');
   const { exteriorFootprints } = source.design;
-  const intake = exteriorFootprints.find(({ id }) => id === 'alder-library-intake');
-  if (!intake) throw new Error('The native Alder intake facade is missing');
-  const [ix0, iz, ix1] = planarBounds(intake.points);
+  const entrances = alderEntrances(source);
   const porch = exteriorFootprints.find(({ id }) => id === 'court-front-door');
   if (!porch?.entrances.length)
     throw new Error('The Alder guard statues need the native porch approach');
@@ -228,11 +259,29 @@ export function alderExteriorParts(source) {
   const guardYaw = Math.atan2(entryX - (left + right) / 2, entryZ - (near + far) / 2);
   const guardRotation = [0, Math.sin(guardYaw / 2), 0, Math.cos(guardYaw / 2)];
   const bays = alderWindowBays(source);
-  let intakeDoors = 0;
   let casements = 0;
   const parts = source.recipe.exterior.map((part) => {
     if (part.name === ENTRANCE_GUARD) return { ...part, quaternion: guardRotation };
     const [x, y, z] = part.position;
+    for (const [entry, [ex, ez]] of entrances) {
+      const sourceName = entry === 'kitchen' ? STONE_DOOR : entry === 'intake' ? BODY : POSTERN;
+      if (
+        part.name === sourceName &&
+        Math.abs(y) < EPS &&
+        Math.abs(z - ez) < EPS &&
+        Math.abs(x - ex) < (entry === 'kitchen' ? 1.1 : EPS)
+      )
+        return { ...part, name: entry === 'intake' ? POSTERN : part.name, entry };
+      if (part.name === STOCK_LEAF && y < 0.2 && Math.hypot(x - ex, z - ez) < 1.2)
+        return { ...part, displacedLeaf: true };
+    }
+    const relief = ALDER_INTAKE_WALLS.find(
+      ({ position, yaw }) =>
+        part.position.every((value, axis) => Math.abs(value - position[axis]) < EPS) &&
+        Math.abs(Math.sin((yawOf(part) - yaw) / 2)) < EPS
+    );
+    if (relief && [BODY, WINDOW].includes(part.name))
+      return { ...part, name: BODY, intakeRelief: relief.modelKey };
     const bay = bays.findIndex(({ outer }) =>
       outer.every((value, axis) => Math.abs(value - part.position[axis]) < EPS)
     );
@@ -259,17 +308,15 @@ export function alderExteriorParts(source) {
       [BODY, WINDOW].includes(part.name)
     )
       return { ...part, name: BODY, hallRose: true };
-    if (part.name === BODY && x === (ix0 + ix1) / 2 && y === 0 && z === iz) {
-      intakeDoors++;
-      return { ...part, name: POSTERN };
-    }
     if (part.name === WINDOW) return { ...part, name: BODY };
     if (part.name === 'HF_Mod_Wall_Stone_Window_2m_01')
       return { ...part, name: 'HF_Mod_Wall_Stone_2m_01' };
     return part;
   });
   if (
-    intakeDoors !== 1 ||
+    new Set(parts.filter(({ entry }) => entry).map(({ entry }) => entry)).size !== entrances.size ||
+    parts.filter(({ displacedLeaf }) => displacedLeaf).length !== 3 ||
+    parts.filter(({ intakeRelief }) => intakeRelief).length !== ALDER_INTAKE_WALLS.length ||
     casements !== bays.length ||
     parts.filter(({ hallRose }) => hallRose).length !== 1
   )
@@ -299,6 +346,519 @@ function horizontalVolume(state, id, points, bottom, top, attributes = {}, cut =
     ...(axisBox ? {} : { shape: { kind: 'prism', points: transformed } }),
     ...attributes,
   });
+}
+
+export function addAlderServingHall([minX, minZ, maxX, maxZ], add, wallCount = 0) {
+  for (const [index, [from, to]] of [
+    [minZ, minZ + 0.2],
+    [maxZ - 0.2, maxZ],
+  ].entries())
+    add(`wall:${wallCount + index}`, rect(minX, from, maxX, to), 0, ALDER_SERVICE_EAVES, MASONRY);
+  add(
+    'roof',
+    rect(minX, minZ - 0.08, maxX, maxZ + 0.08),
+    ALDER_SERVICE_EAVES,
+    ALDER_SERVICE_EAVES + 0.18,
+    {
+      ...MASONRY,
+      materialColor: 0x534b47,
+      layerId: 'roof',
+    }
+  );
+}
+
+function exteriorBuilder(map, source) {
+  const parts = alderExteriorParts(source);
+  const models = new Map(source.models.map((part) => [part.source, part]));
+  const { anchor } = exteriorFrame(parts, models);
+  const point = (x, y, z) => ({ x: feet(x) - anchor.x, y: feet(y), z: feet(z) - anchor.z });
+  const geometry = new TerrainGeometry({
+    widthFeet: map.grid.cols * 5,
+    depthFeet: map.grid.rows * 5,
+    getTerrainHeightFeet: (x, z) =>
+      (map.terrain.heights[Math.floor(z / 5)][Math.floor(x / 5)] *
+        map.terrain.worldElevationUnit *
+        5) /
+      map.grid.tileWorldSize,
+  });
+  return { map, point, geometry, parts, models };
+}
+
+function authoredExteriorPlacement(state, part, modelKey) {
+  const staged = {
+    ...state,
+    map: { ...state.map, terrain: { ...state.map.terrain, placeables: [], coverBounds: [] } },
+  };
+  nativePlacement(staged, part, state.models.get(part.name), modelKey);
+  return staged.map.terrain.placeables[0];
+}
+
+function exteriorPlacementIndex(map, before) {
+  return map.terrain.placeables.findIndex(
+    (entry) =>
+      entry.modelKey === before.modelKey &&
+      ['gridX', 'gridY', 'gridOffsetX', 'gridOffsetY', 'angleRadians'].every(
+        (key) => Math.abs(entry[key] - before[key]) < EPS
+      )
+  );
+}
+
+function replaceAlderExteriorPart(state, before, after, key) {
+  const { map } = state;
+  const index = exteriorPlacementIndex(map, authoredExteriorPlacement(state, before));
+  if (index < 0)
+    throw new Error(`The original Alder ${before.name} could not be located for fitting`);
+  if (after) map.terrain.placeables[index] = authoredExteriorPlacement(state, after, key);
+  else map.terrain.placeables.splice(index, 1);
+}
+
+function fitAlderCloister(state, cloister, facade) {
+  const { map, parts, models, geometry, point } = state;
+  const [left, near, right, far] = planarBounds(cloister.points);
+  const axis = facade.position[0];
+  const shift = axis - (left + right) / 2;
+  const face = facade.position[2] - 1.43;
+  const courseEnd = near + Math.floor((face - near) / 2) * 2;
+  const roofJoin = courseEnd + 0.52;
+  if (courseEnd <= near || roofJoin >= far)
+    throw new Error('The original Alder arcade does not meet the private wing');
+  const ridge = 'HF_Mod_Roof_Slate_Ridge_2m_01';
+  const eave = 'HF_Mod_Roof_Slate_Slope_Eave_2m_01';
+  const verge = 'HF_Mod_Roof_Slate_Verge_Eave_01';
+  const pillar = 'HF_Cas_Pillar_Marble_01';
+  const gable = 'HF_Mod_Wall_Stone_Gable_4m_01';
+  const originalVolume = geometry.save();
+  const remove = new Set();
+  const gables = [];
+  // The slate slopes down across the outer half of each marble capital. Deepen
+  // the bearing above the columns and seat the whole roof on it, not just the tiles.
+  const rise = 0.2;
+  const aligned = (a, b) => Math.abs(a - b) < EPS;
+  for (const [index, part] of parts.entries()) {
+    const {
+      name,
+      position: [x, y, z],
+    } = part;
+    if (x < left - EPS || x > right + EPS || z < near - EPS || z > far + EPS) continue;
+    if (name === pillar) {
+      replaceAlderExteriorPart(state, part, null);
+      const original = models.get(pillar);
+      const [x0, z0] = posed(part, original.min[0], original.min[2]);
+      const min = mapFeetToLocalWorld(map, point(x0, 0, z0));
+      const slot = map.terrain.coverBounds.findIndex(
+        ({ min: lower }) => Math.hypot(lower.x - min.x, lower.y - min.y, lower.z - min.z) < EPS
+      );
+      if (slot < 0) throw new Error('The original arcade column lost its physical footing');
+      map.terrain.coverBounds.splice(slot, 1);
+      if (z <= courseEnd)
+        nativePlacement(state, { ...part, position: [x + shift, y, z] }, original);
+    } else if (name === eave && (aligned(x, right) ? z > courseEnd + EPS : z >= courseEnd - EPS)) {
+      replaceAlderExteriorPart(state, part, null);
+    } else if (name === ridge && z > courseEnd + EPS) {
+      replaceAlderExteriorPart(state, part, null);
+    } else if ([ridge, eave, verge, gable].includes(name)) {
+      const terminal =
+        (name === ridge && aligned(z, courseEnd)) ||
+        ((name === gable || name === verge) && aligned(z, far));
+      const fitted = { ...part, position: [x + shift, y + rise, terminal ? roofJoin : z] };
+      replaceAlderExteriorPart(state, part, fitted);
+      if (name === gable) {
+        const id = `${map.id}:alder-exterior-solid:${index}`;
+        gables.push({ id, fitted });
+        remove.add(id);
+      }
+    }
+  }
+  if (gables.length !== 2) throw new Error('The original arcade needs both gable ends');
+
+  const [walk, soffit, approach, path] = [17, 18, 22, 23].map((index) => {
+    const prefix = `${map.id}:alder-deck:${index}:`;
+    const cells = originalVolume.volumes.filter(({ id }) => id.startsWith(prefix));
+    if (cells.length !== 2) throw new Error('The original arcade needs its paving and soffit');
+    for (const { id } of cells) remove.add(id);
+    const [{ bounds, layerId, materialStyle, materialColor }] = cells;
+    return {
+      prefix,
+      bounds,
+      bottom: bounds.min.y * 0.3,
+      top: bounds.max.y * 0.3,
+      material: { layerId, materialStyle, materialColor },
+    };
+  });
+  geometry.load({
+    ...originalVolume,
+    volumes: originalVolume.volumes.filter(({ id }) => !remove.has(id)),
+  });
+  const origin = point(0, 0, 0);
+  const half = ((path.bounds.max.x - path.bounds.min.x) * 0.3) / 2;
+  const turn = (approach.bounds.max.z - origin.z) * 0.3;
+  const sill = facade.position[2] - 0.94;
+  horizontalVolume(
+    state,
+    `${walk.prefix}floor`,
+    rect(left + shift, near, right + shift, sill),
+    walk.bottom,
+    walk.top,
+    walk.material
+  );
+  horizontalVolume(
+    state,
+    `${approach.prefix}turn`,
+    rect(
+      (approach.bounds.min.x - origin.x) * 0.3,
+      (approach.bounds.min.z - origin.z) * 0.3,
+      axis + half,
+      turn
+    ),
+    walk.bottom,
+    approach.top,
+    approach.material
+  );
+  horizontalVolume(
+    state,
+    `${path.prefix}path`,
+    rect(axis - half, turn, axis + half, sill),
+    walk.bottom,
+    path.top,
+    path.material
+  );
+  horizontalVolume(
+    state,
+    `${soffit.prefix}cap`,
+    rect(left + shift - 0.075, near - 0.1, right + shift + 0.075, roofJoin + 0.1),
+    soffit.bottom,
+    soffit.top + rise,
+    soffit.material
+  );
+
+  const { min, max } = models.get(gable);
+  for (const { id, fitted } of gables) {
+    const [x0, z0, x1, z1] = planarBounds([
+      posed(fitted, min[0], min[2]),
+      posed(fitted, max[0], max[2]),
+    ]);
+    const base = fitted.position[1] + min[1];
+    const peak = fitted.position[1] + max[1];
+    const pitch = [
+      [x0, base],
+      [x1, base],
+      [axis, peak],
+    ];
+    geometry.addSolid({
+      id,
+      bounds: { min: point(x0, base, z0), max: point(x1, peak, z1) },
+      shape: windowProfileShape(pitch, z0, z1, point),
+      ...MASONRY,
+    });
+  }
+  return path.top;
+}
+
+function fitAlderWingEntry(state, wing) {
+  const { map, parts, models } = state;
+  const [, front, east] = planarBounds(wing.points);
+  const axis = east - models.get(POSTERN).max[0];
+  const entrance = parts.findIndex(
+    (part) =>
+      part.name === BODY &&
+      Math.abs(part.position[0] - axis) < EPS &&
+      part.position[1] === 0 &&
+      part.position[2] === front &&
+      Math.abs(yawOf(part) - Math.PI) < EPS
+  );
+  if (entrance < 0) throw new Error('The Alder private wing is missing its outermost front bay');
+  // The postern and straight bay have the same footprint. Cut the existing
+  // wall, leaving both storeys and the adjoining side wall on their original line.
+  const facade = { ...parts[entrance], name: POSTERN };
+  replaceAlderExteriorPart(state, parts[entrance], facade);
+  return { facade, bay: `${map.id}:alder-exterior-solid:${entrance}` };
+}
+
+export function sealAlderArchiveBayMasonry(map, source) {
+  const state = exteriorBuilder(map, source);
+  const { parts, models, geometry } = state;
+  const solids = new Set();
+  for (const [index, part] of parts.entries()) {
+    if (!['library', 'intake'].includes(part.entry) && !part.intakeRelief) continue;
+    const slot = exteriorPlacementIndex(
+      map,
+      authoredExteriorPlacement(state, part, part.intakeRelief)
+    );
+    if (slot < 0) throw new Error('The old library entrance or fitted masonry has changed');
+    const replacement = { ...part, name: BODY, entry: undefined, intakeRelief: undefined };
+    map.terrain.placeables[slot] = authoredExteriorPlacement(state, replacement);
+    const id = `${map.id}:alder-exterior-solid:${index}`;
+    solids.add(id);
+    if (part.entry) solids.add(`${id}:opening:0`);
+  }
+  const old = map.terrain.geometry;
+  geometry.load({ ...old, volumes: old.volumes.filter(({ id }) => !solids.has(id)) });
+  for (const [index, part] of parts.entries())
+    if (solids.has(`${map.id}:alder-exterior-solid:${index}`))
+      addMasonry(state, { ...part, name: BODY, entry: undefined }, models.get(BODY), index, []);
+  map.terrain.geometry = geometry.save();
+}
+
+export function finishAlderWardEnvelope(map, source, serviceEntranceMetres) {
+  const state = exteriorBuilder(map, source);
+  const { parts, point, geometry } = state;
+  const postern = alderEntrances(source).get('library');
+  const cues = parts.filter(
+    ({ name, position: [x, y, z] }) =>
+      (name === 'HF_Cas_Heraldic_Crest_Wall_01' || name === 'HF_Vil_Part_Lantern_Wall_01') &&
+      Math.abs(x - postern[0]) < 1.4 &&
+      y > 2 &&
+      y < 3.5 &&
+      Math.abs(z - (postern[1] - 1.45)) < 0.02
+  );
+  if (cues.length !== 3)
+    throw new Error('The old library postern must have three identifiable door dressings');
+  for (const cue of cues) {
+    const slot = exteriorPlacementIndex(map, authoredExteriorPlacement(state, cue));
+    if (slot < 0) throw new Error(`The old library postern dressing changed: ${cue.name}`);
+    map.terrain.placeables.splice(slot, 1);
+  }
+
+  const cloister = source.design.exteriorFootprints.find(({ id }) => id === 'alder-cloister');
+  const wing = source.design.exteriorFootprints.find(
+    ({ id, purpose }) => id === 'hall' && purpose === 'private'
+  );
+  if (!cloister || !wing) throw new Error('The private wing needs its original covered arcade');
+  const serviceId = `${map.id}:covered-service`;
+  const old = map.terrain.geometry;
+  geometry.load({
+    ...old,
+    volumes: old.volumes.filter(({ id }) => !id.startsWith(`${serviceId}:`)),
+  });
+  const { facade, bay } = fitAlderWingEntry(state, wing);
+  const sillHeight = fitAlderCloister(state, cloister, facade);
+  const { halfWidth, arch } = ALDER_POSTERN;
+  const profile = [
+    [-halfWidth, sillHeight],
+    [halfWidth, sillHeight],
+    ...arch
+      .slice()
+      .reverse()
+      .map(([span, y]) => [span * halfWidth, y]),
+  ];
+  const shape = windowProfileShape(profile, -1.3, 1.43, (span, y, depth) => {
+    const [x, z] = posed(facade, span, depth);
+    return point(x, y, z);
+  });
+  const apertureId = `${bay}:opening:0`;
+  const extent = (which) =>
+    Object.fromEntries(
+      ['x', 'y', 'z'].map((axis) => [
+        axis,
+        Math[which](...shape.vertices.map((vertex) => vertex[axis])),
+      ])
+    );
+  geometry.carve({ id: apertureId, bounds: { min: extent('min'), max: extent('max') }, shape });
+  const [x, z] = posed(facade, 0, 0.94);
+  const leaf = point(x, 0, z);
+  const eastEnd = {
+    mapId: map.id,
+    side: 'south',
+    wallFeet: leaf.z,
+    offsetFeet: Math.floor(leaf.x / 5) * 5,
+    apertureId,
+    heightFeet: 0,
+  };
+  for (const side of [-1, 1])
+    map.terrain.placeables.push(
+      hearthfoldAuthoredPlacement(
+        map,
+        'hearthfold-hospitality-lantern-wall-bracket-01',
+        point(x + side * (halfWidth + 0.28), 1.99, facade.position[2] - 1.29),
+        Math.PI,
+        'path'
+      )
+    );
+
+  const kitchen = source.design.exteriorFootprints.find(({ id }) => id === 'kitchen-service-door');
+  const hall = source.design.exteriorFootprints.find(
+    ({ id, entrances }) => id === 'hall' && entrances.length
+  );
+  if (!kitchen || !hall)
+    throw new Error('The enclosed serving hall needs its kitchen and keep walls');
+  const [, , eastKitchen] = planarBounds(kitchen.points);
+  const [westHall] = planarBounds(hall.points);
+  const west = eastKitchen - 0.08;
+  const east = westHall + 0.08;
+  const corridor = [west, serviceEntranceMetres - 1, east, serviceEntranceMetres + 1];
+  horizontalVolume(state, `${serviceId}:floor`, rect(...corridor), -0.12, 0.08, MASONRY);
+  addAlderServingHall(corridor, (part, points, bottom, top, attributes) =>
+    horizontalVolume(
+      state,
+      part === 'roof' ? `${serviceId}:${part}` : `${map.id}:alder-exterior-solid:service:${part}`,
+      points,
+      bottom,
+      top,
+      attributes
+    )
+  );
+  const grand = fitAlderCourtyardArchitecture(state);
+  map.terrain.geometry = geometry.save();
+  return {
+    east: supportedWardDoor(map, geometry, eastEnd),
+    grand: supportedWardDoor(map, geometry, grand),
+  };
+}
+
+function supportedWardDoor(map, geometry, end) {
+  const { approachFeet } = alderMappedDoorView(map, end, false);
+  const support = geometry.findSupport(approachFeet.x, approachFeet.z, {
+    belowFeet: 0.7,
+    clearanceFeet: 5,
+  });
+  if (!support)
+    throw new Error(`The Alder threshold ${end.apertureId} has no courtyard-side landing`);
+  return { ...end, heightFeet: support.heightFeet };
+}
+
+function fitAlderCourtyardArchitecture(state) {
+  const { map, parts, models, point, geometry } = state;
+  const replace = (before, after, key) => replaceAlderExteriorPart(state, before, after, key);
+  const add = (name, x, y, z, angle = 0, modelKey) => {
+    const part = {
+      name,
+      position: [x, y, z],
+      quaternion: [0, Math.sin(angle / 2), 0, Math.cos(angle / 2)],
+    };
+    nativePlacement(state, part, models.get(name), modelKey);
+  };
+  const chamberIndex = parts.findIndex(({ entry }) => entry === 'porch');
+  const front = parts[chamberIndex];
+  if (!front) throw new Error('The grand entrance needs the original courtyard-facing stone bay');
+  const frontId = `${map.id}:alder-exterior-solid:${chamberIndex}`;
+  const apertureId = `${frontId}:opening:0`;
+  const art = { ...front, name: BODY };
+  replace(front, art, ALDER_GRAND_DOOR_WALL);
+  const old = geometry.save();
+  const removed = new Set([frontId, apertureId]);
+  // The farther doorway belonged to the old porch display, not the playable Hall threshold.
+  const rearIndex = parts.findIndex(
+    ({ name, position: [x, y, z] }) =>
+      name === POSTERN && x === front.position[0] && y === 0 && z === front.position[2] + 4
+  );
+  if (rearIndex >= 0) {
+    const rear = parts[rearIndex];
+    replace(rear, { ...rear, name: BODY });
+    const id = `${map.id}:alder-exterior-solid:${rearIndex}`;
+    removed.add(id);
+    for (const { id: volumeId } of old.volumes)
+      if (volumeId.startsWith(`${id}:opening:`)) removed.add(volumeId);
+  }
+  let wardReveals = 0;
+  for (const part of parts) {
+    if (part.casement !== undefined && part.name === WINDOW)
+      replace(part, part, ALDER_STOCK_CASEMENT);
+    const wardReveal =
+      part.name === BODY &&
+      ALDER_TURRET_WARD_REVEALS.find(
+        ({ position, yaw }) =>
+          Math.abs(Math.sin((yaw - yawOf(part)) / 2)) < EPS &&
+          position.every((value, axis) => Math.abs(part.position[axis] - value) < EPS)
+      );
+    if (wardReveal) {
+      replace(part, part, wardReveal.modelKey);
+      wardReveals++;
+    }
+  }
+  if (wardReveals !== ALDER_TURRET_WARD_REVEALS.length)
+    throw new Error('The native corner stairs do not have their fitted courtyard reveals');
+  const parapets = [];
+  for (const [index, part] of parts.entries()) {
+    if (part.name !== TOP) continue;
+    const fit = ALDER_LANCET_PARAPETS.find(({ positions }) =>
+      positions.some((position) =>
+        position.every((value, axis) => Math.abs(part.position[axis] - value) < EPS)
+      )
+    );
+    if (!fit) continue;
+    replace(part, part, fit.modelKey);
+    parapets.push({ index, part, fit });
+  }
+  if (
+    parapets.length !==
+    ALDER_LANCET_PARAPETS.reduce((count, fit) => count + fit.positions.length, 0)
+  )
+    throw new Error('The measured Alder casement parapets are missing');
+  geometry.load({ ...old, volumes: old.volumes.filter(({ id }) => !removed.has(id)) });
+  addMasonry(state, { ...art, entry: 'grand' }, models.get(BODY), chamberIndex, []);
+  if (rearIndex >= 0)
+    addMasonry(state, { ...parts[rearIndex], name: BODY }, models.get(BODY), rearIndex, []);
+  const arch = alderGrandDoorProfile(ALDER_GRAND_DOOR.width, ALDER_GRAND_DOOR.height);
+  const shape = windowProfileShape(arch, -1.43, 1.45, (span, y, depth) => {
+    const [x, z] = posed(front, span, depth);
+    return point(x, y, z);
+  });
+  const edge = (which) =>
+    Object.fromEntries(
+      ['x', 'y', 'z'].map((axis) => [
+        axis,
+        Math[which](...shape.vertices.map((vertex) => vertex[axis])),
+      ])
+    );
+  geometry.carve({ id: apertureId, bounds: { min: edge('min'), max: edge('max') }, shape });
+  for (const { part, index, fit } of parapets) {
+    const polygon = rect(fit.offset - 0.49, -1.35, fit.offset + 0.49, 1.35).map(([x, z]) =>
+      posed(part, x, z)
+    );
+    horizontalVolume(
+      state,
+      `${map.id}:alder-lancet-relief:${index}`,
+      polygon,
+      9.46,
+      10.36,
+      {},
+      true
+    );
+  }
+
+  const roof = old.volumes.find(({ id }) => id === `${map.id}:covered-service:roof`);
+  if (!roof) throw new Error('The serving wing has no fitted native roof');
+  const origin = point(0, 0, 0);
+  const west = (roof.bounds.min.x - origin.x) * 0.3 + 0.08;
+  const east = (roof.bounds.max.x - origin.x) * 0.3 - 0.08;
+  const near = (roof.bounds.min.z - origin.z) * 0.3 + 0.08;
+  const far = (roof.bounds.max.z - origin.z) * 0.3 - 0.08;
+  if (Math.abs((east - west) / 2 - Math.round((east - west) / 2)) > EPS)
+    throw new Error('The enclosed serving wing must fit full native stone wall modules');
+  for (let at = west; at < east - EPS; at += 2) {
+    add('HF_Mod_Wall_Stone_2m_01', at + 2, 0, near + 0.04, Math.PI);
+    add('HF_Mod_Wall_Stone_2m_01', at, 0, far - 0.04, 0);
+  }
+  const [fx, , fz] = front.position;
+  const crest = parts.find(
+    ({ name, position: [x, , z] }) =>
+      name === 'HF_Cas_Heraldic_Crest_Wall_01' &&
+      Math.abs(x - fx) < EPS &&
+      Math.abs(z - fz + 1.47) < EPS
+  );
+  if (crest) {
+    const index = exteriorPlacementIndex(map, authoredExteriorPlacement(state, crest));
+    if (index < 0)
+      throw new Error('The original entrance crest could not be moved to the grand surround');
+    map.terrain.placeables.splice(index, 1);
+  }
+  const post = (key, x, z, height, angle, type) =>
+    map.terrain.placeables.push(
+      hearthfoldAuthoredPlacement(map, key, point(x, height, z), angle, type)
+    );
+  post('hearthfold-outdoor-plank-bench', fx + 4.6, fz + 1.02, 0, Math.PI, 'structure');
+  post('hearthfold-commerce-table-side-01', fx + 4.6, fz - 0.85, 0, Math.PI, 'structure');
+  post('hearthfold-crafts-journal-explorer-01', fx + 4.6, fz - 0.85, 0.644, Math.PI, 'path');
+
+  const sill = point(fx, 0, fz - 1.31);
+  return {
+    mapId: map.id,
+    side: 'south',
+    wallFeet: sill.z,
+    offsetFeet: Math.floor(sill.x / 5) * 5,
+    apertureId,
+    heightFeet: 0,
+  };
 }
 
 function carveAlderGateArch(state, id, gate, z0, z1) {
@@ -563,6 +1123,7 @@ function addMasonry(state, part, original, index, openings) {
     y + (part.name === GATE ? 6.08 : max[1]),
     MASONRY
   );
+  if (part.entry) return;
   if (part.name === GATE) {
     const deck = rect(min[0], -1.28, max[0], 1.28).map(([u, v]) => posed(part, u, v));
     horizontalVolume(state, `${prefix}:gate-deck`, deck, y + 6.08, y + GATE_DECK_METRES, MASONRY);
@@ -586,6 +1147,43 @@ function addMasonry(state, part, original, index, openings) {
       bottom: y + bottom,
       top: y + top,
     });
+}
+
+function addExteriorEntry(state, part, index, [x, z]) {
+  const id = `${state.map.id}:alder-exterior-solid:${index}:opening:0`;
+  if (part.entry === 'kitchen') {
+    horizontalVolume(
+      state,
+      id,
+      rect(x - 0.49, z - 0.32, x + 0.49, z + 0.32),
+      0,
+      2.11,
+      MASONRY,
+      true
+    );
+    return;
+  }
+  const { halfWidth, height, arch } = ALDER_POSTERN;
+  const back = part.entry === 'intake' ? ALDER_INTAKE_RELIEF.min.z : z - 1.43;
+  const front = part.entry === 'intake' ? ALDER_INTAKE_RELIEF.max.z : z + 1.3;
+  const profile = [
+    [-halfWidth, 0],
+    [halfWidth, 0],
+    ...arch
+      .slice()
+      .reverse()
+      .map(([span, y]) => [span * halfWidth, y]),
+  ];
+  state.geometry.carve({
+    id,
+    bounds: {
+      min: state.point(x - halfWidth, 0, back),
+      max: state.point(x + halfWidth, height, front),
+    },
+    shape: windowProfileShape(profile, back, front, (span, y, depth) =>
+      state.point(x + span, y, depth)
+    ),
+  });
 }
 
 function addHallFacadeFit(state, part, index) {
@@ -704,6 +1302,7 @@ function nativePlacement(state, part, original, modelKey = original.modelKey) {
 
 export function prepareAlderExteriorLayout(input, context, source) {
   const parts = alderExteriorParts(source);
+  const entrances = alderEntrances(source);
   const wardBounds = courtyardBounds(source);
   const turrets = new Map(alderTurretSites(source).map((site) => [`${site.x},${site.z}`, site]));
   const { scene, owner } = blankPilot(
@@ -749,7 +1348,7 @@ export function prepareAlderExteriorLayout(input, context, source) {
   const openings = [];
   let gateVault = null;
   for (const [index, part] of parts.entries()) {
-    if (part.name === PORTCULLIS || part.name === TURRET_FLOOR) continue;
+    if (part.name === PORTCULLIS || part.name === TURRET_FLOOR || part.displacedLeaf) continue;
     const original = models.get(part.name);
     let visual = part;
     let key = original.modelKey;
@@ -774,6 +1373,7 @@ export function prepareAlderExteriorLayout(input, context, source) {
     }
     if (part.hallOffset !== undefined) key = alderHallLancetModel(part.name, part.hallOffset);
     if (part.hallRose) key = ALDER_HALL_ROSE_WALL;
+    if (part.intakeRelief) key = part.intakeRelief;
     nativePlacement(state, visual, original, key);
     addMasonry(state, part, original, index, openings);
     if (part.name === GATE) {
@@ -791,8 +1391,10 @@ export function prepareAlderExteriorLayout(input, context, source) {
   }
   for (const { id, points, bottom, top } of openings)
     horizontalVolume(state, id, points, bottom, top, MASONRY, true);
-  for (const [index, part] of parts.entries())
+  for (const [index, part] of parts.entries()) {
     if (part.hallOffset !== undefined || part.hallRose) addHallFacadeFit(state, part, index);
+    if (part.entry) addExteriorEntry(state, part, index, entrances.get(part.entry));
+  }
   if (!gateVault) throw new Error('The native Alder ward lost its gate vault');
   const { part: gate, original: vault, index: gateIndex } = gateVault;
   const prefix = `${map.id}:alder-exterior-solid:${gateIndex}`;
@@ -870,29 +1472,23 @@ export function attachAlderExterior(scene, exterior, oldSource, roomSource, cont
   scene.maps.push(outer);
   courts.name = 'Alder Court - Interior Courts';
 
-  const sourceRooms = oldSource.design.exteriorFootprints;
-  const openingOf = (id) => {
-    const opening = sourceRooms.find((room) => room.id === id)?.entrances[0];
-    if (!opening) throw new Error(`The approved exterior has no ${id} opening`);
-    return opening;
+  const entrances = alderEntrances(oldSource);
+  const approach = {
+    porch: 'arrival',
+    kitchen: 'service-yard',
+    library: 'records-court',
+    intake: 'records-court',
   };
-  const [ix0, iz, ix1] = planarBounds(
-    sourceRooms.find(({ id }) => id === 'alder-library-intake').points
-  );
-  const entrances = new Map([
-    ['arrival:porch', openingOf('court-front-door')],
-    ['service-yard:kitchen', openingOf('kitchen-service-door')],
-    ['records-court:library', openingOf('round-library')],
-    ['records-court:intake', [(ix0 + ix1) / 2, iz]],
-  ]);
+  const parts = alderExteriorParts(oldSource);
   const { anchor } = exteriorFrame(
-    alderExteriorParts(oldSource),
+    parts,
     new Map(oldSource.models.map((model) => [model.source, model]))
   );
   const slot = (number) => Math.floor(number / 5) * 5;
+  const wardGround = CampaignWorld.fromScene(exterior, context).getMapGeometry(native.id);
   for (const [index, door] of roomSource.doors.entries()) {
-    const opening = entrances.get(`${door.a}:${door.b}`);
-    if (!opening) continue;
+    const opening = entrances.get(door.b);
+    if (!opening || approach[door.b] !== door.a) continue;
     const doorId = `${ownerId}:alder-door:${index}`;
     const connection = scene.connections.find(({ id }) => id === doorId);
     const target = connection?.ends.find(({ mapId }) => mapId !== ownerId);
@@ -903,9 +1499,28 @@ export function attachAlderExterior(scene, exterior, oldSource, roomSource, cont
     if (!aperture || door.axis !== 'x')
       throw new Error(`The Alder ${door.b} entrance lost its measured interior wall`);
     const [x, z] = opening;
+    const artIndex = parts.findIndex(({ entry }) => entry === door.b);
+    const apertureId = `${outerId}:alder-exterior-solid:${artIndex}:opening:0`;
+    if (!outer.terrain.geometry.volumes.some(({ id }) => id === apertureId))
+      throw new Error(`The Alder ${door.b} lost its fitted native opening`);
     const wall = (aperture.bounds.min.z + aperture.bounds.max.z) / 2;
     if (target.positionFeet.z <= wall)
       throw new Error(`The Alder ${door.b} entrance does not face the native approach`);
+    const recess =
+      door.b === 'intake' ? ALDER_INTAKE_RELIEF.hingeRecess : door.b === 'kitchen' ? 0 : 0.6;
+    const outsideEnd = {
+      mapId: outerId,
+      side: 'south',
+      offsetFeet: slot(feet(x) - anchor.x),
+      wallFeet: feet(z - recess) - anchor.z,
+      apertureId,
+    };
+    const { approachFeet } = alderMappedDoorView(outer, outsideEnd, false);
+    const support = wardGround.findSupport(approachFeet.x, approachFeet.z, {
+      belowFeet: approachFeet.y + 0.5,
+      clearanceFeet: 5,
+    });
+    if (!support) throw new Error(`The Alder ${door.b} has no standing approach`);
     scene.logicalPassages ??= [];
     scene.logicalPassages.push({
       version: 2,
@@ -914,17 +1529,14 @@ export function attachAlderExterior(scene, exterior, oldSource, roomSource, cont
       open: connection.open,
       locked: connection.locked,
       ends: [
-        {
-          mapId: outerId,
-          side: 'south',
-          offsetFeet: slot(feet(x) - anchor.x),
-          wallFeet: feet(z) - anchor.z,
-        },
+        { ...outsideEnd, heightFeet: support.heightFeet },
         {
           mapId: inside.id,
           side: 'north',
           offsetFeet: slot(target.positionFeet.x),
           wallFeet: wall,
+          apertureId: aperture.id,
+          heightFeet: target.positionFeet.y,
         },
       ],
     });

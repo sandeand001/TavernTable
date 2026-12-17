@@ -1,7 +1,12 @@
 // @ts-check
 import { validateMapBoard, freezeSceneData } from './CampaignScene.js';
 import { validateConnections } from './CampaignConnections.js';
-import { COMPACT_STAIR_PROFILE } from './CampaignConnectionGeometry.js';
+import {
+  COMPACT_STAIR_PROFILE,
+  doorwayView,
+  validDoorwayView,
+} from './CampaignConnectionGeometry.js';
+import { HATCH_HINGE_SIDES } from './HearthfoldCellarHatch.js';
 import { validateSavedPlacement, samePlacement } from '../scene/token-adapter/SavedPlacements.js';
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
@@ -435,8 +440,12 @@ export function validatePlayerAssets(assets) {
       ]) ||
         (hallDoor
           ? door.turretDoor !== undefined ||
-            door.mapIds.some((mapId) => !maps.get(mapId).castleRoom)
-          : !['arched', 'square'].includes(fittedDoor.style)) ||
+            door.mapIds.some(
+              (mapId) =>
+                !maps.get(mapId).castleRoom &&
+                !(door.mapIds.length === 1 && mapId.endsWith(':alder-exterior'))
+            )
+          : !ALDER_SINGLE_DOOR_STYLES.includes(fittedDoor.style)) ||
         !point(fittedDoor.pointFeet) ||
         !Number.isFinite(fittedDoor.angleRadians) ||
         !Number.isFinite(fittedDoor.widthFeet) ||
@@ -452,8 +461,11 @@ export function validatePlayerAssets(assets) {
     if (
       hatch !== undefined &&
       (fittedDoor !== undefined ||
-        !only(hatch, ['bounds', 'open', 'hingeAtMinZ']) ||
-        (hatch.hingeAtMinZ !== undefined && typeof hatch.hingeAtMinZ !== 'boolean') ||
+        !only(hatch, ['bounds', 'open', 'hingeSide', 'hingeAtMinZ', 'roof']) ||
+        (hatch.roof !== undefined && hatch.roof !== true) ||
+        (hatch.hingeSide !== undefined && !HATCH_HINGE_SIDES.includes(hatch.hingeSide)) ||
+        (hatch.hingeAtMinZ !== undefined &&
+          (hatch.hingeSide !== undefined || typeof hatch.hingeAtMinZ !== 'boolean')) ||
         !only(hatch.bounds, ['min', 'max']) ||
         !point(hatch.bounds.min) ||
         !point(hatch.bounds.max) ||
@@ -699,7 +711,18 @@ export function validatePlayerAssets(assets) {
             'outlineFeet',
             'mechanism',
             'openPassage',
+            'native',
+            'approachFeet',
           ]) ||
+          ((passage.door.native !== undefined || passage.door.approachFeet !== undefined) &&
+            (passage.door.native !== true ||
+              (!map.castleRoom && !map.id.endsWith(':alder-exterior')) ||
+              !point(passage.door.approachFeet) ||
+              passage.door.approachFeet.x < 0 ||
+              passage.door.approachFeet.x >= map.grid.cols * 5 ||
+              passage.door.approachFeet.z < 0 ||
+              passage.door.approachFeet.z >= map.grid.rows * 5 ||
+              !doorIds.has(passage.id))) ||
           (passage.door.openPassage !== undefined && passage.door.openPassage !== true) ||
           (passage.door.mechanism !== undefined && passage.door.mechanism !== 'portcullis') ||
           (passage.door.outlineFeet !== undefined &&
@@ -1032,6 +1055,20 @@ export function scopePlayerReceipt(receipt, state) {
   const result = structuredClone(receipt);
   const targetId = result.visual?.resolution?.targetId;
   const maps = new Set(state.maps.map(({ id }) => id));
+  if (doorwayView(result)) {
+    const observer = state.publicScene.actors.find(
+      (actor) => actor.id === state.observerTokenId && actor.id === receipt.tokenId && actor.owned
+    );
+    if (
+      !observer ||
+      !maps.has(observer.mapId) ||
+      observer.mapId !== state.publicScene.presentation.mapId ||
+      !samePlacement(observer, receipt.placement)
+    ) {
+      delete result.doorwayTurn;
+      delete result.doorwayYaw;
+    }
+  }
   if (
     result.attackResponse &&
     (!state.publicScene.actors.some((actor) => actor.id === result.attackResponse.tokenId) ||
@@ -1088,11 +1125,15 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
       'from',
       'visual',
       'attackResponse',
+      'doorwayTurn',
+      'doorwayYaw',
     ]) ||
     !PLAYER_COMMAND_KINDS.includes(receipt.kind) ||
     !id(receipt.tokenId)
   )
     invalid('The public command receipt contains unsupported or private data');
+  if (doorwayView(receipt) && (receipt.kind !== 'traverse' || !validDoorwayView(receipt)))
+    invalid('The doorway camera bearing is invalid');
   if (receipt.budget) validateBudget(receipt.budget);
   if (receipt.visual !== undefined) {
     if (
@@ -1196,6 +1237,12 @@ export function validatePlayerCommandResult(result, options = {}) {
   const assets = result.state.publicScene.assets || options.cachedAssets;
   const maps = assets ? new Map(assets.maps.map((map) => [map.id, map])) : null;
   validatePlayerCommandReceipt(receipt, maps, result.commandId);
+  if (
+    doorwayView(receipt) &&
+    (result.state.observerTokenId !== receipt.tokenId ||
+      !result.state.publicScene.actors.some((actor) => actor.id === receipt.tokenId && actor.owned))
+  )
+    invalid('A doorway camera bearing requires the active assigned character');
   return result;
 }
 
@@ -1763,3 +1810,4 @@ export function emptyPlayerScene() {
     updates: [],
   };
 }
+import { ALDER_SINGLE_DOOR_STYLES } from './HearthfoldAlderFittings.js';

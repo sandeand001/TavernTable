@@ -23,7 +23,8 @@ const CASTLE_WALL =
   /:(?:wall:\d+(?::(?:header|sill|glazing|casement-(?:header|left|right|blind|lining-(?:sill|head|left|right))))?|hall:window:\d+:(?:surround|pane))$/;
 const CASTLE_PIER = /:pier:[^:]+:[^:]+$/;
 const CASTLE_LIVERY = /:livery:\d+(?::gilt)?$/;
-const CASTLE_WALL_ART = /^HF_(?:Cas_(?:Heraldic_Crest_Wall|Tapestry_)|Int_Coat_Pegs_)/;
+const CASTLE_WALL_ART =
+  /^HF_(?:Cas_(?:Heraldic_Crest_Wall|Tapestry_)|Int_(?:Coat_Pegs_|Lantern_Wall_Bracket_)|Fur_(?:Sconce_Wall_|Rack_Utensils_))/;
 
 function segmentIntersectsBounds(segment, bounds) {
   let first = 0;

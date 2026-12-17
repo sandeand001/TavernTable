@@ -565,6 +565,7 @@ export default class CampaignTraversalPopup {
       this._connection()?.door?.mechanism === 'portcullis' ||
       door?.control?.kind === 'portcullis' ||
       (!player && hearthfoldPortcullis(gm.campaignWorld, door));
+    if (player && gate && !this.controlOnly) return;
     const roofHatch = door.id.endsWith('-roof:hatch');
     const actions = [
       [
@@ -605,7 +606,7 @@ export default class CampaignTraversalPopup {
       button.title =
         player && !nearby
           ? gate
-            ? 'Move your active character within 5 feet of the gate capstan.'
+            ? 'Move your active character within 5 feet of the inside gate control.'
             : 'Move your active character within 5 feet of the visible door.'
           : action === 'open' && door.locked
             ? player
@@ -703,6 +704,7 @@ export default class CampaignTraversalPopup {
         ? await changeCampaignView(this.gameManager, {
             mapId: option.targetMapId,
             ...(option.targetWorld ? { targetWorld: option.targetWorld } : {}),
+            doorway: option.doorway,
           })
         : await travelCampaignConnection(this.gameManager, actor, id, { action });
       this.hide();

@@ -530,6 +530,48 @@ describe('Actual terrain-face wall picking', () => {
     }
   );
 
+  test('a mapped door can be clicked on its fitted leaf in front of the opening', () => {
+    scene.getObjectByName('TerrainMesh').visible = false;
+    const door = { id: 'porch-exit', kind: 'door', open: false };
+    gm.campaignMapId = 'porch';
+    const scale = (point, factor) => ({
+      x: point.x * factor,
+      y: point.y * factor,
+      z: point.z * factor,
+    });
+    gm.campaignWorld = {
+      getConnections: () => [],
+      getLogicalPassages: (id) => (id === 'porch' ? [door] : []),
+      toCampaignPosition: (_id, point) => scale(point, 5),
+      toMapPosition: (_id, point) => scale(point, 1 / 5),
+    };
+    gm.terrainEngine = { geometry: {} };
+    const hitTargets = new three.Group();
+    hitTargets.name = 'LogicalPassageHitTargets';
+    const opening = new three.Mesh(new three.BoxGeometry(0.01, 2, 1.6));
+    opening.position.set(1, 4, 0.5);
+    opening.userData = { passageId: door.id, accessHitTarget: true };
+    hitTargets.add(opening);
+    const doors = new three.Group();
+    doors.name = 'MapDoors';
+    const leaf = new three.Mesh(new three.BoxGeometry(0.18, 2, 1.6));
+    leaf.position.copy(opening.position);
+    leaf.userData.connectionId = door.id;
+    doors.add(leaf);
+    scene.add(hitTargets, doors);
+    scene.updateMatrixWorld(true);
+    const hit = picking.pickConnectionSync(100, 100);
+    expect(hit?.connection.id).toBe(door.id);
+    expect(hit.world.x).toBeCloseTo(0.91);
+
+    const wall = new three.Mesh(new three.BoxGeometry(0.1, 2, 1.6));
+    wall.name = 'MapInteriorWalls';
+    wall.position.set(0.4, 4, 0.5);
+    scene.add(wall);
+    scene.updateMatrixWorld(true);
+    expect(picking.pickConnectionSync(100, 100)).toBeNull();
+  });
+
   test('a visible connected-room wall is not accepted as a floor destination', () => {
     const group = new three.Group();
     const wall = new three.Mesh(

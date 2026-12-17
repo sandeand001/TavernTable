@@ -20,6 +20,11 @@ const CASTLE_FLAMES = new Map([
     'HF_Fur_Candelabra_Brass_01',
     { kind: 'candelabra', intensity: 2, radius: 3.5, proportion: 0.97 },
   ],
+  ['HF_Fur_Sconce_Wall_Brass_01', { kind: 'sconce', intensity: 2, radius: 3.5, proportion: 0.85 }],
+  [
+    'HF_Int_Lantern_Wall_Bracket_01',
+    { kind: 'lantern', intensity: 2, radius: 3.5, proportion: 0.36 },
+  ],
   [
     'HF_Fur_Candle_Set_Table_Trio_01',
     { kind: 'candle', intensity: 1.3, radius: 2.5, proportion: 0.97 },
@@ -204,7 +209,8 @@ export function refreshLocalLighting() {
       const bounds = mesh.geometry.boundingBox;
       if (!bounds || bounds.isEmpty()) throw new Error('A castle light needs a measured fixture');
       mesh.updateWorldMatrix(true, false);
-      mesh.getMatrixAt(index, matrix);
+      if (entry.physicalMatrix) matrix.copy(entry.physicalMatrix);
+      else mesh.getMatrixAt(index, matrix);
       bounds.getCenter(light.position);
       light.position.y = bounds.min.y + (bounds.max.y - bounds.min.y) * profile.proportion;
       light.position.applyMatrix4(matrix).applyMatrix4(mesh.matrixWorld);

@@ -1,7 +1,14 @@
 import { TerrainVolumeMeshBuilder } from '../terrain/TerrainVolumeMeshBuilder.js';
 import { getMapTerrainAppearance } from '../terrain/TerrainMaterialFactory.js';
 import { createInteriorCutaway, mapTerrainTransform } from '../terrain/InteriorCutaway.js';
-import { clipCellToBounds, boxPlanes } from '../../terrain/ConvexGeometry.js';
+import {
+  clipCell,
+  clipCellToBounds,
+  boxPlanes,
+  createConvexCell,
+} from '../../terrain/ConvexGeometry.js';
+import { volumeCell } from '../../terrain/TerrainVolumeShape.js';
+import { campaignToMapFeet, mapFeetToCampaign } from '../../campaigns/CampaignCoordinates.js';
 import {
   isHearthfoldNativeExtraVolume,
   isHearthfoldSmithyRenderedVolume,
@@ -12,7 +19,7 @@ import {
 } from '../terrain/ConstructionMaterials.js';
 import TerrainSightMask from '../terrain/TerrainSightMask.js';
 import { createWaterSurface } from '../terrain/WaterSurface.js';
-import { doorLeafCells } from '../../campaigns/CampaignDoors.js';
+import { alderMappedDoorPanel, doorLeafCells } from '../../campaigns/CampaignDoors.js';
 import { hearthfoldPortcullisGroups } from '../../campaigns/HearthfoldGatehouse.js';
 import { hearthfoldHallDoorView } from '../../campaigns/HearthfoldHallDoor.js';
 import {
@@ -20,7 +27,7 @@ import {
   isHearthfoldCastleHatch,
 } from '../../campaigns/HearthfoldCellarHatch.js';
 import {
-  fitAlderTurretDoor,
+  fitAlderSingleDoor,
   fitHearthfoldCellarHatch,
   fitHearthfoldHallDoor,
   loadHearthfoldCellarHatchModels,
@@ -28,7 +35,7 @@ import {
   loadAlderTurretDoorModels,
   releaseHearthfoldHallDoorModels,
 } from '../terrain/HearthfoldHallDoorView.js';
-import { ALDER_GATE, alderTurretDoorView } from '../../campaigns/HearthfoldAlderFittings.js';
+import { ALDER_GATE, alderSingleDoorView } from '../../campaigns/HearthfoldAlderFittings.js';
 import {
   hearthfoldSmithyReady,
   hearthfoldTownhouseStairReady,
@@ -42,6 +49,36 @@ import {
 
 const CONTEXT_RADIUS_FEET = 10;
 const EPSILON = 1e-6;
+
+function castleWellStairQuery(upper, lower, reference, stair, well) {
+  const toLower = (point) => campaignToMapFeet(lower, mapFeetToCampaign(upper, point));
+  const mouth = createConvexCell(
+    volumeCell(well).faces.map(({ vertices }) => vertices.map(toLower))
+  );
+  const ids = new Set(stair.feature.volumeIds);
+  const treads = reference
+    .save()
+    .volumes.filter(({ id }) => ids.has(id) && /:step-\d+$/.test(id))
+    .sort((a, b) => b.bounds.max.y - a.bounds.max.y);
+  if (!mouth || !treads.length)
+    throw new Error('The castle stair preview needs its fitted well and treads');
+  const floor = toLower(stair.ends[1].positionFeet).y;
+  const bottom = treads[Math.min(treads.length - 1, 3)].bounds.min.y;
+  const planes = [
+    ...mouth.planes.filter(({ normal }) => Math.abs(normal.y) < EPSILON),
+    { normal: { x: 0, y: 1, z: 0 }, distance: floor },
+    { normal: { x: 0, y: -1, z: 0 }, distance: -bottom },
+  ];
+  return {
+    hasCurves: true,
+    getSolidCells: () =>
+      reference
+        .getSolidCells()
+        .filter(({ id }) => ids.has(id) || id === `${stair.id}:column`)
+        .map((cell) => planes.reduce((part, plane) => part && clipCell(part, plane), cell))
+        .filter(Boolean),
+  };
+}
 
 export function isIsolatedCastleRoomView(gm) {
   return (
@@ -355,7 +392,7 @@ export default class MapProjectionTerrain {
             )
             .map((connection) => {
               const hallDoor = hearthfoldHallDoorView(this.world, connection, options);
-              const turretDoor = alderTurretDoorView(this.world, connection, options);
+              const turretDoor = alderSingleDoorView(this.world, connection, options);
               const hatch = isHearthfoldCastleHatch(connection)
                 ? hearthfoldCastleHatch(
                     connection,
@@ -381,7 +418,14 @@ export default class MapProjectionTerrain {
       typeof this.world.getDoorRenderGroups === 'function'
         ? []
         : hearthfoldPortcullisGroups(this.world, mapId).filter((group) => group.render);
-    const visible = [...groups, ...nativeGates].filter(
+    const mapped =
+      typeof this.world.getDoorRenderGroups === 'function'
+        ? []
+        : (this.world.getLogicalPassages?.(mapId) ?? []).flatMap((passage) => {
+            const panel = alderMappedDoorPanel(this.world.getMap(mapId), passage);
+            return panel ? [{ ...panel, local: true }] : [];
+          });
+    const visible = [...groups, ...nativeGates, ...mapped].filter(
       ({ local, hallDoor, hatch, turretDoor }) =>
         local || (!localOnly && ((!hallDoor && !hatch && !turretDoor) || observer))
     );
@@ -433,7 +477,7 @@ export default class MapProjectionTerrain {
         : hatch
           ? fitHearthfoldCellarHatch(this.hatchModels, hatch)
           : turretDoor
-            ? fitAlderTurretDoor(this.three, this.turretDoorModels, turretDoor, this.material)
+            ? fitAlderSingleDoor(this.three, this.turretDoorModels, turretDoor, this.material)
             : [
                 {
                   geometry: new TerrainVolumeMeshBuilder().build({
@@ -642,7 +686,9 @@ export default class MapProjectionTerrain {
       constructionAssets,
       this.gm.placeableMeshPool
     );
-    const signature = `${this.gm.campaignMapId}:${this.revision}:${this.world.mapRevision}:${JSON.stringify([nativeInterior, nativeStairReady, stairsOnly])}`;
+    const connections = this.world.getConnections(active.id);
+    const hatches = active.castleRoom ? connections.filter(isHearthfoldCastleHatch) : [];
+    const signature = `${this.gm.campaignMapId}:${this.revision}:${this.world.mapRevision}:${JSON.stringify([nativeInterior, nativeStairReady, stairsOnly, hatches.map(({ id, open }) => [id, open])])}`;
     if (signature === this.wallSignature) return;
     const references = this.world
       .listLocationMaps(this.gm.campaignMapId)
@@ -659,7 +705,6 @@ export default class MapProjectionTerrain {
       mesh.removeFromParent();
     }
     this.wallMeshes.clear();
-    const connections = this.world.getConnections(this.gm.campaignMapId);
     for (const map of cutaway.maps) {
       if (map.id === this.gm.campaignMapId || !cutaway.intersects(map)) continue;
       if (
@@ -699,6 +744,30 @@ export default class MapProjectionTerrain {
         );
       }
       if (ids.size && map.originFeet.y < cutaway.map.originFeet.y - EPSILON) {
+        if (active.castleRoom) {
+          const incoming = connections.find(
+            ({ kind, ends }) =>
+              kind === 'stairs' && ends[0].mapId === map.id && ends[1].mapId === active.id
+          );
+          if (!incoming) continue;
+          const hatch = hatches.find(({ id }) => id === `${incoming.id}:hatch`);
+          if (hatch && !hatch.open) continue;
+          const well = this.world
+            .getMapGeometry(active.id)
+            .save()
+            .volumes.find(
+              ({ id, operation }) =>
+                operation === 'subtract' &&
+                (hatch ? id === hatch.feature.volumeIds[0] : id.endsWith(':well:0'))
+            );
+          if (well)
+            this._addInteriorMesh(
+              map,
+              castleWellStairQuery(active, map, reference, incoming, well),
+              `${map.id}:stairs`
+            );
+          continue;
+        }
         const bounds = reference
           .save()
           .volumes.filter((volume) => ids.has(volume.id) && volume.operation === 'add')

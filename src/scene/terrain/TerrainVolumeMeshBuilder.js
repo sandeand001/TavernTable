@@ -150,7 +150,9 @@ export class TerrainVolumeMeshBuilder {
       .map((z, j) =>
         axes.x
           .slice(1)
-          .map((x, i) => geometry.getSolidSpansAt((axes.x[i] + x) / 2, (axes.z[j] + z) / 2))
+          .map((x, i) =>
+            geometry.getSolidSpansAt((axes.x[i] + x) / 2, (axes.z[j] + z) / 2, visibleLayers)
+          )
       );
     const allSpans = columns.flat(2);
     const floor = Math.min(0, ...allSpans.map((span) => span.top)) - 5;

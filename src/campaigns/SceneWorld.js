@@ -18,6 +18,11 @@ import {
 import { snapshotCombat } from '../entities/characters/combat/persistence.js';
 import { validateScene } from './CampaignScene.js';
 import CampaignWorld, { focusCampaignSceneView } from './CampaignWorld.js';
+import {
+  doorwayArrivalCamera,
+  doorwayView,
+  validDoorwayView,
+} from './CampaignConnectionGeometry.js';
 import { isPlayerCampaignView, prepareConnectionTravel } from './CampaignTravel.js';
 import { reconcileBuildingScene } from './BuildingAssembly.js';
 import ActionRequestQueue from './ActionRequestQueue.js';
@@ -893,7 +898,16 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
     moved.gridX = Math.floor(plan.targetWorld.x / target.grid.tileWorldSize);
     moved.gridY = Math.floor(plan.targetWorld.z / target.grid.tileWorldSize);
     moved.facingAngle = plan.targetFacingAngle ?? moved.facingAngle + plan.facingDelta;
-    if (follows) {
+    const throughDoorway = changesMap && doorwayView(plan);
+    if (throughDoorway) {
+      next.view = focusCampaignSceneView(
+        next.view,
+        moved.id,
+        moved.mapId,
+        moved.pose.world,
+        throughDoorway
+      );
+    } else if (follows) {
       next.view.mapId = plan.targetMapId;
       next.view.focusTokenId = token.id;
     }
@@ -911,9 +925,12 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
       gm.campaignView.focus(token.id);
       gm.campaignMapId = moved.mapId;
       await restoreMapVisuals(gm, next, moved.mapId);
-      const camera = gm.campaignView.camera;
-      if (!gm.campaignView.hasCamera) camera.zoom = 1;
-      camera.target = { ...moved.pose.world };
+      const camera = throughDoorway ? next.view.camera : gm.campaignView.camera;
+      if (throughDoorway) gm.campaignView.setCamera(camera);
+      else {
+        if (!gm.campaignView.hasCamera) camera.zoom = 1;
+        camera.target = { ...moved.pose.world };
+      }
       gm.stateCoordinator.setViewMode(camera.topDown ? 'topdown' : 'isometric', {
         remember: false,
       });
@@ -1057,7 +1074,7 @@ export async function centerSelectedCampaignCreature(gm) {
 
 export async function changeCampaignView(
   gm,
-  { mapId = null, focusTokenId = null, targetWorld = null } = {}
+  { mapId = null, focusTokenId = null, targetWorld = null, doorway } = {}
 ) {
   if (!gm.campaignWorld || !gm.campaignView)
     throw new Error('This campaign does not have connected maps');
@@ -1068,6 +1085,12 @@ export async function changeCampaignView(
     throw new Error('The focused creature belongs to another map');
   const targetId = focused?.mapId || mapId || gm.campaignMapId;
   const targetMap = gm.campaignWorld.getMap(targetId);
+  const sourceMapId = gm.campaignMapId;
+  if (
+    doorway !== undefined &&
+    (!doorway || !validDoorwayView(doorway) || !targetWorld || targetId === sourceMapId)
+  )
+    throw new Error('Choose a doorway to another area for this view');
   if (
     targetWorld !== null &&
     (focused ||
@@ -1095,14 +1118,16 @@ export async function changeCampaignView(
     gm.threeSceneManager.restoreView(camera);
     return;
   }
-  return queueCampaignOperation(gm, 'view', () =>
-    applyCampaignView(gm, { mapId, focusTokenId, targetWorld })
-  );
+  return queueCampaignOperation(gm, 'view', () => {
+    if (doorway && gm.campaignMapId !== sourceMapId)
+      throw new Error('The doorway is no longer on the viewed map');
+    return applyCampaignView(gm, { mapId, focusTokenId, targetWorld, doorway });
+  });
 }
 
 async function applyCampaignView(
   gm,
-  { mapId = null, focusTokenId = null, targetWorld = null } = {}
+  { mapId = null, focusTokenId = null, targetWorld = null, doorway } = {}
 ) {
   if (!gm.campaignWorld || !gm.campaignView)
     throw new Error('This campaign does not have connected maps');
@@ -1146,8 +1171,10 @@ async function applyCampaignView(
     if (changingMap) {
       await restoreMapVisuals(gm, before, targetId);
     }
-    const camera = gm.campaignView.camera;
-    if (!gm.campaignView.hasCamera) camera.zoom = 1;
+    const camera = doorway
+      ? doorwayArrivalCamera(before.view.camera, targetWorld, doorway)
+      : gm.campaignView.camera;
+    if (!doorway && !gm.campaignView.hasCamera) camera.zoom = 1;
     if (targetWorld) {
       camera.target = { ...targetWorld };
       gm.campaignView.setCamera(camera);

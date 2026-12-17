@@ -84,6 +84,54 @@ function retainGroundComponent(geometry) {
   return retainComponents(geometry, [ground], vertexIndex);
 }
 
+export function applyHearthfoldTableCandleGlow(three, geometry, material) {
+  const uv = geometry.getAttribute('uv');
+  if (!uv || Array.isArray(material) || !material?.emissive || !material.map)
+    throw new Error('The Hearthfold tabletop candles need their original palette');
+  const { components, vertexIndex } = connectedComponents(geometry);
+  const mask = new Float32Array(uv.count);
+  for (const component of components) {
+    const faces = component.triangles.map((triangle) =>
+      [0, 1, 2].map((corner) => vertexIndex(triangle * 3 + corner))
+    );
+    // The tip swatch identifies each complete flame without making its wax and holder emissive.
+    const ignited = faces.some((face) =>
+      face.every(
+        (i) => uv.getX(i) >= 0.16 && uv.getX(i) <= 0.22 && uv.getY(i) >= 0.57 && uv.getY(i) <= 0.575
+      )
+    );
+    if (ignited) for (const face of faces) for (const vertex of face) mask[vertex] = 1;
+  }
+  if (!mask.includes(1) || !mask.includes(0))
+    throw new Error('The Hearthfold tabletop candles lost their flame geometry');
+  // Keep the original triangle order and material groups for authorized visibility masks.
+  geometry.setAttribute('hearthfoldFlame', new three.Float32BufferAttribute(mask, 1));
+  const previousCompile = material.onBeforeCompile;
+  const previousKey = material.customProgramCacheKey.call(material);
+  material.onBeforeCompile = function (shader, renderer) {
+    previousCompile.call(this, shader, renderer);
+    if (
+      !shader.vertexShader.includes('#include <begin_vertex>') ||
+      !shader.fragmentShader.includes('#include <emissivemap_fragment>')
+    )
+      throw new Error('Hearthfold candle flames need the standard emissive shader');
+    shader.vertexShader =
+      'attribute float hearthfoldFlame;\nvarying float vHearthfoldFlame;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvHearthfoldFlame = hearthfoldFlame;'
+      );
+    shader.fragmentShader =
+      'varying float vHearthfoldFlame;\n' +
+      shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\ntotalEmissiveRadiance += 1.65 * diffuseColor.rgb * vHearthfoldFlame;'
+      );
+  };
+  material.customProgramCacheKey = () => `${previousKey}|hearthfold-candle-flame`;
+  material.needsUpdate = true;
+}
+
 function retainBoundedComponents(geometry, bounds) {
   const { minX, maxX, minY, maxY, minZ, maxZ } = bounds;
   if (
