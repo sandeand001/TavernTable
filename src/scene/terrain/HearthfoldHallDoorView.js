@@ -119,6 +119,10 @@ export async function loadHearthfoldCellarHatchModels(three, cache) {
   }
 }
 
+export async function loadBarredDoorModels(three, cache) {
+  return { cell: await loadNormalizedDoorModel(three, cache, ALDER_DOOR_LEAVES.cell) };
+}
+
 export async function loadAlderTurretDoorModels(three, cache) {
   const parts = {};
   try {
@@ -156,7 +160,8 @@ export async function loadAlderTurretDoorModels(three, cache) {
 
 export function fitAlderSingleDoor(three, parts, view, masonry) {
   const { style, pointFeet, angleRadians, widthFeet, heightFeet, open } = view;
-  const { geometry: original, material } = parts[style === 'arched' ? 'arched' : 'square'];
+  const { geometry: original, material } =
+    parts[style === 'arched' || style === 'cell' ? style : 'square'];
   const thickness = alderDoorThickness(style);
   const { side, hinge } = alderDoorSwing(widthFeet, style);
   const arch = alderDoorArchPlanes(widthFeet, heightFeet, style);

@@ -80,6 +80,32 @@ test('closing the doorway removes every hidden-room triangle, not just its cente
   }
 });
 
+test('a fully hidden courtyard face stops the sight query at the blocking wall', () => {
+  const source = new three.BufferGeometry();
+  source.setAttribute(
+    'position',
+    new three.Float32BufferAttribute([-1, 0, 95, 0, 0, 99, 1, 0, 95], 3)
+  );
+  const mask = new TerrainSightMask({
+    three,
+    observerFeet: { x: 0, y: 0, z: 0 },
+    obstacles: [
+      { min: { x: -5, y: 0, z: 1 }, max: { x: 5, y: 10, z: 2 } },
+      { min: { x: -5, y: 0, z: 100 }, max: { x: 5, y: 10, z: 101 } },
+    ],
+  });
+  const rows = jest.spyOn(mask.index, 'inBounds');
+  const visible = mask.apply(source);
+  try {
+    expect(visible.getAttribute('position').count).toBe(0);
+    expect(rows).toHaveBeenCalledTimes(1);
+  } finally {
+    rows.mockRestore();
+    source.dispose();
+    visible.dispose();
+  }
+});
+
 test('a zero-thickness scenery blocker still occludes sight without failing the view', () => {
   const source = floor();
   const plane = { min: { x: 0.5, y: 0, z: -1 }, max: { x: 0.5, y: 8, z: 1 } };
@@ -140,6 +166,39 @@ test('surface masking keeps map rotation, render scale and outward normals', () 
   } finally {
     source.dispose();
     visible.dispose();
+  }
+});
+
+test('floor cuts interpolate attributes at crossings without slicing every original vertex', () => {
+  const source = floor();
+  const positions = source.getAttribute('position');
+  const uv = [];
+  for (let i = 0; i < positions.count; i++) uv.push(positions.getX(i) / 5, positions.getZ(i) / 10);
+  source.setAttribute('uv', new three.Float32BufferAttribute(uv, 2));
+  const copies = jest.spyOn(source.getAttribute('uv').array, 'slice');
+  const mask = new TerrainSightMask({ three, unrestricted: true });
+  const options = {
+    toCampaign: new three.Matrix4().makeTranslation(3, 0, 0),
+    excludeSolids: [{ min: { x: 0, y: -1, z: -20 }, max: { x: 13, y: 1, z: 20 } }],
+    excludeSolidsForTriangle: (start) => start === 0,
+  };
+  const result = mask.apply(source, options);
+  try {
+    const points = result.getAttribute('position');
+    const coords = result.getAttribute('uv');
+    expect(points.count).toBe(6);
+    expect(points.getX(0)).toBeCloseTo(10, 3);
+    for (let i = 0; i < points.count; i++) {
+      expect(coords.getX(i)).toBeCloseTo(points.getX(i) / 5);
+      expect(coords.getY(i)).toBeCloseTo(points.getZ(i) / 10);
+    }
+    expect([...coords.array.subarray(6)]).toEqual(uv.slice(6));
+    expect(copies).not.toHaveBeenCalled();
+    expect(() => mask.apply(source, { ...options, maxTriangles: 1 })).toThrow(/too complex/);
+  } finally {
+    copies.mockRestore();
+    result.dispose();
+    source.dispose();
   }
 });
 

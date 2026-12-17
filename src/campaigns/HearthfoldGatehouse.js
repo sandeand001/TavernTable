@@ -5,6 +5,7 @@ import { hearthfoldBuildingModules } from '../terrain/generation/HearthfoldCotta
 import { buildingLocalToFeet } from '../terrain/BuildingModel.js';
 import { getBiomeSceneryAsset } from '../config/assets/BiomeSceneryAssets.js';
 import { ALDER_GATE, ALDER_GATE_LEVER } from './HearthfoldAlderFittings.js';
+import { isCastleExterior } from '../config/assets/HearthfoldCastleMaps.js';
 
 export function publicHearthfoldPortcullis(world, door) {
   const gate = hearthfoldPortcullis(world, door);
@@ -104,14 +105,22 @@ export function hearthfoldPortcullisGroups(world, mapId) {
 
 export function hearthfoldGateControls(world, mapId) {
   const controls = [];
-  if (mapId.endsWith(':alder-exterior')) {
-    const door = world.getConnections(mapId).find(({ doorProfile }) => doorProfile === ALDER_GATE);
-    if (door) {
-      const map = world.getMapSnapshot(mapId);
-      const placement = map.terrain.placeables.find(
-        ({ modelKey }) => modelKey === ALDER_GATE_LEVER
+  if (isCastleExterior(mapId)) {
+    const map = world.getMapSnapshot(mapId);
+    const levers = map.terrain.placeables.filter(({ modelKey }) => modelKey === ALDER_GATE_LEVER);
+    for (const door of world
+      .getConnections(mapId)
+      .filter(({ doorProfile }) => doorProfile === ALDER_GATE)) {
+      const inside = door.ends[1].positionFeet;
+      const matches = levers.filter(
+        (part) =>
+          Math.hypot(
+            (part.gridX + 0.5 + part.gridOffsetX) * 5 - inside.x - 2.15 / 0.3,
+            (part.gridY + 0.5 + part.gridOffsetY) * 5 - inside.z - 0.28 / 0.3
+          ) < 0.05
       );
-      if (!placement) throw new Error('The Alder portcullis is missing its wall lever');
+      if (matches.length !== 1) throw new Error(`${door.name} needs one inside wall lever`);
+      const [placement] = matches;
       const x = (placement.gridX + 0.5 + placement.gridOffsetX) * 5;
       const y = (placement.heightOffset * 5) / map.grid.tileWorldSize;
       const z = (placement.gridY + 0.5 + placement.gridOffsetY) * 5;

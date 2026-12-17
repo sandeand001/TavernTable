@@ -105,6 +105,33 @@ test('flat cutaways do not fragment curved cells at irrelevant partitions, but f
   expect(stepped.every((cell) => cell.bounds.min.y === 3)).toBe(true);
 });
 
+test('only a roof over the room subdivides its flat wall cutaway', () => {
+  const { gm, lowest } = fixture();
+  const cutaway = createInteriorCutaway(gm);
+  const wall = createBoxCell({
+    min: { x: 1, y: -2, z: 1 },
+    max: { x: 14, y: 8, z: 4 },
+  });
+  const partition = { x: [0, 5, 10, 15], z: [0, 5] };
+  const underRoof = (x) => {
+    const roof = {
+      operation: 'add',
+      layerId: 'roof',
+      bounds: { min: { x, y: 6, z: 0 }, max: { x: x + 5, y: 9, z: 5 } },
+    };
+    const geometry = {
+      hasCurves: true,
+      save: () => ({ volumes: [roof] }),
+      getSolidCells: () => [wall],
+    };
+    return cutaway.query(geometry, lowest, partition).getSolidCells();
+  };
+  expect(underRoof(200).map(({ bounds }) => bounds)).toEqual([
+    { min: { x: 1, y: 0, z: 1 }, max: { x: 14, y: 8, z: 4 } },
+  ]);
+  expect(underRoof(5).map(({ bounds }) => bounds.max.y)).toEqual([8, 6, 8]);
+});
+
 test('the upper cellar cutaway also keeps its walls joined to the floor without exposing the surface ceiling', () => {
   const { gm, world } = fixture('gable', 10, 0),
     owner = world.getMap('map-main');

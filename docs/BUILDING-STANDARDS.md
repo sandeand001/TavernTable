@@ -409,7 +409,7 @@ The replacement review proposes these distinct relationships:
 | Proposal | Architectural identity | Connected activity programme |
 | --- | --- | --- |
 | Alder Court | Unified castellated hall/private range, broad round library without a central pointed mini-tower, and a continuous roofed cloister | Guarded entry, hall, exterior-shaped library/gallery and private/service ranges |
-| Three-Gate Bailey | Nested irregular wards with a coherent round-towered defence family | Successive guarded thresholds, well court, ready guard, armoury, bakehouse, great hall and controlled keep stair |
+| Three-Gate Bailey | Two irregular wards, round towers and a tall Hall between unequal wings | Cart Gate, Well Gate and paired Hall doors; working garrison, household and separate watch and supply stairs |
 | Honour Spire | Steep-roofed cross wings, conical turrets and one dominant inhabited spire | Receiving gallery, dining/hearth hall, side chapel, great stair and rear kitchen/buttery circuit |
 | Minster Ward | Ambitious four-quarter fortified township, corner/junction/centre towers and occupied/spired precincts | Separate minster/learning, civic/market, manor/household and craft/service quarters connected by guarded streets |
 | Crownbridge Citadel | High bridge, setback crown and consistent square-battlement defences | Receiving, apsidal audience hall, radial library, council tower, screen passage, restricted vault, guard and solar |
@@ -569,6 +569,8 @@ are not working terrain openings or integrated travel commands. Those checks
 follow architectural approval.
 Terrain/bridge/cliff forms remain illustrative site studies until qualified.
 
+### Alder Court
+
 The Alder Court sprite review replaced the continuous-floor plan with linked
 room maps. Only deliberately open joins share a room map: the library and intake
 gallery, and the private range and its joined cloister. Keep the approved room
@@ -690,18 +692,84 @@ with the private asset configuration to verify native fixtures, host/player
 travel, the unseen-room check, wall restoration while orbiting, and durable
 reopening in a disposable campaign.
 Use `--grep "Alder native ward reaches"` for the turret route and gate deck.
+
+### Three-Gate Bailey (Study 01)
+
+The third gate is the paired entrance straight into the Great Hall, not a third
+portcullis or a lobby. Follow the dry road through the Cart Gate and Well Gate.
+Each grate starts raised and responds only to its own inside lever or a DM
+override. Keep the cart lane, horse approaches, well and muster ground clear.
+
+The stable and inspection shelter are open bays in the outer ward. Use the
+native thatch on supported posts, not a complete stable model with gates and
+stalls hidden in its mesh. Put the mangers, tack and short divider in the
+stable, the weighing and tally station in the inspection bay. The ready room
+leads to twelve two-person bunks for 24 guards. Give the workshop a level
+cart turning apron where the delivery and issue paths meet. Keep their doors
+distinct and the staff lodging accessible past the range. Walk the turn at
+normal speed in both directions. A level stride needs continuous support,
+and a move that stops short must end on the paving under the walker, not
+the next section of road.
+
+The revised working buildings supersede the partitions on sheet 5. In the
+6 by 18 m workshop, the cart door and issue door open onto the same 6 by 8 m
+stock floor. Keep a clear cross aisle at the counter and a level join to the
+6 by 6 m repair bay. Only the rear 6 by 4 m armoury gets a locked door.
+Use the existing two side windows to light one staff common room. Fit the
+table for four, laundry and screened basins around a clear route from the
+yard to the private four-bed room. Retain the exterior openings and paths.
+
+Reserve the Hall's full height to the ridge. Face the throne down the centre
+aisle between six eight-seat tables. Suspend the three chandeliers from real
+ties. The three high front lancets and one rear lancet cut through both stone
+courses. An opening above the entrance may share its axis, never its vertical
+extent. Check both faces of each opening; only a creature that fits and can
+reach the sill can pass. A Medium flier fits a Hall lancet, not a stock sash.
+
+Trace three separate stairs and their working routes:
+
+- **Supply:** receiving to the B1 cellar and bulk stores. The ground-floor
+  route continues through the kitchen and serving pantry into the Hall.
+- **Household:** the east passage and locked door near the throne meet the
+  private stair. The linen gallery serves the lord's chamber, solar and guest
+  room beside the Hall, not over it. Continue up to the east terrace.
+- **Watch:** enter from the west guard post. Climb to the low kitchen roof
+  and high lookout, or descend past the B1 treasury and two holding cells
+  to B2 intake, four individually locked cells and the washing/effects room.
+  No internal supply or household route bypasses the guard post.
+
+Enlarge the enclosed room plans horizontally by 1.75 where indicated, not
+the fittings, heights, towers, open bays or patrol routes. Fit shared doors
+to both ends of a change in scale. At the west guard post, give the straight
+door frame a flat stone bay on both sides of the round tower. The floor edge
+must follow the jambs even when the near wall is cut away. Keep the paving
+around each spiral continuous from every doorway to its flight.
+The 18 ward towers, tall watch
+and east terrace have 20 working hatches. All rims stay exposed and fixed;
+the closed lids support a walker. Connect curtain walks at 4.2 m and the
+two raised gate decks at 6.2 m through the corresponding turret landings.
+
+Run `npm run manual:design:browser -- --grep "Three-Gate Bailey"` with the
+private asset configuration. Walk both the keep and the working yard with a
+real character. Test independent levers, native openings, hatch operation
+from below, player room visibility, door travel and the exterior exit camera.
+Check the edges of the doorway as well as the sprite: a flank tower can mask
+one side of the entrance without crossing the centre of the view.
+Check an invited player entering and leaving a gate turret. Only roofs over
+the room should subdivide its cutaway; retain the player's sight limits on
+the ward beyond the open door.
+Cold-open the same disposable campaign. Loading scenery in a different order
+must not change the save revision, placement order or matching sight and
+cover data. Verify the character, focus, camera, movement and changed doors.
+
+### Castle acceptance
+
 Before accepting a castle, trace the full public, service, archive, household
 and defensive routes from the real exterior. Check that the normal walking graph
 reaches every intended room without a climbable window or provisional board.
 Measure both sides of each authored threshold and compare the exterior and
 interior route roles; passing a door probe by itself is not a layout check.
-Use `--grep "Alder native ward renders"` for the native exterior, mapped
-entrances and the cellar lid.
-The approach grounds are not the finished native exterior. The open cellar
-stairwell is not a working hatch, and final lighting and visual review remain
-separate.
-
-Dry-land remains complete/default. Only the bailey concept explores an optional
-moat-facing entrance; water cuts, bridge pivots and supported crossings still
-need explicit approval. Do not regenerate existing castles or change their
-actors, movement mode, accepted furnishings or separately parked gameplay work.
+Each playable castle needs its own review and approval. Keep dry-land
+approaches unless water, a bridge and its crossings are explicitly approved.
+Do not regenerate existing castles or change their actors, movement mode,
+accepted furnishings or separately parked gameplay work.

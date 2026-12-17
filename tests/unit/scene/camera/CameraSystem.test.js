@@ -77,6 +77,8 @@ test('campaign camera state preserves focus, zoom, top-down mode and its return 
 test.each([
   ['arcade roof', { min: { x: 90, y: 13, z: 66 }, max: { x: 110, y: 15, z: 102 } }],
   ['opposite tower', { min: { x: 90, y: 0, z: 45 }, max: { x: 110, y: 38, z: 70 } }],
+  ['left battlement', { min: { x: 96, y: 21, z: 42 }, max: { x: 99, y: 35, z: 62 } }],
+  ['right battlement', { min: { x: 101, y: 21, z: 42 }, max: { x: 104, y: 35, z: 62 } }],
 ])('an exit clears the %s without carrying the close-up into another room', (_, obstruction) => {
   const manager = new CameraHarness({ cols: 47, rows: 47 });
   manager.gameManager.campaignMapId = 'outside';

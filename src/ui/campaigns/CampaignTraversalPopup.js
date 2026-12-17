@@ -440,7 +440,9 @@ export default class CampaignTraversalPopup {
               kind: 'door',
               name: this.controlOnly
                 ? connection?.doorProfile === ALDER_GATE ||
-                  connection?.id.endsWith(':alder-exterior:portcullis')
+                  /:(?:alder-exterior|bailey-exterior:(?:cart|well)):portcullis$/.test(
+                    connection?.id
+                  )
                   ? 'Gate lever'
                   : 'Gate capstan'
                 : connection.name || 'Door',

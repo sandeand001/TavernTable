@@ -186,9 +186,18 @@ function createMapCutaway(gm, world, maps, map) {
         minZ: Math.min(a.z, b.z) * sourceScale,
         maxZ: Math.max(a.z, b.z) * sourceScale,
       };
+      // A roof elsewhere on a shared exterior must not subdivide this room's walls.
       const roofs = geometry
         .save()
-        .volumes.filter((volume) => volume.operation === 'add' && volume.layerId === 'roof');
+        .volumes.filter(
+          ({ operation, layerId, bounds: roof }) =>
+            operation === 'add' &&
+            layerId === 'roof' &&
+            roof.min.x < bounds.maxX &&
+            roof.max.x > bounds.minX &&
+            roof.min.z < bounds.maxZ &&
+            roof.max.z > bounds.minZ
+        );
       const heightAt = (x, z) =>
         active ? gm.terrainEngine.getHeightAt(x, z) : map.terrain.heights[z][x];
       const limitsAt = (x, z) => {

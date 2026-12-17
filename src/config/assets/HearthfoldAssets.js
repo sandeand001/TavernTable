@@ -10,6 +10,11 @@ import { HEARTHFOLD_ALDER_TURRET_ASSETS } from './HearthfoldAlderTurretAssets.js
 import { HEARTHFOLD_ALDER_HALL_ASSETS } from './HearthfoldAlderHallAssets.js';
 import { ALDER_INTAKE_REVEAL_ASSETS } from './HearthfoldAlderEntryAssets.js';
 import {
+  HEARTHFOLD_BAILEY_ASSETS,
+  baileyRangeAssets,
+  baileySlateAssets,
+} from './HearthfoldBaileyAssets.js';
+import {
   HEARTHFOLD_INTERIORS_ASSETS,
   HEARTHFOLD_INTERIORS_KIT,
 } from './HearthfoldInteriorsAssets.js';
@@ -801,7 +806,7 @@ const scenery = (
     });
   });
 
-export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
+const sceneryAssets = Object.freeze([
   ...HEARTHFOLD_VILLAGE_ASSETS,
   ...HEARTHFOLD_CITY_ASSETS,
   ...HEARTHFOLD_COMMERCE_ASSETS,
@@ -2590,6 +2595,13 @@ export const HEARTHFOLD_CAVE_TILES = Object.freeze([
 ]);
 
 export const HEARTHFOLD_GENERATION_BIOMES = Object.freeze(Object.keys(HEARTHFOLD_BIOME_WEIGHTS));
+
+export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
+  ...sceneryAssets,
+  ...HEARTHFOLD_BAILEY_ASSETS,
+  ...baileySlateAssets(sceneryAssets),
+  ...baileyRangeAssets(sceneryAssets.find(({ id }) => id === HEARTHFOLD_HERBALIST_KIT.wall)),
+]);
 
 const byId = new Map(
   [...HEARTHFOLD_SCENERY_ASSETS, ...HEARTHFOLD_CAVE_TILES].map((asset) => [asset.id, asset])

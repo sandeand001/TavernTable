@@ -686,7 +686,8 @@ export async function applyMapTerrain(gm, map) {
   if (map.grid.plannedInterior === true)
     gm.resizeGrid(map.grid.cols, map.grid.rows, false, { plannedInterior: true });
   else gm.resizeGrid(map.grid.cols, map.grid.rows);
-  gm.notifyTerrainHeightsChanged();
+  // The attached scene already receives the engine's committed load event.
+  if (!gm.terrainCoordinator?.scene) gm.notifyTerrainHeightsChanged();
   const pool = gm.ensureInstancing();
   if (!pool && terrain.placeables.length)
     throw new Error('The saved terrain placement renderer is unavailable');

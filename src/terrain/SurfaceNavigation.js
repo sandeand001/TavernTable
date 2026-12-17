@@ -388,16 +388,19 @@ export function buildSurfaceRange({
       const radius = SURFACE_BODY_RADIUS_FEET;
       const from = { x: currentX, y: standingHeight, z: currentZ };
       const to = { x: targetX, y: standingHeight, z: targetZ };
-      const flatLanding =
+      const levelStride =
         distanceMetric === 'physical' &&
         !curved &&
-        (current.layerId === 'stairs' || support.layerId === 'stairs') &&
         Math.abs(current.heightFeet - support.heightFeet) < 1e-7;
-      // Fractional landing points must not be joined across an open well.
+      // Even one level slab can have an opening between neighbouring footsteps.
       if (
-        flatLanding &&
+        levelStride &&
         !target.directGoal &&
-        !clearFloorSegment({ ...floorContext, distanceMetric }, from, to)
+        !clearFloorSegment(
+          followingStairs ? { ...floorContext, distanceMetric } : floorContext,
+          from,
+          to
+        )
       )
         continue;
       const body = {
@@ -414,7 +417,7 @@ export function buildSurfaceRange({
       };
       const clear =
         target.directGoal ||
-        flatLanding ||
+        levelStride ||
         (curved
           ? geometry.isGroundSpaceClear(body, standingHeight + MAX_STEP_HEIGHT_FEET)
           : geometry.isSpaceClear(body));
@@ -557,6 +560,8 @@ export function getSurfaceRoute(
       if (range.isOccupied?.(gridX, gridY, support.heightFeet, range.bodyHeightFeet ?? 5))
         return null;
       const radius = SURFACE_BODY_RADIUS_FEET;
+      const clearApproach =
+        range.distanceMetric === 'physical' ? clearFloorSegment : canTraverseFloorSegment;
       const precise = [...range.tiles]
         .flatMap(([entryKey, cell]) => {
           const x = cell.xFeet ?? (cell.gridX + 0.5) * FEET_PER_GRID_SQUARE;
@@ -574,7 +579,7 @@ export function getSurfaceRoute(
           const rawCost = cell.rawCost + distance * (range.prone ? 2 : 1);
           const cost = surfaceCost(rawCost, range.roundingOffsetFeet ?? 0, range.distanceMetric);
           if (cost > range.speed + 1e-7) return [];
-          if (!canTraverseFloorSegment(range, { x, y: cell.heightFeet, z }, nearFeet)) return [];
+          if (!clearApproach(range, { x, y: cell.heightFeet, z }, nearFeet)) return [];
           const samples = Math.max(1, Math.ceil(Math.hypot(x - nearFeet.x, z - nearFeet.z)));
           for (let i = 1; i < samples; i++)
             if (

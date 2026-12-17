@@ -115,7 +115,10 @@ test('a failed walking-rule save restores the previous rule instead of reporting
 
 test('ordinary save notifications refresh controls without cloning the full campaign again', () => {
   const save = jest.spyOn(gm.campaignWorld, 'save');
-  for (let index = 0; index < 10; index++) controls.render();
+  for (let index = 0; index < 10; index++) {
+    controls.render();
+    creation.render();
+  }
   expect(save).not.toHaveBeenCalled();
   expect(controls.focus.value).toBe('token-1');
 });

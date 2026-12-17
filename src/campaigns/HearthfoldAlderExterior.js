@@ -26,6 +26,7 @@ import {
   ALDER_TURRET_WARD_REVEALS,
 } from '../config/assets/HearthfoldAlderTurretAssets.js';
 import { GRID_CONFIG } from '../config/GameConstants.js';
+import { castleSolidPrefix } from '../config/assets/HearthfoldCastleMaps.js';
 import {
   createHearthfoldCityWall,
   hearthfoldCityWallVolumes,
@@ -184,11 +185,11 @@ export function alderTurretDoorPoint(site, door, distance, offset = 0) {
 }
 
 export function alderTurretDoorCutId(mapId, site, door) {
-  return `${mapId}:alder-exterior-solid:turret:${site.id}:${door.id}`;
+  return `${castleSolidPrefix(mapId)}turret:${site.id}:${door.id}`;
 }
 
 export function alderTurretRoofWellId(mapId, site) {
-  return `${mapId}:alder-exterior-solid:turret:${site.id}:roof-well`;
+  return `${castleSolidPrefix(mapId)}turret:${site.id}:roof-well`;
 }
 
 export function alderTurretDoorFootprint(site, door, inner, outer) {
@@ -861,7 +862,7 @@ function fitAlderCourtyardArchitecture(state) {
   };
 }
 
-function carveAlderGateArch(state, id, gate, z0, z1) {
+export function carveAlderGateArch(state, id, gate, z0, z1) {
   const sill = ALDER_GRATE_FIT.sill;
   const half = [
     [1.7, 3.31],
@@ -955,8 +956,8 @@ function addCurtainWalkSupports(state, parts, [minX, minZ, maxX, maxZ]) {
   }
 }
 
-function openTurretShell(state, site) {
-  const prefix = `${state.map.id}:alder-exterior-solid:turret:${site.id}`;
+export function openTurretShell(state, site) {
+  const prefix = `${castleSolidPrefix(state.map.id)}turret:${site.id}`;
   const floor = ALDER_TURRET_DOORWAYS.ward.sill;
   horizontalVolume(state, `${prefix}:sill`, alderTurretCircle(site, 3.2), 0, floor, MASONRY);
   horizontalVolume(
@@ -1001,7 +1002,7 @@ function openTurretShell(state, site) {
   );
 }
 
-function addTurretBattlement(state, part, prefix) {
+export function addTurretBattlement(state, part, prefix) {
   const [x, y, z] = part.position;
   const { deck, clearRadius, hatchHalfFeet } = ALDER_TURRET_ROOF;
   const base = alderTurretCircle({ x, z }, 2.82);
@@ -1022,7 +1023,7 @@ function addTurretBattlement(state, part, prefix) {
       `${prefix}:deck:${index}`,
       [well[index], point, walk[next], well[next]],
       y,
-      deck,
+      deck + y - 8,
       { ...MASONRY, layerId: 'stairs', materialRole: 'paving' }
     );
   }
@@ -1078,8 +1079,8 @@ function addSourceSlabs(state, source) {
   );
 }
 
-function addMasonry(state, part, original, index, openings) {
-  const prefix = `${state.map.id}:alder-exterior-solid:${index}`;
+export function addMasonry(state, part, original, index, openings) {
+  const prefix = `${castleSolidPrefix(state.map.id)}${index}`;
   const [x, y, z] = part.position;
   if (part.name === TOP) {
     const position = state.point(x, y, z);
@@ -1255,7 +1256,7 @@ function addHallFacadeFit(state, part, index) {
   }
 }
 
-function nativePlacement(state, part, original, modelKey = original.modelKey) {
+export function nativePlacement(state, part, original, modelKey = original.modelKey) {
   const key =
     modelKey === 'hearthfold-mod-wall-stone' ? 'hearthfold-herbalist-stone-wall' : modelKey;
   const asset = getHearthfoldAsset(key);
@@ -1268,7 +1269,7 @@ function nativePlacement(state, part, original, modelKey = original.modelKey) {
     Math.abs(part.quaternion[0]) + Math.abs(part.quaternion[2]) > EPS ||
     ['X', 'Y', 'Z'].some((axis) => (asset[`meshScale${axis}`] ?? 1) !== 1)
   )
-    throw new Error(`The Alder exterior cannot preserve the native pose of ${part.name}`);
+    throw new Error(`The castle exterior cannot preserve the native pose of ${part.name}`);
   const [x, z] = posed(part, -(asset.meshOffsetX ?? 0) * 2, -(asset.meshOffsetZ ?? 0) * 2);
   const position = state.point(x, part.position[1] - (asset.meshOffsetY ?? 0) * 2, z);
   const solid = STRUCTURE_PROPS.test(part.name);
@@ -1573,7 +1574,7 @@ export async function stageAlderExteriorReview(scene, context, gm) {
     }
   );
   if (scenery.placements.length !== terrain.placeables.length)
-    throw new Error('The complete native Alder exterior did not stage');
+    throw new Error('The complete native castle exterior did not stage');
   Object.assign(terrain, {
     placeables: scenery.placements,
     sightBounds: scenery.sightBounds,

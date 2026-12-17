@@ -472,6 +472,17 @@ export class PlaceableMeshPool {
         throw new Error(
           'A saved terrain placeable could not be restored; the saved board was not reset'
         );
+      // Placements, cover bounds and sight owners all use metadata iteration order.
+      // Follow the saved groups, not cache hits or the order models finished loading.
+      if (this._placementRestore === restore) {
+        const keys = new Set(results.map(({ value }) => value.key));
+        for (const key of keys) {
+          const entries = this._metadata.get(key);
+          if (!entries) throw new Error('A restored terrain placement group is missing');
+          this._metadata.delete(key);
+          this._metadata.set(key, entries);
+        }
+      }
       restored = true;
     } finally {
       if (this._placementRestore === restore) {

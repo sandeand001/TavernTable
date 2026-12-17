@@ -32,6 +32,11 @@ import { getBiomeSceneryAsset } from '../config/assets/BiomeSceneryAssets.js';
 import { campaignToMapFeet } from './CampaignCoordinates.js';
 import { connectionFeatureBounds, connectionOpeningAxis } from './CampaignConnectionGeometry.js';
 import { alderMappedDoorView } from './HearthfoldAlderFittings.js';
+import {
+  castleSolidPrefix,
+  isBaileyStairRoom,
+  isCastleExterior,
+} from '../config/assets/HearthfoldCastleMaps.js';
 import { HEARTHFOLD_HALL_DOOR_PROFILE } from './HearthfoldHallDoor.js';
 
 const identifier = (value) =>
@@ -167,7 +172,7 @@ export function logicalBuildingDoorView(world, passage, mapId) {
   const local = passage.ends?.find((end) => end.mapId === mapId);
   if (local?.apertureId) {
     const { pointFeet, approachFeet, widthFeet, heightFeet } = alderMappedDoorView(
-      world.getMap(mapId),
+      world.getMapSnapshot(mapId),
       local,
       passage.open
     );
@@ -596,7 +601,7 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         (passage.doorProfile !== HEARTHFOLD_HALL_DOOR_PROFILE ||
           passage.version !== 2 ||
           passage.kind !== 'door' ||
-          !passage.ends[1].mapId.endsWith(':alder:hall') ||
+          !/:(alder|bailey):hall$/.test(passage.ends[1].mapId) ||
           !passage.ends.every(({ apertureId }) => apertureId))) ||
       (vertical &&
         byId.get(passage.ends[0].mapId).originFeet.y ===
@@ -605,15 +610,23 @@ export function validateLogicalPassages(passages, maps, connections = []) {
       invalid();
     if (passage.ends.some(({ apertureId }) => apertureId !== undefined)) {
       const [outside, room] = passage.ends;
+      const landing = isBaileyStairRoom(outside.mapId) && byId.get(outside.mapId).castleRoom;
+      const bailey = outside.mapId.endsWith(':bailey-exterior') || landing;
       if (
-        !outside.mapId.endsWith(':alder-exterior') ||
+        (!isCastleExterior(outside.mapId) && !landing) ||
         !byId.get(room.mapId).castleRoom ||
+        (bailey && !room.mapId.includes(':bailey:')) ||
+        (landing && passage.doorProfile !== undefined) ||
         !(
           (outside.side === 'south' && room.side === 'north') ||
-          (outside.side === 'west' && room.side === 'east')
+          (outside.side === 'west' && room.side === 'east') ||
+          (bailey && outside.side === 'east' && room.side === 'west') ||
+          (landing && outside.side === 'north' && room.side === 'south')
         ) ||
         !identifier(outside.apertureId) ||
-        !outside.apertureId.startsWith(`${outside.mapId}:alder-exterior-solid:`) ||
+        !outside.apertureId.startsWith(
+          landing ? `${outside.mapId}:threshold:` : castleSolidPrefix(outside.mapId)
+        ) ||
         room.apertureId !== passage.id
       )
         invalid();
@@ -775,7 +788,7 @@ export function validateLogicalPassages(passages, maps, connections = []) {
           floor !== 0 ||
           quarterTurns !== 0 ||
           !['medium', 'small'].includes(maxCreatureSize) ||
-          !structureId.startsWith(`${owner.id}:alder-exterior-solid:`) ||
+          !structureId.startsWith(castleSolidPrefix(owner.id)) ||
           apertureId !== `${structureId}:opening:0` ||
           !owner.terrain.geometry.volumes.some(
             ({ id, operation }) => id === structureId && operation === 'add'
@@ -827,11 +840,17 @@ export function validateLogicalPassages(passages, maps, connections = []) {
           : buildingDoor
             ? end.heightFeet
             : null;
+        // A high casement can share the Hall Gate's axis, but not its vertical span.
+        const opening =
+          end.apertureId &&
+          map.terrain.geometry.volumes.find(({ id }) => id === end.apertureId).bounds;
         const range = buildingWindow
           ? { min: bottom, max: bottom + passage.window.heightFeet }
           : buildingDoor
             ? { min: bottom, max: bottom + doorwayHeight }
-            : null;
+            : opening
+              ? { min: opening.min.y, max: opening.max.y }
+              : null;
         if (
           usedSlots
             .get(slot)

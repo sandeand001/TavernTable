@@ -240,6 +240,15 @@ export async function generateAlderNativeCastleReview(gm) {
   );
 }
 
+export async function generateBaileyNativeCastleReview(gm) {
+  const { prepareBaileyNativeCastleReview } = await import('./HearthfoldBailey.js');
+  return generateHearthfoldPilot(
+    gm,
+    prepareBaileyNativeCastleReview,
+    'Three-Gate Bailey native castle review'
+  );
+}
+
 export async function generateHearthfoldBuildingShowcase(gm) {
   return generateHearthfoldPilot(gm, prepareHearthfoldBuildingShowcase, 'building showcase');
 }

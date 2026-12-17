@@ -6,6 +6,7 @@
 import { TERRAIN_CONFIG } from '../../config/terrain/TerrainConstants.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GRID_CONFIG } from '../../config/GameConstants.js';
+import { castleSolidPrefix } from '../../config/assets/HearthfoldCastleMaps.js';
 import { getBiomeColorWithHydrology } from '../../config/biome/BiomePalettes.js';
 import { TerrainVolumeMeshBuilder } from './TerrainVolumeMeshBuilder.js';
 import { interiorFootprint, clipPlannedInteriorFace } from './InteriorFootprint.js';
@@ -351,8 +352,9 @@ export class TerrainRebuilder {
       publicNativeBuildingModelsReady(activeMap, gm.placeableMeshPool)
         ? new Set(activeMap?.terrain.nativeBuildingVolumeIds ?? [])
         : new Set();
+    const nativePrefix = activeMap && castleSolidPrefix(activeMap.id);
     const exteriorSolids = activeMap?.terrain.geometry?.volumes.some(({ id }) =>
-      id.startsWith(`${activeMap.id}:alder-exterior-solid:`)
+      id.startsWith(nativePrefix)
     );
     const caveClimbVertices = [];
     const nativeStairVertices = [];
@@ -381,7 +383,7 @@ export class TerrainRebuilder {
       footprint ||
       tileCoverage.size
         ? (source, points) => {
-            if (exteriorSolids && source?.id?.startsWith(`${activeMap.id}:alder-exterior-solid:`)) {
+            if (exteriorSolids && source?.id?.startsWith(nativePrefix)) {
               preservePicking(points, villagePickingVertices);
               return [];
             }

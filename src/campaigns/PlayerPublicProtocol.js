@@ -11,6 +11,7 @@ import { validateSavedPlacement, samePlacement } from '../scene/token-adapter/Sa
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
 import { ALDER_GRATE_FIT } from '../config/assets/HearthfoldAlderTurretAssets.js';
+import { isCastleExterior } from '../config/assets/HearthfoldCastleMaps.js';
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import { getTokenCommand } from '../config/TokenCommandConfig.js';
@@ -443,7 +444,7 @@ export function validatePlayerAssets(assets) {
             door.mapIds.some(
               (mapId) =>
                 !maps.get(mapId).castleRoom &&
-                !(door.mapIds.length === 1 && mapId.endsWith(':alder-exterior'))
+                !(door.mapIds.length === 1 && isCastleExterior(mapId))
             )
           : !ALDER_SINGLE_DOOR_STYLES.includes(fittedDoor.style)) ||
         !point(fittedDoor.pointFeet) ||
@@ -471,9 +472,7 @@ export function validatePlayerAssets(assets) {
         !point(hatch.bounds.max) ||
         !['x', 'y', 'z'].every((axis) => hatch.bounds.max[axis] > hatch.bounds.min[axis]) ||
         typeof hatch.open !== 'boolean' ||
-        door.mapIds.some(
-          (mapId) => !maps.get(mapId).castleRoom && !mapId.endsWith(':alder-exterior')
-        ))
+        door.mapIds.some((mapId) => !maps.get(mapId).castleRoom && !isCastleExterior(mapId)))
     )
       invalid('The public castle hatch appearance is invalid');
     doorIds.add(door.id);
@@ -716,7 +715,7 @@ export function validatePlayerAssets(assets) {
           ]) ||
           ((passage.door.native !== undefined || passage.door.approachFeet !== undefined) &&
             (passage.door.native !== true ||
-              (!map.castleRoom && !map.id.endsWith(':alder-exterior')) ||
+              (!map.castleRoom && !isCastleExterior(map.id)) ||
               !point(passage.door.approachFeet) ||
               passage.door.approachFeet.x < 0 ||
               passage.door.approachFeet.x >= map.grid.cols * 5 ||

@@ -21,8 +21,19 @@ const CLIP_ACCURACY_FEET = 1e-9;
 
 // -- Public API --
 
-/** @param {{ segments: PhysicalSegmentInput[], allowanceFeet: number, startState: PhysicalStopState }} options */
-export function createPhysicalMovementPlan({ segments, allowanceFeet, startState }) {
+/**
+ * @param {object} options
+ * @param {PhysicalSegmentInput[]} options.segments
+ * @param {number} options.allowanceFeet
+ * @param {PhysicalStopState} options.startState
+ * @param {(point: PhysicalPoint) => PhysicalStopState} [options.resolveClippedStop]
+ */
+export function createPhysicalMovementPlan({
+  segments,
+  allowanceFeet,
+  startState,
+  resolveClippedStop,
+}) {
   if (!Number.isFinite(allowanceFeet) || allowanceFeet < 0)
     throw new Error('Physical movement requires a finite, non-negative allowance');
   if (!Array.isArray(segments) || !segments.length)
@@ -55,6 +66,7 @@ export function createPhysicalMovementPlan({ segments, allowanceFeet, startState
     if (segment.stopping === 'continuous' && remaining > 0) {
       const prefix = clipSegment(segment, remaining / segment.costMultiplier);
       if (prefix) {
+        if (resolveClippedStop) prefix.stopState = copyStopState(resolveClippedStop(prefix.to));
         approved.push(prefix);
         costFeet += prefix.lengthFeet * prefix.costMultiplier;
         distanceFeet += prefix.lengthFeet;

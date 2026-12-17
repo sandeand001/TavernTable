@@ -3,6 +3,7 @@ import { createStructure } from './ConstructionBlueprints.js';
 import { wallStairLayout } from './WallStairs.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
 import { FootprintIndex } from './FootprintIndex.js';
+import { sameJsonValue } from '../utils/JsonValue.js';
 import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
 import {
   isHearthfoldCityWall,
@@ -33,6 +34,13 @@ function terrainCuts(extent) {
   const values = new Set([0, extent]);
   for (let value = 5; value < extent; value += 5) values.add(value);
   return values;
+}
+
+function terrainAxes({ widthFeet, depthFeet }) {
+  return {
+    x: [...terrainCuts(widthFeet)].sort((a, b) => a - b),
+    z: [...terrainCuts(depthFeet)].sort((a, b) => a - b),
+  };
 }
 
 function freezeCells(value, seen = new WeakSet()) {
@@ -221,11 +229,22 @@ export class TerrainGeometry {
             },
           ];
     this._volumeIndex ??= new FootprintIndex(this._operations.values());
-    const volumes = this._volumeIndex.atPoint(x, z);
+    // Independently transformed, adjoining half-open footprints can disagree by
+    // one floating-point step. Resolve the inclusive edge in the correct bucket
+    // without shifting the sample along a slope or extending an exclusive edge.
+    const edgeX = x + x * Number.EPSILON;
+    const edgeZ = z + z * Number.EPSILON;
+    const volumes = this._volumeIndex.atPoint(edgeX, edgeZ);
     for (const volume of volumes) {
       if (volume.operation === 'add' && visibleLayers && !visibleLayers.includes(volume.layerId))
         continue;
-      const interval = volumeIntervalAt(volume, this._cells.get(volume.id), x, z);
+      const { min } = volume.bounds;
+      const interval = volumeIntervalAt(
+        volume,
+        this._cells.get(volume.id),
+        x < min.x && min.x <= edgeX ? min.x : x,
+        z < min.z && min.z <= edgeZ ? min.z : z
+      );
       if (interval) {
         const { top } = interval;
         const bottom = volume.throughTerrain ? -Infinity : interval.bottom;
@@ -634,6 +653,27 @@ export class TerrainGeometry {
     return this._navigationPoints.map((point) => ({ ...point }));
   }
 
+  shareSolidCells(checkpoint) {
+    if (
+      this.widthFeet !== checkpoint.widthFeet ||
+      this.depthFeet !== checkpoint.depthFeet ||
+      this.terrainThicknessFeet !== checkpoint.terrainThicknessFeet ||
+      !sameJsonValue([...this._operations.values()], [...checkpoint._operations.values()])
+    )
+      return;
+    const { x, z } = terrainAxes(this);
+    for (let i = 1; i < x.length; i++)
+      for (let j = 1; j < z.length; j++) {
+        const u = (x[i - 1] + x[i]) / 2;
+        const v = (z[j - 1] + z[j]) / 2;
+        if (this._getTerrainHeightFeet(u, v) !== checkpoint._getTerrainHeightFeet(u, v)) return;
+      }
+    // Only share an already frozen default partition. A deferred read of the
+    // engine's live heights could otherwise see the next map instead.
+    this._solidCells = checkpoint.getSolidCells();
+    this._solidCellIndex = null;
+  }
+
   getSolidCells({ partition = null, floorFeet = -1000000 } = {}) {
     if (!Number.isFinite(floorFeet)) throw new RangeError('The geometry floor must be finite');
     if (
@@ -654,11 +694,9 @@ export class TerrainGeometry {
       })
     )
       throw new RangeError('A geometry partition must refine the board terrain columns');
-    if (!partition && floorFeet === -1000000 && this._solidCells) return this._solidCells;
-    const axes = partition || {
-      x: [...terrainCuts(this.widthFeet)].sort((a, b) => a - b),
-      z: [...terrainCuts(this.depthFeet)].sort((a, b) => a - b),
-    };
+    const cacheable = !partition && floorFeet === -1000000;
+    if (cacheable && this._solidCells) return this._solidCells;
+    const axes = partition || terrainAxes(this);
     let cells = [];
     for (let i = 1; i < axes.x.length; i++)
       for (let j = 1; j < axes.z.length; j++) {
@@ -714,7 +752,7 @@ export class TerrainGeometry {
         throw new RangeError('The constructed geometry has too many solid fragments');
     }
     freezeCells(cells);
-    if (!partition && floorFeet === -1000000) this._solidCells = cells;
+    if (cacheable) this._solidCells = cells;
     return cells;
   }
 

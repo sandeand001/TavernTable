@@ -38,7 +38,7 @@ function floorPoint(map, id) {
   return floor.bounds.min;
 }
 
-function dressWatchRoom(map, connections) {
+export function dressWatchRoom(map, connections) {
   const cavity = map.terrain.geometry.volumes.find((part) => part.id === `${map.id}:room:interior`);
   const door = connections.find(({ id }) => id === `${map.id}:door:ward`);
   const stair = connections.find(({ kind, ends }) => kind === 'stairs' && ends[0].mapId === map.id);
@@ -69,7 +69,7 @@ function dressWatchRoom(map, connections) {
       facing
     );
   mount(LANTERN, -0.02, 6);
-  if (map.id.includes(':alder:turret-gate-')) mount('hearthfold-outdoor-plank-bench', 1.03, 0);
+  if (map.id.includes(':turret-gate-')) mount('hearthfold-outdoor-plank-bench', 1.03, 0);
   else mount('hearthfold-camp-campaign-chest', 1.25, 0);
 }
 

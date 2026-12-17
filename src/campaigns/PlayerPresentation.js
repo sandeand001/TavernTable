@@ -306,11 +306,12 @@ export function playerRenderAssets(
     .map((entry) => {
       const hallDoor = hearthfoldHallDoorView(world, entry);
       const turretDoor = alderSingleDoorView(world, entry);
-      const owner = (hallDoor || turretDoor) && world.getMap(entry.feature.mapId);
+      const owner = (hallDoor || turretDoor) && world.getMapSnapshot(entry.feature.mapId);
       const fitting = hallDoor || turretDoor;
       const hatch = isHearthfoldCastleHatch(entry)
         ? hearthfoldCastleHatch(entry, world.getMapGeometry(entry.feature.mapId))
         : null;
+      const hatchMap = hatch && world.getMapSnapshot(hatch.mapId);
       return {
         id: entry.id,
         mapIds: [
@@ -332,13 +333,10 @@ export function playerRenderAssets(
         ...(hatch
           ? {
               hatch: {
-                bounds: campaignFeetBounds(world.getMap(hatch.mapId), hatch.bounds),
+                bounds: campaignFeetBounds(hatchMap, hatch.bounds),
                 open: hatch.open,
                 ...(hatch.roof ? { roof: true } : {}),
-                hingeSide: rotateHatchHinge(
-                  hatch.hingeSide,
-                  world.getMap(hatch.mapId).quarterTurns
-                ),
+                hingeSide: rotateHatchHinge(hatch.hingeSide, hatchMap.quarterTurns),
               },
             }
           : {}),
@@ -348,7 +346,7 @@ export function playerRenderAssets(
   for (const passage of savedPassages) {
     const end = passage.ends.find(({ mapId, apertureId }) => apertureId && ids.has(mapId));
     if (!end) continue;
-    const map = world.getMap(end.mapId);
+    const map = world.getMapSnapshot(end.mapId);
     const { id, cells, hallDoor, turretDoor } = alderMappedDoorPanel(map, passage);
     const fit = hallDoor ?? turretDoor;
     doorPanels.push({
@@ -380,7 +378,7 @@ export function playerRenderAssets(
     doorPanels.push({
       id: hatch.id,
       mapIds: [hatch.mapId],
-      cells: [campaignFeetBounds(world.getMap(hatch.mapId), hatch.bounds)],
+      cells: [campaignFeetBounds(world.getMapSnapshot(hatch.mapId), hatch.bounds)],
     });
   }
   const logicalPassages = savedPassages.flatMap((passage) => {
@@ -491,17 +489,17 @@ export function playerRenderAssets(
   }
   const logicalIds = new Set(logicalPassages.map(({ id }) => id));
   const physicalIds = new Set(connections.map(({ id }) => id));
-  const observerMap = world.getMap(observerMapId);
   for (const connection of world.getConnections()) {
     if (
       connection.kind === 'door' &&
       connection.enabled !== false &&
+      !physicalIds.has(connection.id) &&
       connection.ends.some(({ mapId }) => mapId === observerMapId) &&
-      connection.ends.some(({ mapId }) => world.getMap(mapId).castleRoom) &&
-      !physicalIds.has(connection.id)
+      connection.ends.some(({ mapId }) => world.getMapSnapshot(mapId).castleRoom)
     ) {
       const end = connection.ends.find(({ mapId }) => mapId === observerMapId);
       if (end) {
+        const observerMap = world.getMapSnapshot(observerMapId);
         const [bounds] = connectionFeatureBounds(world, connection);
         const a = campaignToMapFeet(observerMap, bounds.min);
         const b = campaignToMapFeet(observerMap, bounds.max);

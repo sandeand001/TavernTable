@@ -40,7 +40,7 @@ import {
   pointInsideSolid,
 } from '../../../src/terrain/ConvexGeometry.js';
 import { MAX_STEP_HEIGHT_FEET } from '../../../src/config/TokenMovementConfig.js';
-import { planPhysicalSurfaceMovement } from '../../../src/entities/creatures/movement/PhysicalSurfaceMovement.js';
+import { planPhysicalSurfaceMovement } from '../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
 import { samplePhysicalMovement } from '../../../src/entities/creatures/physicalMovementPath.js';
 import { navigationGeometry } from '../../../src/entities/creatures/movement/surfaceGeometry.js';
 import {

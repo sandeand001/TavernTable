@@ -119,13 +119,25 @@ function fitExteriorExit(manager, view) {
   const { target, yaw } = view;
   const tile = spatial.tileWorldSize;
   const obstacles = world.getObstacles({ mapId });
-  const feet = world.toCampaignPosition(mapId, { ...target, y: target.y + tile * 0.05 });
-  const head = world.toCampaignPosition(mapId, { ...target, y: target.y + tile });
+  // A tower can hide one side of the doorway while leaving the sprite's
+  // centreline clear. Probe the landing plane, not the masonry behind it.
+  const landing = (across, height) =>
+    world.toCampaignPosition(mapId, {
+      x: target.x + Math.sin(yaw) * across * tile,
+      y: target.y + height * tile,
+      z: target.z - Math.cos(yaw) * across * tile,
+    });
+  const points = [
+    landing(0, 0.05),
+    landing(0, 1),
+    landing(-0.5, 1.5),
+    landing(0.5, 1.5),
+    landing(0, 2),
+  ];
   const blocked = (eye) => {
     const end = world.toCampaignPosition(mapId, eye);
-    return obstacles.some(
-      (solid) =>
-        segmentIntersectsSolid(feet, end, solid) || segmentIntersectsSolid(head, end, solid)
+    return points.some((start) =>
+      obstacles.some((solid) => segmentIntersectsSolid(start, end, solid))
     );
   };
   if (!blocked(manager.camera.position)) return;

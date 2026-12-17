@@ -59,6 +59,39 @@ describe('Asynchronous placeable group ownership', () => {
     pool.dispose();
   });
 
+  test('a cached model and a late load cannot reorder saved scenery, cover or sight owners', async () => {
+    const { pool, gameManager, scene } = makePool();
+    const snapshot = async () => ({
+      placements: await pool.snapshotPlacements(),
+      cover: pool.targetingCoverBounds(),
+      sight: pool.sightBlockingBounds(),
+      owners: pool.snapshotVisibilityOwners(),
+    });
+    try {
+      for (const gridX of [1, 2])
+        await pool.addPlaceable({ ...makePlaceable(gridX), type: 'structure', modelKey: 'wall' });
+      await pool.addPlaceable({ ...makePlaceable(3), type: 'rock', modelKey: 'boulder' });
+      await pool.addPlaceable({ ...makePlaceable(4), type: 'structure', modelKey: 'pillar' });
+      const saved = await snapshot();
+      expect(saved.owners).toEqual([2]);
+      await pool.fullReset();
+
+      // The pillar is cached from another room. Finish the boulder before the wall.
+      await pool.addPlaceable({ ...saved.placements.at(-1) });
+      const wall = deferred();
+      gameManager.modelAssetCache.getModel.mockImplementationOnce(() => wall.promise);
+      const add = scene.add.bind(scene);
+      jest.spyOn(scene, 'add').mockImplementationOnce((mesh) => {
+        wall.resolve(makeModel());
+        return add(mesh);
+      });
+      await pool.restorePlacements(saved.placements);
+      expect(await snapshot()).toEqual(saved);
+    } finally {
+      pool.dispose();
+    }
+  });
+
   test('a superseded scenery restore cannot delay publishing the current board', async () => {
     const { pool, gameManager } = makePool();
     const slowModel = deferred();

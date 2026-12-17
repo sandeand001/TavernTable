@@ -1,4 +1,5 @@
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
+import { isCastleExterior } from '../config/assets/HearthfoldCastleMaps.js';
 import {
   COMPACT_STAIR_PROFILE,
   ConnectionUnavailableError,
@@ -132,7 +133,7 @@ export function validateConnections(connections, maps) {
                     !(
                       connection.doorProfile === HEARTHFOLD_ROOF_HATCH &&
                       mapId === feature.mapId &&
-                      mapId.endsWith(':alder-exterior')
+                      isCastleExterior(mapId)
                     )
                 ))) ||
           !connection.ends.some(({ mapId }) => mapId === feature.mapId) ||
@@ -320,7 +321,9 @@ export function connectionFlightEntry(world, connection, mapId, localWorld, opti
 
 function supported(world, position, options, minimumHeight = position.y) {
   return world.listLocationMaps(options.mapId).some(({ id }) => {
-    const map = world.getMap(id);
+    // A stair tests every half-foot against the same immutable boards. Do not
+    // deep-copy the entire native ward for each sample.
+    const map = world.getMapSnapshot(id);
     const local = world.toMapPosition(id, position);
     const scale = 5 / map.grid.tileWorldSize;
     const x = local.x * scale;

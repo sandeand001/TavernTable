@@ -69,7 +69,7 @@ export function alderHallRoseProfile() {
   });
 }
 
-function nativeCut(profile, back, front) {
+export function nativeCut(profile, back, front) {
   const ring = profile.map(([x, y]) => [x / 2, y / 2]);
   return {
     min: {
