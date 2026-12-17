@@ -243,9 +243,9 @@ Restart the local host after changing server code or bundled resource manifests.
   automatically reopens the sidebar.
 - Campaign identity, save/retry status, **Campaigns**, **Players & sharing**,
   **Sign out**, and **JSON backups** are under **Settings > Campaign & session**.
-  Only the DM's compact **Maps & focus** control remains over the map, without
+  Only the compact **DM menu** remains over the map, without
   passage lists or map-creation forms.
-  **Maps & focus > DM view** clears character/NPC focus and selection for free
+  **DM menu > DM view** clears character/NPC focus and selection for free
   navigation, without moving creatures or changing players' views.
 - The terrain-engine migration is **partially implemented**.
   [TerrainEngine](./src/terrain/TerrainEngine.js) exists, but the live
@@ -291,8 +291,10 @@ old marker viewer, fake NPC records or client-local gameplay.
   Actual approved physical rolls reach authorized peers and the DM, even viewers
   whose own-roll preference is off. DM-origin physical rolls are shared too.
 - The DM starts/advances turns; players may end only their advertised active
-  turn. Existing trusted self HP, speed and resource edits remain available
-  through assigned-record commits. These allowances are not anti-cheat.
+  turn. Open player combat sheets update turn status and action availability
+  when the host changes turns. Existing trusted self HP, speed and resource
+  edits remain available through assigned-record commits. These allowances are
+  not anti-cheat.
   Ending combat enables assigned-player free movement without an active turn.
   Each free move uses the existing free-play allowance, not a spent combat budget.
 - Players reach DM arrival grants from their assigned roster. Actorless
@@ -598,11 +600,11 @@ retain separate physical spaces internally and use their explicit passages;
 unrelated spaces cannot accidentally share sight, targeting, collision, support,
 flight or falling.
 
-In **Locations, areas & focus**, use **Create empty location** to save a new
-independent location with an empty main area. **Location** selects the site;
-**Room / floor** selects an area within it. These controls do not move or recreate
-characters and do not move other viewers. The explicit selected-character/party
-transfer workflow remains capability-gated.
+In **Map creation**, use **Add map** to save a new independent location with an
+empty main area. In the **DM menu**, **Location** selects the site and
+**Room / floor** selects an area within it. Browsing does not move or recreate
+characters or move other viewers. The explicit selected-character/party transfer
+workflow remains capability-gated.
 
 The player's **Current location** and **Area** options derive from the active
 assigned creature. Internal areas need no additional publication checkbox.
@@ -952,13 +954,16 @@ subtractive aperture; climbable windows also identify their exterior map.
 Arbitrary holes do not automatically become traversal links. No travel actions
 were added to the radial menu; planned portals are described below.
 
-#### Locations, areas & focus
+#### DM menu
 
-Connected-map campaigns show a compact **Locations, areas & focus** tab for the DM only:
+The compact **DM menu** is visible only to the DM:
 
 - **Location** selects a site. Connected planned rooms and floors appear together
   under **Room / floor**, which browses an area without moving creatures and
   clears viewing focus. Separate sites remain separate even when linked by a portal.
+- **Center map** pans the DM's camera to the midpoint of the current map. It
+  preserves zoom, camera angle, creature focus and selection, and does not
+  move players' cameras.
 - **Location overview** opens a DM-only, connected top-down snapshot of the
   selected location. It includes linked cavern chambers, Dungeon walls and
   openings, creature markers, and labeled links between building levels.
@@ -1070,7 +1075,7 @@ Raise/Lower sculpting and flora controls remain.
   preserves the authored connection.
 - Each new building/turret storey owns a finite, separately editable floor grid.
   A 30-foot building has floors at 0, 10 and 20 feet; roof rise is separate.
-  Automatic switchback stairs link successive floors. Use **Locations, areas & focus** to
+  Automatic switchback stairs link successive floors. Use the **DM menu** to
   inspect a floor without moving a creature, or click the actual entrance/stairs
   to travel normally.
 - **Floors and room height** edits individual levels. Choose a **Level**, enter
@@ -1180,7 +1185,7 @@ fits stays visibly unavailable rather than silently switching; Apply still check
 the real route and body clearance.
 
 Use **Edit cellar** to select a buried structure from the exterior as an alternative, and
-**Locations, areas & focus** to inspect its underground rooms. Character travel still uses
+the **DM menu** to inspect its underground rooms. Character travel still uses
 the actual stairs/ladder and confirmation popup, never a radial command.
 Room data, access, cutouts, movement and the canonical actor survive save/reopen.
 
@@ -1239,7 +1244,7 @@ editable construction, not painted room outlines.
 
 Real stairs connect **keep -> storage cellar -> dungeon**, with separate stairwells
 that preserve the keep's original entrances and above-ground stairs. Open the named
-**Storage cellar** or **Dungeon** area through **Locations, areas & focus**, or use
+**Storage cellar** or **Dungeon** area through the **DM menu**, or use
 **Map creation -> Terrain Tools -> View -> Show underground** to select and resize the Cellar.
 Edit dungeon walls through the normal Build controls while viewing its floor.
 Seed-locked regeneration preserves the layout and existing room edits. A different
@@ -1481,7 +1486,7 @@ dressing. Natural chambers use the original cavern terrain and the selected
 biome scenery and asset pack where available. Walls sit outside the drawn
 playable footprint; natural chambers use up to two extra rows of rock. Planned
 doorways, portals and floor connectors stay accessible. In
-**Locations, areas & focus -> Location overview**, browse a
+**DM menu > Location overview**, browse a
 room and choose **Edit layout** to revise it. Edits that would overwrite
 creatures or modified room contents are refused.
 For older shaped caverns, **Update cavern relief** in the overview upgrades

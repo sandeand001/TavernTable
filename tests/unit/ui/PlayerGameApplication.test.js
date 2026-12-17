@@ -1979,6 +1979,49 @@ test('the interactive player application keeps the shared game UI and opens owne
   await app.destroy();
 });
 
+test('a host turn update enables attacks on the already-open player combat sheet', async () => {
+  const { app, state, gameManager } = fixture();
+  state.gameplay.turn = null;
+  state.gameplay.commands.push('action.use', 'turn.end');
+  const own = state.gameplay.ownedTokens[0];
+  own.availability['action.use'] = { allowed: false, code: 'action-unavailable' };
+  own.availability['turn.end'] = { allowed: false, code: 'not-your-turn' };
+  own.economy.attacksAvailable = 0;
+  await app.start();
+  const token = gameManager.placedTokens[0];
+  const sheet = new CharacterSheetWindow({ gameManager }).attach();
+  const turnLabel = () => sheet.root.querySelector('.sheet-play-turn').textContent.trim();
+  const attack = () => sheet.root.querySelector('[data-action-id="attack:unarmed"]');
+  const endTurn = () => sheet.root.querySelector('[data-sheet-action="turn-end"]');
+  try {
+    await sheet.open(token);
+    sheet.root.querySelector('[data-sheet-section="combat"]').click();
+    expect(turnLabel()).toBe('No active turn');
+    expect(attack().disabled).toBe(true);
+
+    const started = copy(state);
+    started.sceneRevision++;
+    started.publicScene.assets = null;
+    started.gameplay.turn = { active: true, number: 1, tokenId: token.id };
+    const current = started.gameplay.ownedTokens[0];
+    current.availability['action.use'] = { allowed: true, code: 'allowed' };
+    current.availability['turn.end'] = { allowed: true, code: 'allowed' };
+    current.economy.attacksAvailable = 1;
+    current.availableActions = characterActionOptions(app.sheets.library, token).filter(
+      ({ id }) => id === 'attack:unarmed'
+    );
+    await expect(app.showState(started)).resolves.toMatchObject({ applied: true });
+
+    expect(gameManager.placedTokens[0]).toBe(token);
+    expect(turnLabel()).toBe('Your turn');
+    expect(attack().disabled).toBe(false);
+    expect(endTurn().disabled).toBe(false);
+  } finally {
+    sheet.destroy();
+    await app.destroy();
+  }
+});
+
 test('the native owned sheet ends only its advertised active turn and preserves actor, camera and focused draft references', async () => {
   const { app, state, gameManager } = fixture();
   state.gameplay.commands.push('turn.end');

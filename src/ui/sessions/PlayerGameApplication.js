@@ -4,7 +4,7 @@ import PlayerCommandAdapter from './PlayerCommandAdapter.js';
 import PlayerInputController from './PlayerInputController.js';
 import PlayerControls from './PlayerControls.js';
 import CloudCacheControls from './CloudCacheControls.js';
-import { connectCharacterServices } from '../characters/characterServices.js';
+import { connectCharacterServices, notifyCombatChanged } from '../characters/characterServices.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import {
   validateLivePlayerPresentation,
@@ -100,11 +100,7 @@ export default class PlayerGameApplication {
       onChanged: (commands) => {
         if (this.destroyed || this.accessEnded) return;
         this.controls?.updateCommandState(commands);
-        window.dispatchEvent(
-          new CustomEvent('taverntable:combatChanged', {
-            detail: { gameManager },
-          })
-        );
+        notifyCombatChanged(gameManager);
       },
     });
     this.input = new PlayerInputController({
@@ -428,6 +424,7 @@ export default class PlayerGameApplication {
     if (artwork) this._applyArtwork(artwork, { defer: false });
     this._updateCommandReadiness();
     this.controls.update(state, { placementGrantId: this.placementGrantId });
+    notifyCombatChanged(this.gameManager);
     this.defencePrompt?.refresh();
     if (this.traversalPopup && previous.observerTokenId !== state.observerTokenId) {
       this.traversalPopup.dispose();

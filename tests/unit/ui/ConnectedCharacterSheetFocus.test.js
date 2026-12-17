@@ -275,7 +275,7 @@ test('projected-token selection focuses its canonical map without resetting the 
   expect(gm.characterServices.combat.activeToken).toBeNull();
 });
 
-test('sheet-driven view changes refresh and unlock the Maps & focus controls', async () => {
+test('sheet-driven view changes refresh and unlock the DM menu', async () => {
   const controls = new CampaignMapControls({ gameManager: gm });
   document.body.append(controls.root);
   try {

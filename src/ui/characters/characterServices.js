@@ -21,6 +21,10 @@ import { GameErrors } from '../../utils/error/ErrorHandler.js';
 
 const pendingCharacters = new WeakMap();
 
+export function notifyCombatChanged(gameManager) {
+  window.dispatchEvent(new CustomEvent('taverntable:combatChanged', { detail: { gameManager } }));
+}
+
 export function connectCharacterServices(gameManager, services) {
   if (
     !services?.library?.ruleset ||
@@ -99,7 +103,7 @@ export function connectCharacterServices(gameManager, services) {
   combat.subscribe(() => {
     gameManager.campaignRequests?.flush();
     gameManager.token3DAdapter?.refreshMovementRange?.();
-    window.dispatchEvent(new CustomEvent('taverntable:combatChanged', { detail: { gameManager } }));
+    notifyCombatChanged(gameManager);
     connected.defencePrompt?.refresh();
   });
   connected.defencePrompt = new DefencePrompt({

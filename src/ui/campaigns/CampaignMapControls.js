@@ -79,11 +79,12 @@ export default class CampaignMapControls {
     this.loading.className = 'campaign-map-loading';
     this.loading.textContent = 'Changing map view...';
     this.loading.setAttribute('aria-hidden', 'true');
-    this.root.innerHTML = `<summary>Maps &amp; focus</summary>
+    this.root.innerHTML = `<summary>DM menu</summary>
       <div class="campaign-map-panel">
         <label>Location<select aria-label="Viewed location"></select></label>
         <label>Room / floor<select aria-label="Viewed area"></select></label>
         <button type="button" aria-label="Open location overview">Location overview</button>
+        <button type="button" aria-label="Center map">Center map</button>
         <label>Focus creature<select aria-label="Focused creature"></select></label>
         <button type="button" aria-label="Switch to DM view" title="Clear creature focus and browse freely">DM view</button>
         <button type="button" aria-label="Center selected creature">Center selected creature</button>
@@ -100,6 +101,14 @@ export default class CampaignMapControls {
       },
     });
     this.overviewButton.addEventListener('click', () => void this.openOverview());
+    this.centerMap = this.root.querySelector('[aria-label="Center map"]');
+    this.centerMap.addEventListener('click', () => {
+      void this.performViewChange(() => {
+        if (isPlayerCampaignView(gameManager))
+          throw new Error('Only the DM can use this map-view control');
+        gameManager.threeSceneManager.resetCameraTarget();
+      });
+    });
     this.focus = this.root.querySelector('[aria-label="Focused creature"]');
     this.dmView = this.root.querySelector('[aria-label="Switch to DM view"]');
     this.center = this.root.querySelector('[aria-label="Center selected creature"]');
@@ -200,6 +209,8 @@ export default class CampaignMapControls {
         unavailable || !gm.campaignWorld;
     this.center.hidden = playerView;
     this.center.disabled = disabled || playerView || !gm.token3DAdapter.getSelectedToken();
+    this.centerMap.hidden = playerView;
+    this.centerMap.disabled = disabled || playerView;
     this.overviewButton.disabled = disabled || !gm.campaignWorld;
     const logicalPassages = gm.campaignWorld?.getLogicalPassages?.(gm.campaignMapId) || [];
     this.legend.hidden =
