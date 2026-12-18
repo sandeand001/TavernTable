@@ -3693,6 +3693,15 @@ and the Hearthfold cave cases in
   - [ ] Version saved profiles, public projections and validation consistently,
         preserving opt-in legacy campaigns and preview/authority agreement.
 - [ ] **Initiative/encounter ordering** - Later than the manual-turn combat pass.
+- [x] **Initiative/encounter ordering** - A turn tracker strip runs while combat
+      is active. The DM chooses combatants, everyone rolls initiative from their
+      sheet (players through a host-derived `initiative.roll` command; the DM can
+      digitally roll unrolled NPCs on the viewed map), turn 1 starts once every
+      value is in, and any End Turn or **Next turn** advances in order with round
+      counting, downed-NPC skips and a DM-only out-of-order override. Players see a
+      sight-filtered order without values. The optional `tracker` combat field and
+      combat-only shared-scene rebases keep concurrent DM and player rolls merging
+      instead of pausing.
 
 ---
 
@@ -3845,6 +3854,17 @@ and the Hearthfold cave cases in
         **Revised after visual review:** raw fragment boundaries did not match
         `Sword_Idle`. Complete UAL1 cycles and explicitly prepared B/C cuts now
         share the automatic pool; incompatible A remains saved-visual compatible.
+  - [ ] **UAL2 light sword cuts and recoveries** - A, B and C join their authored
+        recoveries in the separate 593,600-byte lazy runtime bundle. The
+        three variants are selected alongside the existing cuts only for
+        compatible one-handed melee sword attacks with a matching visible
+        sword. Measured hit contact and stationary miss clearance still
+        apply; the axe, dagger, thrown and heavy routes remain unchanged.
+        Verification: 193 focused rig/rules/UI cases, 11 actual-host cases,
+        three frontend-packaging cases and deterministic asset checks pass.
+        Use the AC-20 target in the reusable Blades and Shields lab.
+        User visual review is pending; Light D and the broader families
+        remain separate work.
   - [x] **User visual acceptance of current blade variations, guards and grips** -
         **Approved (2026-12-12)** for the reviewed sword, axe and dagger
         presentation in **Combat Recovery and Variety (2024)**, copied into
@@ -3928,9 +3948,11 @@ and the Hearthfold cave cases in
         contact. Axe stays visible through attack/recovery with original head
         width. Verification: 191 focused Jest cases plus ten packaging checks,
         scoped lint/type/layer checks and native active-combat reload/playback.
-  - [ ] **Dedicated thrown-weapon presentation** - Replace the generic ranged
-        placeholder with a reviewed throw/release/projectile/recovery sequence
-        (review `OverhandThrow`), without changing attack authority or costs.
+  - [x] **Dedicated thrown-weapon presentation** - `OverhandThrow` releases
+        the selected weapon instead of a gray proxy. Axes and hammers tumble;
+        javelins and other shaft weapons fly point-first. Checked Dexterity
+        misses use an in-place sway when supported; natural 1s remain whiffs.
+        No changes to attack authority or costs.
   - [x] **Coordinated retreat and prepared attack variety** - Keep the working
         step-in, but replace opposing recovery footwork with a lower-body
         retrace of that approach while upper-body recovery plays forward.
@@ -4057,11 +4079,158 @@ and the Hearthfold cave cases in
         checks, uneven-frame blade compatibility and punch approach/return paths.
         The new isolated review campaign is **Measured Unarmed Contact (2024)**,
         with a real AC-0 dummy, manual HP and ten Sword Tester attacks.
-  - [ ] **Shove animation (last attack-animation priority)** - After the
-        remaining attack/contact/defence choreography above, add a reviewed
-        shove preparation, push and recovery presentation. Reuse the existing
-        edition-specific Shove action and committed outcome; do not invent
-        damage, forced movement, conditions or an extra attack from the clip.
+  - [ ] **Expanded grounded combat animation review** - Ready for testing in
+        the reusable **Blades and Shields** lab on port 55172. It covers the
+        light and heavy pools, explicit two-handed battleaxe use and physical
+        blocks. The restored Punches, Kicks and Shove lab covers
+        the weaponless hook, armed kick, stationary limb misses and shove;
+        Bow, Throws and Spells covers visible release and single-target
+        outcomes; Touch Spells and Reactions covers adjacent spell contact.
+        All 68 cataloged UAL-03 combat sources now have runtime test routes.
+        The Combat practice and Combat poses menus keep source combos, dashes,
+        cast holds and collapses as one-shot in-place previews only, including
+        on participant views. They do not spend resources or change placement.
+        An actual Shield spell can visibly intercept a miss with a ward.
+        Verification: 319 combat matrix tests, 9 final contact/evasion checks,
+        37 radial/interaction cases, and 8 final receipt, grounding and
+        practice-playback checks. The verified frontend package includes
+        all ten generated combat bundles and excludes private sources.
+        Test appearance, timing, recovery and clearance before accepting the
+        expanded pools. Saving throws, separate multi-projectile outcomes,
+        prone/airborne combat and unmodeled armor contact are not automated.
+  - [x] **Review live facing and ranged polish** - Accepted in Bow, Throws
+        and Spells. The actor and bow turn as targets change without saving
+        a new facing. The bow sits in the closed left hand in lowered guard
+        and during draw. Handaxes tumble forward, stop at blade contact on
+        a hit, and continue past on a clean miss. A Dexterity sway and a
+        natural-1 whiff stay distinct. Spell bolts release from the casting
+        hand in their damage-type color. Replays leave placement, HP, and
+        resources unchanged.
+  - [x] **Inventory and implement queued melee bursts** - See the
+        [source motion inventory](docs/proposals/quaternius-animation-rollout.md#queued-strike-choreography-and-source-inventory).
+        Check the complete handoff before linking strikes, schedule separate
+        recoil or evasion on each resolved beat, and split unsafe links back
+        into checked single strikes. Link up to three beats, including
+        kick-to-kick and longer unarmed turns. The attack and damage popout
+        follows the same live appearance settings as the sheet.
+  - [x] **Use authored Light and Heavy combo openings** - Use checked
+        two- or three-cut windows without extra swings. Give wide misses a
+        checked planted dodge when the defender can move, without changing
+        the roll, AC, or credited shield and ward results.
+  - [x] **Choose several same-mode attacks in the target popout** - Add
+        repeated or different in-range targets in roll order up to the
+        available attacks. Roll the selected subset, pause for defenses,
+        and resume unrolled selections without selecting the weapon again.
+        Keep the light sword wind-up planted before the approach step.
+  - [x] **Link the authored unarmed opening into five strikes** - Use the
+        knee, low cross and uppercut only for checked empty-handed bursts,
+        then link hooks or kicks. Keep the original result and a separate
+        reaction per beat. Check dagger, handaxe, axe and war-pick contacts
+        against their real striking surfaces; keep projectiles and casts
+        independent.
+  - [x] **Restore weight transfer in the authored unarmed opening** -
+        Plant the knee's support foot, carry the source movement through
+        the cross and uppercut, and visibly recover without moving the
+        saved token. Use the compact version if the checked path is blocked.
+  - [x] **Strengthen confirmed unarmed hit reactions** - Add distinct
+        full-body recoil without moving the feet or changing misses. Use
+        a downward buckle for the knee and cross and a sharp head snap
+        for the uppercut so confirmed hits do not look like dodges.
+        Verified five recorded hits against the AC 0 Punching Dummy
+        and a separate mixed replay without changing the combat save.
+        Confirmed hits also open the free-hand guard in the first
+        recoil frame instead of leaving the forearms braced.
+  - [ ] **Review melee bursts and the themed combat popout in the lab** -
+        Try one, two and three strikes with the Light Sword and Greatsword
+        Testers, including a confirmed hit followed by a dodge or block.
+        In Punches, Kicks and Shove, review the linked five-strike string
+        and the separate occupied-hand kick links. Verify that **End Turn**
+        releases resolved attacks, and that damage and manual extra effects
+        stay in the separate window.
+  - [x] **Fix playback for a committed touch hit** - Use the authored
+        casting hand and let the defender finish reacting before measuring
+        the next standalone contact. Replayed the original Shocking Grasp
+        hit twice without changing the original combat save.
+  - [x] **Plant the Shocking Grasp approach and recovery** - Use short
+        steps instead of sliding or stretching into one long stride.
+        The touch still lands at the authored frame and the caster
+        returns to the saved square without spending movement.
+  - [x] **Set up a multi-target combat lab** - Added **Multiple Targets** on
+        port 55172 with in-range AC 0 and AC 20 choices for light sword,
+        greatsword, battleaxe, unarmed, armed kick, bow, thrown handaxe and
+        spell tests. Verified the target choices and an A-A-B sequence.
+  - [x] **Play the second Greatsword target and link unarmed target turns** -
+        Let the heavy blade clear a dodge before turning back. For unarmed
+        bursts, recenter and plant a checked turn without dropping the combo.
+        Verify the saved A-B Greatsword and A-A-B-B-B Unarmed turns.
+  - [x] **Show each roll and release partial attack queues** - Keep the
+        attacker facing the first target while rolling. Show the turn's
+        attacks in order, including earlier batches. Show the total and
+        outcome, with a dice and modifier breakdown on hover or focus.
+        Focus the board for playback without closing the popout or
+        spending unused attacks.
+  - [x] **Coordinate the Light Sword `AAB` turn and sharpen linked blade hits** -
+        Play the two distinct authored cuts on A, then turn with the
+        authored swing into B instead of stacking a separate pivot.
+        Show stronger head and shoulder recoil just after confirmed
+        contact without moving the defender's feet or changing misses.
+  - [x] **Keep the last target facing and plant the sword ready loop** -
+        Recover to the saved square without turning back to A. Keep
+        saved placement unchanged; movement or rotation replaces the
+        visible facing. Anchor both toes without freezing the idle bounce.
+  - [x] **Start playback aimed at the first queued target** - Keep the
+        opener's heading when the roll preview ends, even if the previous
+        combo ended facing someone else. Use the pending queue rather
+        than the turn's earlier rolls to choose the opener.
+  - [x] **Use one planted pivot on the Light Sword target change** - Hold
+        one forefoot in place and bring the other foot around once. Keep
+        the knees tracking the feet and carry the landing into the checked
+        strike rather than alternating little steps during the turn.
+  - [x] **Carry the Light Sword `ABB` follow-through into the pivot** -
+        Use the same authored turn as `AAB` instead of pivoting in the
+        opposite direction. Keep both B cuts linked, and check the
+        rendered torso and blade through the turn and first strike on B
+        without changing hits, misses or saved facing.
+  - [x] **Coordinate target changes across melee styles** - Fit the body
+        turn, stance and striking path together for blades, heavy weapons,
+        unarmed strikes and armed kicks. Try another compatible cut before
+        breaking the link. Keep the reviewed Light Sword turns and the
+        recorded hit and dodge outcomes.
+  - [ ] **Review one-switch melee combos** - The renderer can now use
+        checked weapon and unarmed sequences across a single target change.
+        The [per-style recipe list](docs/proposals/quaternius-animation-rollout.md#one-target-change)
+        covers the ten patterns through five attacks. Recheck Light Sword
+        `AAB`, `AABB`, `ABBB` and the previously accepted `AAAAB`, Greatsword
+        `ABB` and `AAB`, and the wider unarmed pivot in **Multiple Targets**.
+  - [ ] **Fit confirmed hits around a raised shield** - In Blades and
+        Shields, the Light Sword Tester's body hits can pass through the
+        target's guard prop even though the receipt and hit recoil are
+        correct. Find a supported opening around the shield for hits; do
+        not turn a confirmed hit into a block.
+  - [ ] **Recheck shields and authored one-handed heavy playback** - The shield has a
+        rear handgrip and faces forward in guard and into the attack on a
+        measured block. Greatswords, greataxes and explicit two-handed
+        battleaxe attacks use the pack's one-handed Heavy A/B/C visuals:
+        both arms follow the source, without imposing a support grip.
+        The character uses the full source turns, steps and recovery before
+        blending to guard, with no slide during setup or backward pull on a
+        matched dodge. B/C ease into their source openings without skipping
+        frames. Grounding and measured contact, misses and recoil remain.
+        The user accepted the one-handed heavy playback on 2026-12-14.
+        Keep the shield/ward visual review open. The one-handed presentation
+        is interim only; weapon requirements and damage are unchanged, and
+        an authored two-handed melee animation is still needed.
+  - [x] **Require a direct visible creature pick** - GM and player map
+        clicks use the visible body, held gear, or overhead portrait.
+        No invisible selection cylinders, tile fallback, labels, rings,
+        or connected-room dots can select a creature. A foreground
+        weapon counts only where it actually covers the clicked surface.
+  - [ ] **Shove animation (last attack-animation priority)** - Implemented
+        as a grounded attempt with authored preparation and recovery in both
+        editions, with the held-weapon guard preserved when armed. Review in
+        the Punches, Kicks and Shove lab. The existing contest/save, push or
+        prone outcome is still manual; the clip spends no extra action,
+        animates no forced target movement and applies no damage.
 - [x] **Shared humanoid character catalog** - Add Knight D Pelegrini and Mutant
       with generic creation, palette/model registration and the existing movement rules.
 - [x] **Shared visual action catalog** - Preserve existing emotes and add Wave,

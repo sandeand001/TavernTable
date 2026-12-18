@@ -3324,6 +3324,40 @@ body.right-sidebar-collapsed #game-container {
   gap: 0.5rem;
 }
 
+.combat-popup .targeting-panel {
+  position: relative;
+  inset: auto;
+  width: auto;
+  max-height: 100vh;
+}
+
+.combat-action-window section {
+  margin-block: 0.75rem;
+  padding-block: 0.5rem;
+  border-block-start: 1px solid var(--appearance-border, #8b6b42);
+}
+
+.combat-action-window label {
+  display: grid;
+}
+
+.combat-rolls {
+  max-block-size: 15rem;
+  overflow: auto;
+  padding-inline-start: 1.75rem;
+}
+
+.combat-rolls li + li {
+  margin-block-start: 0.5rem;
+}
+
+.combat-rolls .roll-total:focus-visible::after {
+  content: attr(aria-description) / '';
+  display: block;
+  white-space: pre-line;
+  font-weight: normal;
+}
+
 .targeting-cast-level {
   margin: 0.75rem 0;
 }

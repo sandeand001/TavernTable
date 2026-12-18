@@ -244,7 +244,7 @@ test('the actual mannequin body is precisely selectable after model setup', asyn
     target.clone().addScaledVector(normal, 0.02),
     normal.clone().negate()
   );
-  expect(f.adapter.pickTokenByRay(ray, { precise: true })?.token.id).toBe(f.token.id);
+  expect(f.adapter.pickTokenByRay(ray)?.token.id).toBe(f.token.id);
 });
 
 test('unsupported and independent same-named rigs fail explicitly', () => {
@@ -317,9 +317,6 @@ describe.each(testedHumanoidTypes.map((id) => [id]))('%s actual-rig contract', (
       'fallToRoll',
     ])
       expect(f.adapter.hasAnimation(f.token, key)).toBe(true);
-    const collider = f.mesh.userData.__ttSelectionCollider;
-    expect(collider.geometry.parameters.radiusTop).toBeCloseTo(0.46);
-    expect(collider.geometry.parameters.radiusBottom).toBeCloseTo(0.46);
     if (type !== 'mannequin') {
       expect(
         f.skins.some((skin) => [].concat(skin.material).some((material) => material.map))

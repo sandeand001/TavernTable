@@ -3,6 +3,9 @@ import { restoreTargetingEffects } from './targetingEffects.js';
 import { validateTargetingProfile } from '../../../rules/targeting/profiles.js';
 import { finitePoint, validateAreaGeometry } from '../../../rules/targeting/geometry.js';
 import { copyAttackResponse, copyCombatVisual } from './ActionVisuals.js';
+import { attackDamagePart, isAttackSeriesMarker, isConfirmedHit } from './AttackSeries.js';
+import { isManualBonusDamage } from './HitDamage.js';
+import { restoreTurnOrder, snapshotTurnOrder } from './TurnOrder.js';
 import { sameJsonValue } from '../../../utils/JsonValue.js';
 
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -59,6 +62,14 @@ export function snapshotCombat(
     states,
     histories: [...session.histories].map(([characterId, entries]) => ({ characterId, entries })),
     effects: session.effects || [],
+    ...(session.tracker
+      ? {
+          tracker: snapshotTurnOrder(
+            session.tracker,
+            (token) => session.hasToken(token) && !!token.characterSheetId
+          ),
+        }
+      : {}),
   });
 }
 
@@ -76,9 +87,16 @@ export function restoreCombat(data, tokens, library) {
     (!data.active && data.activeTokenId !== null) ||
     Object.keys(data).some(
       (key) =>
-        !['version', 'active', 'turn', 'activeTokenId', 'states', 'histories', 'effects'].includes(
-          key
-        )
+        ![
+          'version',
+          'active',
+          'turn',
+          'activeTokenId',
+          'states',
+          'histories',
+          'effects',
+          'tracker',
+        ].includes(key)
     )
   )
     fail();
@@ -123,6 +141,14 @@ export function restoreCombat(data, tokens, library) {
           fail();
       }
       const entry = clone(source);
+      if (
+        entry.attackSeries !== undefined &&
+        (!isAttackSeriesMarker(entry.attackSeries) ||
+          entry.type !== 'use' ||
+          entry.turn === null ||
+          entry.roll?.attack !== true)
+      )
+        fail();
       if (entry.attackTokenId !== undefined && !identifier(entry.attackTokenId)) fail();
       if (entry.defenceCancelled !== undefined && typeof entry.defenceCancelled !== 'boolean')
         fail();
@@ -151,21 +177,44 @@ export function restoreCombat(data, tokens, library) {
       saved.push(entry);
     }
     for (const entry of saved) {
+      if (
+        entry.bonusDamage !== undefined &&
+        (entry.bonusDamage !== true ||
+          entry.type !== 'roll' ||
+          entry.parentPart !== undefined ||
+          !isConfirmedHit(entries.get(entry.parentSequence)) ||
+          !isManualBonusDamage({ label: entry.label, expression: entry.expression }))
+      )
+        fail();
       if (entry.parentPart === undefined) continue;
       const parent = entries.get(entry.parentSequence);
+      const part = parent?.attackSeries
+        ? attackDamagePart(parent, entry.parentPart)
+        : parent?.followups[entry.parentPart];
       if (
         entry.type !== 'roll' ||
         !identifier(entry.parentSequence) ||
         !integer(entry.parentPart, 0, 29) ||
         parent?.type !== 'use' ||
         parent.characterId !== group.characterId ||
-        parent.followups[entry.parentPart]?.expression !== entry.expression
+        part?.expression !== entry.expression
       )
         fail();
     }
     histories.set(group.characterId, saved);
   }
   for (const entry of entries.values()) {
+    if (entry.attackSeries?.releasedBy) {
+      const last = entries.get(entry.attackSeries.releasedBy);
+      if (
+        !last?.attackSeries ||
+        last.characterId !== entry.characterId ||
+        last.turn !== entry.turn ||
+        last.attackSeries.tokenId !== entry.attackSeries.tokenId ||
+        last.attackSeries.releasedBy !== last.sequence
+      )
+        fail();
+    }
     if (
       entry.attackTokenId &&
       entry.visual?.resolution?.result === 'pending' &&
@@ -244,6 +293,13 @@ export function restoreCombat(data, tokens, library) {
     states,
     histories,
     effects: restoreTargetingEffects(data.effects, data.turn, library, byId),
+    tracker:
+      data.tracker === undefined
+        ? null
+        : restoreTurnOrder(data.tracker, byId, {
+            active: data.active,
+            activeTokenId: data.activeTokenId,
+          }),
   };
 }
 

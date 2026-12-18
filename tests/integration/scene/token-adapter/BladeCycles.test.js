@@ -18,7 +18,7 @@ afterEach(() => {
 });
 afterAll(() => restoreFiles());
 
-test.each(['a', 'b', 'c'])(
+test.each(['a', 'b', 'c', 'light-a', 'light-b', 'light-c'])(
   'modular cut %s shows preparation before advancing its strike',
   async (variant) => {
     const f = await createHumanoidFixture({ type: 'knight', height: 0, animationKeys: ['idle'] });
@@ -78,7 +78,14 @@ test.each(['item:longsword', 'item:dagger'])(
         ).actionId
       );
     if (entryId === 'item:dagger') expect([...selected]).toEqual(['combat-blade-cycle-a']);
-    else expect(selected.size).toBe(4);
+    else {
+      expect(selected.size).toBe(7);
+      expect([...selected].filter((id) => id.startsWith('combat-blade-light-')).sort()).toEqual([
+        'combat-blade-light-a',
+        'combat-blade-light-b',
+        'combat-blade-light-c',
+      ]);
+    }
     await f.adapter._ensureTokenAnimation(f.token, COMBAT_STANCES.melee);
     const bones = ['Spine2', 'RightArm', 'RightForeArm', 'RightHand', 'LeftArm', 'LeftForeArm'].map(
       (name) => f.mesh.getObjectByName(`mixamorig${name}`)

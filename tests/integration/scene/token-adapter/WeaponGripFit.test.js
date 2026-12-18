@@ -2,6 +2,7 @@ import * as three from 'three';
 import {
   createHumanoidFixture,
   installHumanoidAssetFiles,
+  stepHumanoid,
 } from '../../../helpers/humanoid-fixture.js';
 
 let restoreFiles;
@@ -96,25 +97,13 @@ function handleSection(weapon, center, axis) {
   ];
 }
 
-test.each([
-  ['knight', 'sword'],
-  ['mutant', 'axe'],
-  ['female-archer', 'dagger'],
-  ['mannequin', 'sword'],
-  ['armored-knight', 'axe'],
-  ['monk', 'dagger'],
-])('%s %s handle sits in the closed grasp, outside the actual palm volume', async (type, style) => {
-  const f = await createHumanoidFixture({ type, height: 0, animationKeys: ['idle'] });
-  fixtures.push(f);
-  f.token.publicWeaponVisual = style;
-  await f.adapter.refreshTokenWeapon(f.token);
-  f.mesh.updateMatrixWorld(true);
-  const weapon = f.mesh.getObjectByName('EquippedWeapon');
+function expectHandleHeld(mesh, side) {
+  const surfaces = skinSurfaces(mesh);
+  const weapon = mesh.getObjectByName('EquippedWeapon');
   const center = weapon.getWorldPosition(new three.Vector3());
-  const surfaces = skinSurfaces(f.mesh);
-  const hand = f.mesh.getObjectByName('mixamorigRightHand');
-  const index = f.mesh.getObjectByName('mixamorigRightHandIndex1');
-  const outer = f.mesh.getObjectByName('mixamorigRightHandPinky1');
+  const hand = mesh.getObjectByName(`mixamorig${side}Hand`);
+  const index = hand.getObjectByName(`${hand.name}Index1`);
+  const outer = hand.getObjectByName(`${hand.name}Pinky1`);
   const palm = index
     .getWorldPosition(new three.Vector3())
     .add(outer.getWorldPosition(new three.Vector3()))
@@ -125,12 +114,9 @@ test.each([
   const axis = new three.Vector3(0, 1, 0).transformDirection(weapon.matrixWorld).normalize();
   const u = new three.Vector3(1, 0, 0).transformDirection(weapon.matrixWorld).normalize();
   const v = axis.clone().cross(u).normalize();
-  const palmWidth = f.mesh
-    .getObjectByName('mixamorigRightHandIndex1')
+  const palmWidth = index
     .getWorldPosition(new three.Vector3())
-    .distanceTo(
-      f.mesh.getObjectByName('mixamorigRightHandPinky1').getWorldPosition(new three.Vector3())
-    );
+    .distanceTo(outer.getWorldPosition(new three.Vector3()));
   const fittedRadius = Math.max(
     ...handleSection(weapon, center, axis).map((point) => point.distanceTo(center))
   );
@@ -187,4 +173,81 @@ test.each([
       })
     )
   ).toBe(true);
+}
+
+test.each([
+  ['knight', 'sword'],
+  ['mutant', 'axe'],
+  ['female-archer', 'dagger'],
+  ['female-archer', 'greatsword'],
+  ['mannequin', 'sword'],
+  ['armored-knight', 'axe'],
+  ['monk', 'dagger'],
+])('%s %s handle sits in the closed grasp, outside the actual palm volume', async (type, style) => {
+  const f = await createHumanoidFixture({ type, height: 0, animationKeys: ['idle'] });
+  fixtures.push(f);
+  f.token.publicWeaponVisual = style;
+  await f.adapter.refreshTokenWeapon(f.token);
+  expectHandleHeld(f.mesh, 'Right');
 });
+
+test.each(['guard', 'draw'])(
+  'the bow handle is enclosed by the archer left hand during %s without passing through the palm',
+  async (phase) => {
+    const f = await createHumanoidFixture({
+      type: 'female-archer',
+      height: 0,
+      animationKeys: ['idle'],
+    });
+    fixtures.push(f);
+    f.token.publicWeaponVisual = 'bow';
+    f.token.publicCombatStance = 'ranged';
+    await f.adapter.refreshTokenWeapon(f.token);
+    await f.adapter.syncCombatStances();
+    for (let frame = 0; frame < 30; frame++) stepHumanoid(f, 1 / 60);
+    if (phase === 'draw') {
+      await f.adapter.playTokenAction(f.token, 'combat-ranged-bow');
+      const shot = f.data.actions.combatBowShot;
+      for (let frame = 0; frame < 180 && shot.time < 2.67; frame++) stepHumanoid(f, 1 / 60);
+      expect(shot.time).toBeGreaterThanOrEqual(2.67);
+    }
+    expectHandleHeld(f.mesh, 'Left');
+  }
+);
+
+test.each(['female-archer', 'mutant'])(
+  '%s holds a greatsword closer to the crossguard than the pommel without clipping the guard',
+  async (type) => {
+    const f = await createHumanoidFixture({ type, height: 0, animationKeys: ['idle'] });
+    fixtures.push(f);
+    f.token.publicWeaponVisual = 'greatsword';
+    f.token.publicCombatStance = 'heavy';
+    await f.adapter.refreshTokenWeapon(f.token);
+    await f.adapter.syncCombatStances();
+    for (let frame = 0; frame < 20; frame++) stepHumanoid(f, 1 / 30);
+
+    const weapon = f.mesh.getObjectByName('EquippedWeapon');
+    const vertices = [];
+    const inverse = weapon.matrixWorld.clone().invert();
+    weapon.traverse((part) => {
+      if (!part.isMesh) return;
+      const positions = part.geometry.getAttribute('position');
+      const transform = inverse.clone().multiply(part.matrixWorld);
+      for (let i = 0; i < positions.count; i++) {
+        vertices.push(
+          new three.Vector3().fromBufferAttribute(positions, i).applyMatrix4(transform)
+        );
+      }
+    });
+    const bounds = new three.Box3().setFromPoints(vertices);
+    const wing = (bounds.max.x - bounds.min.x) * 0.35;
+    const guard = Math.min(...vertices.filter(({ x }) => Math.abs(x) > wing).map(({ y }) => y));
+    const jointHeight = (part) =>
+      weapon.worldToLocal(
+        f.mesh.getObjectByName(`mixamorig${part}`).getWorldPosition(new three.Vector3())
+      ).y;
+
+    expect(guard).toBeLessThan(-bounds.min.y);
+    expect(jointHeight('RightHandIndex1')).toBeLessThan(guard);
+  }
+);

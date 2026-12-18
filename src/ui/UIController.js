@@ -69,6 +69,7 @@ import SavedCharacterRoster, {
 import { chooseDuplicateCharacterPlacement } from './characters/DuplicateCharacterPlacement.js';
 import { captureCampaignScene, changeCampaignView } from '../campaigns/SceneWorld.js';
 import MenuAppearanceControls from './controls/MenuAppearanceControls.js';
+import DmTurnTracker from './combat/DmTurnTracker.js';
 
 // ── Constants ──────────────────────────────────────────────────
 const TOKEN_DRAG_MIME = 'application/taverntable-token';
@@ -95,6 +96,19 @@ async function openCharacterSheet(gm, token) {
     }).attach();
   }
   return characterSheetWindow.open(token);
+}
+
+async function openPlacedCreature(manager, services, token) {
+  if (manager.campaignWorld) await changeCampaignView(manager, { focusTokenId: token.id });
+  else {
+    const scene = await captureCampaignScene(manager, services.library);
+    manager.threeSceneManager.restoreView({
+      ...scene.camera,
+      target: { ...token.world },
+    });
+    await manager.token3DAdapter.setSelectedToken(token);
+  }
+  return openCharacterSheet(manager, token);
 }
 
 function getRadialMenuInstance() {
@@ -1189,20 +1203,14 @@ async function startCampaignApplication() {
       manager.savedCharacterRoster = new SavedCharacterRoster({
         gameManager: manager,
         services: manager.characterServices,
-        onOpenPlaced: async (token) => {
-          if (manager.campaignWorld) await changeCampaignView(manager, { focusTokenId: token.id });
-          else {
-            const scene = await captureCampaignScene(manager, services.library);
-            manager.threeSceneManager.restoreView({
-              ...scene.camera,
-              target: { ...token.world },
-            });
-            await manager.token3DAdapter.setSelectedToken(token);
-          }
-          return openCharacterSheet(manager, token);
-        },
+        onOpenPlaced: (token) => openPlacedCreature(manager, services, token),
         onSelectionChanged: () => window.sidebarController?.refreshCreatureSelection(),
       }).attach(rosterHost);
+      manager.turnTracker?.dispose();
+      manager.turnTracker = new DmTurnTracker({
+        gameManager: manager,
+        openCreature: (token) => openPlacedCreature(manager, services, token),
+      }).attach();
       manager.confirmDuplicateCharacterPlacement = (id) =>
         chooseDuplicateCharacterPlacement({
           campaignId: manager.campaign.id,

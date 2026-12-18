@@ -13,6 +13,7 @@ import {
 } from '../../campaigns/PlayerPublicProtocol.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import AuthoritativeDiceReplay from '../../systems/dice/AuthoritativeDiceReplay.js';
+import { playAttackVisuals } from '../../scene/token-adapter/AttackCombination.js';
 
 export function attachHostSessionUpdates({
   gameManager,
@@ -239,13 +240,24 @@ export function attachHostSessionUpdates({
         )
       )
     );
-    for (const entry of visuals) {
+    await playAttackVisuals(gameManager, visuals, async (entry, flow) => {
       if (closed) return;
-      await gameManager.token3DAdapter.playApprovedVisual(
-        gameManager.placedTokens.find((token) => token.id === entry.tokenId),
-        entry
-      );
-    }
+      try {
+        return await gameManager.token3DAdapter.playApprovedVisual(
+          gameManager.placedTokens.find((token) => token.id === entry.tokenId),
+          entry,
+          ...(Object.keys(flow).length ? [flow] : [])
+        );
+      } catch (error) {
+        if (!entry.attackSeries) throw error;
+        GameErrors.rendering(error, {
+          component: 'HostSessionUpdates',
+          operation: 'attackSeriesVisual',
+          tokenId: entry.tokenId,
+        });
+        return { completed: false, reason: 'presentation-failed' };
+      }
+    });
     for (const entry of dice) {
       if (closed) return;
       for (const [index, roll] of entry.rolls.entries()) {
@@ -355,7 +367,9 @@ export function attachHostSessionUpdates({
       for (const token of gameManager.placedTokens)
         if (gameManager.token3DAdapter._approvedMovements?.get(token)?.holdUntilFinish)
           gameManager.token3DAdapter.cancelApprovedMovement(token);
-      output.textContent = error.message;
+      output.textContent = services.autosave.sharedConflict
+        ? services.autosave.status.text
+        : error.message;
       GameErrors.gameState(error, { component: 'HostSessionUpdates', operation: 'refresh' });
     } finally {
       updating = false;

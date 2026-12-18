@@ -6,13 +6,74 @@ const { createHash } = require('node:crypto');
 const root = path.resolve(__dirname, '..', '..');
 const sourcePath =
   'assets/animated-sprites/source-packs/animations/universal-animation-library-2-quaternius/contents/Source/Unreal-Godot/UAL2.glb';
-const outputPath = 'assets/animated-sprites/UAL2-Melee.glb';
-const manifestPath = 'assets/animated-sprites/UAL2-Melee.manifest.json';
+const castingSourcePath = sourcePath
+  .replace('universal-animation-library-2-quaternius', 'universal-animation-library-quaternius')
+  .replace('UAL2.glb', 'UAL1.glb');
 const definitions = [
   ['Sword_Regular_A_WithRecovery', ['Sword_Regular_A', 'Sword_Regular_A_Rec']],
   ['Sword_Regular_B_WithRecovery', ['Sword_Regular_B', 'Sword_Regular_B_Rec']],
   ['Sword_Regular_C', ['Sword_Regular_C']],
 ];
+const lightCuts = ['A', 'B', 'C'].map((variant) => {
+  const cut = `Sword_Light_${variant}`;
+  return [`${cut}_WithRecovery`, [cut, `${cut}_Rec`]];
+});
+const heavyCuts = [
+  ['Sword_Heavy_A_WithRecovery', ['Sword_Heavy_A', 'Sword_Heavy_A_Rec']],
+  ['Sword_Heavy_B_WithRecovery', ['Sword_Heavy_B', 'Sword_Heavy_B_Rec'], [0.1]],
+  ['Sword_Heavy_C_WithRecovery', ['Sword_Heavy_C', 'Sword_Heavy_C_Rec']],
+  ['Sword_Heavy_D', ['Sword_Heavy_D']],
+];
+const closeStrikes = [
+  ['Melee_Hook_WithRecovery', ['Melee_Hook', 'Melee_Hook_Rec'], [0.1]],
+  ['Melee_Uppercut', ['Melee_Uppercut']],
+  ['Melee_Knee_WithRecovery', ['Melee_Knee', 'Melee_Knee_Rec']],
+  ['Sword_Light_D', ['Sword_Light_D']],
+  ['OverhandThrow', ['OverhandThrow']],
+];
+const archery = [
+  ['Bow_Shot_WithNotch', ['Bow_Notch', 'Bow_Shoot'], [0.15]],
+  ['Bow_Aim_Up', ['Bow_Aim_Up']],
+  ['Bow_Aim_Down', ['Bow_Aim_Down']],
+  ['Bow_RapidShoot_Loop', ['Bow_RapidShoot_Loop']],
+];
+const spellcasts = [
+  ['Cast_Simple', ['Spell_Simple_Enter', 'Spell_Simple_Shoot', 'Spell_Simple_Exit'], [0.1, 0.1]],
+  [
+    'Cast_Double',
+    ['Spell_Double_Enter', 'Spell_Double_Shoot_Loop', 'Spell_Double_Exit'],
+    [0.1, 0.12],
+  ],
+];
+const events = [
+  ...[
+    'Sword_Enter',
+    'Sword_Exit',
+    'Hit_Chest',
+    'Hit_Head',
+    'Hit_Stomach',
+    'Hit_Shoulder_L',
+    'Hit_Shoulder_R',
+    'Death01',
+    'Death02',
+  ].map((name) => [name, [name]]),
+  ['Shove_Attempt', ['Push_Enter', 'Push_Exit'], [0.08]],
+];
+const firstPackPractice = [
+  'PunchKick_Exit',
+  'Spell_Simple_Idle_Loop',
+  'Spell_Double_Idle_Loop',
+].map((name) => [name, [name]]);
+const secondPackPractice = [
+  'Hit_Knockback',
+  'Idle_Shield_Break',
+  'Melee_Combo',
+  'Shield_Dash',
+  'Sprint_Shield_Loop',
+  'Sword_Dash',
+  'Sword_Light_Combo',
+  'Sword_Regular_Combo',
+].map((name) => [name, [name]]);
 const disk = (file) => path.join(root, ...file.split('/'));
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const align = (size) => Math.ceil(size / 4) * 4;
@@ -108,7 +169,12 @@ function prepare(source, subsets = definitions) {
       skin.inverseBindMatrices = copyAccessor(skin.inverseBindMatrices);
 
   const catalog = [];
-  json.animations = subsets.map(([name, parts]) => {
+  json.animations = subsets.map(([name, parts, blends = []]) => {
+    assert(
+      blends.length <= parts.length - 1 &&
+        blends.every((value) => Number.isFinite(value) && value >= 0),
+      `Invalid authored transition lengths: ${name}`
+    );
     const animations = parts.map((part) => {
       const animation = source.json.animations.find((entry) => entry.name === part);
       assert(animation, `Missing source clip: ${part}`);
@@ -139,7 +205,8 @@ function prepare(source, subsets = definitions) {
         assert.equal(input[0], 0, 'Expected a zero-based source track');
         assert.equal(input.length * output.width, output.values.length);
         type = output.type;
-        if (part > 0) {
+        const blend = blends[part - 1] ?? 0;
+        if (part > 0 && !blend) {
           const previous = values.slice(-output.width);
           const next = output.values.slice(0, output.width);
           const direct = Math.max(...previous.map((value, index) => Math.abs(value - next[index])));
@@ -149,7 +216,8 @@ function prepare(source, subsets = definitions) {
               : Infinity;
           assert(Math.min(direct, opposite) < 0.005, `Discontinuous recovery: ${name}`);
         }
-        for (let frame = part > 0 ? 1 : 0; frame < input.length; frame++) {
+        offset += blend;
+        for (let frame = part > 0 && !blend ? 1 : 0; frame < input.length; frame++) {
           times.push(input[frame] + offset);
           values.push(...output.values.slice(frame * output.width, (frame + 1) * output.width));
         }
@@ -170,7 +238,11 @@ function prepare(source, subsets = definitions) {
       name,
       sources: parts,
       sourceDurations: durations,
-      duration: durations.reduce((sum, duration) => sum + duration, 0),
+      duration: durations.reduce(
+        (sum, duration, index) => sum + duration + (blends[index] ?? 0),
+        0
+      ),
+      ...(blends.length ? { transitionDurations: blends } : {}),
     });
     return { name, channels, samplers };
   });
@@ -195,19 +267,15 @@ function prepare(source, subsets = definitions) {
   return { bytes: Buffer.concat([header, jsonChunk, binHeader, binChunk]), catalog };
 }
 
-function main() {
-  assert(
-    process.argv.slice(2).every((argument) => argument === '--check'),
-    'Use --check or no arguments'
-  );
-  const source = readSource();
-  const result = prepare(source);
+function writeSubset(source, inputPath, outputPath, subsets, check) {
+  const manifestPath = outputPath.replace(/\.glb$/, '.manifest.json');
+  const result = prepare(source, subsets);
   const manifest = Buffer.from(
     JSON.stringify(
       {
         schemaVersion: 1,
         license: 'CC0-1.0',
-        source: sourcePath,
+        source: inputPath,
         sourceSha256: sha256(source.bytes),
         output: outputPath,
         bytes: result.bytes.length,
@@ -218,19 +286,54 @@ function main() {
       2
     ) + '\n'
   );
-  if (process.argv.includes('--check')) {
-    assert(result.bytes.equals(fs.readFileSync(disk(outputPath))), 'Melee GLB needs regeneration');
+  if (check) {
+    assert(
+      result.bytes.equals(fs.readFileSync(disk(outputPath))),
+      `${outputPath} needs regeneration`
+    );
     assert(
       manifest.equals(fs.readFileSync(disk(manifestPath))),
-      'Melee manifest needs regeneration'
+      `${manifestPath} needs regeneration`
     );
   } else {
     fs.writeFileSync(disk(outputPath), result.bytes);
     fs.writeFileSync(disk(manifestPath), manifest);
   }
   console.log(
-    `Melee subset ${process.argv.includes('--check') ? 'verified' : 'prepared'}: ${result.catalog.length} motions; ${result.bytes.length} bytes`
+    `${outputPath} ${check ? 'verified' : 'prepared'}: ${result.catalog.length} motions; ${result.bytes.length} bytes`
   );
+}
+
+function main() {
+  assert(
+    process.argv.slice(2).every((argument) => argument === '--check'),
+    'Use --check or no arguments'
+  );
+  const source = readSource();
+  const check = process.argv.includes('--check');
+  for (const [file, clips] of [
+    ['UAL2-Melee', definitions],
+    ['UAL2-SwordLight', lightCuts],
+    ['UAL2-HeavyCuts', heavyCuts],
+    ['UAL2-CloseStrikes', closeStrikes],
+    ['UAL2-Archery', archery],
+    [
+      'UAL2-Blocks',
+      [
+        ['Shield_OneShot', ['Shield_OneShot']],
+        ['Sword_Block', ['Sword_Block']],
+      ],
+    ],
+    ['UAL2-CombatPractice', secondPackPractice],
+  ])
+    writeSubset(source, sourcePath, `assets/animated-sprites/${file}.glb`, clips, check);
+  const firstPack = readSource(disk(castingSourcePath));
+  for (const [file, clips] of [
+    ['UAL1-Spellcasts', spellcasts],
+    ['UAL1-CombatEvents', events],
+    ['UAL1-CombatPractice', firstPackPractice],
+  ])
+    writeSubset(firstPack, castingSourcePath, `assets/animated-sprites/${file}.glb`, clips, check);
 }
 
 module.exports = { readSource, prepare };

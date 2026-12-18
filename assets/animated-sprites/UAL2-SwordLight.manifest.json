@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-2-quaternius/contents/Source/Unreal-Godot/UAL2.glb",
+  "sourceSha256": "ad3ae049c7d3d4846133b59dba6218fdabebe05d3aec646caef6665f6c540684",
+  "output": "assets/animated-sprites/UAL2-SwordLight.glb",
+  "bytes": 593600,
+  "sha256": "7e4afc49dae5234c3d009ebd7829cd252e416262c89838da05b052c7822bcdb4",
+  "clips": [
+    {
+      "name": "Sword_Light_A_WithRecovery",
+      "sources": [
+        "Sword_Light_A",
+        "Sword_Light_A_Rec"
+      ],
+      "sourceDurations": [
+        0.36666667461395264,
+        0.5
+      ],
+      "duration": 0.8666666746139526
+    },
+    {
+      "name": "Sword_Light_B_WithRecovery",
+      "sources": [
+        "Sword_Light_B",
+        "Sword_Light_B_Rec"
+      ],
+      "sourceDurations": [
+        0.4333333373069763,
+        0.5666666626930237
+      ],
+      "duration": 1
+    },
+    {
+      "name": "Sword_Light_C_WithRecovery",
+      "sources": [
+        "Sword_Light_C",
+        "Sword_Light_C_Rec"
+      ],
+      "sourceDurations": [
+        0.8666666746139526,
+        0.699999988079071
+      ],
+      "duration": 1.5666666626930237
+    }
+  ]
+}

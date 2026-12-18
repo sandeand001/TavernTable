@@ -1,6 +1,7 @@
 import * as three from 'three';
 import { PlaceableMeshPool } from '../../../../src/scene/terrain/PlaceableMeshPool.js';
 import { PickingService } from '../../../../src/scene/picking/PickingService.js';
+import { Token3DAdapter } from '../../../../src/scene/Token3DAdapter.js';
 import { blocksCreatureMovement } from '../../../../src/terrain/PlaceableCollision.js';
 
 function fixture() {
@@ -193,18 +194,22 @@ test('an upright selection collider does not hide a free bunk above a sleeping c
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(5, 2, 5);
   scene.add(floor);
+  const sleeper = new three.Group();
+  sleeper.add(new three.Mesh(new three.BoxGeometry(0.7, 0.2, 0.8), new three.MeshBasicMaterial()));
+  const invisible = new three.Mesh(
+    new three.CylinderGeometry(0.45, 0.45, 2.3),
+    new three.MeshBasicMaterial({ transparent: true, opacity: 0 })
+  );
+  invisible.position.y = 0.9;
+  sleeper.add(invisible);
+  sleeper.position.set(3.2, 2.5, 4.8);
+  scene.add(sleeper);
   scene.updateMatrixWorld(true);
-  gm.token3DAdapter = {
-    pickTokenByRay: jest.fn((_ray, options) =>
-      options?.precise ? null : { token: { id: 'lower-sleeper' }, distance: 2 }
-    ),
-  };
+  gm.placedTokens = [{ id: 'lower-sleeper', __threeMesh: sleeper }];
+  gm.token3DAdapter = new Token3DAdapter(gm);
   const result = new PickingService({ gameManager: gm }).pickGroundSync(100, 100);
   expect(result.furnitureId).toBe('chair:0');
   expect(result.token).toBeNull();
-  expect(gm.token3DAdapter.pickTokenByRay).toHaveBeenLastCalledWith(expect.anything(), {
-    precise: true,
-  });
 });
 
 test('chairs and beds are enterable without making tables or other structures passable', () => {

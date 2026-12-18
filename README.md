@@ -325,7 +325,9 @@ Restart the local host after changing server code or bundled resource manifests.
   follow the host identity or individual invitation, not browser storage.
   Character-sheet popouts follow live colors and feature changes. Monochrome is
   the provisional default for new accounts, pending visual review.
-- Click a creature to select it and open its radial menu; right-click also works.
+- Click directly on a creature's visible body, held gear, or overhead portrait
+  to select it. Right-click the same surfaces to open its radial menu. An
+  empty part of its tile, a selection ring, or a label does not select it.
   Menus retain emotes, offer visual-only **Actions**, and open an in-app
   tabbed character sheet. Other planned commands share a
   disabled placeholder.
@@ -345,9 +347,9 @@ Restart the local host after changing server code or bundled resource manifests.
   automatically reopens the sidebar.
 - Campaign identity, save/retry status, **Campaigns**, **Players & sharing**,
   **Sign out**, and **JSON backups** are under **Settings > Campaign & session**.
-  Only the DM's compact **Maps & focus** control remains over the map, without
+  Only the compact **DM menu** remains over the map, without
   passage lists or map-creation forms.
-  **Maps & focus > DM view** clears character/NPC focus and selection for free
+  **DM menu > DM view** clears character/NPC focus and selection for free
   navigation, without moving creatures or changing players' views.
 - The terrain-engine migration is **partially implemented**.
   [TerrainEngine](./src/terrain/TerrainEngine.js) exists, but the live
@@ -393,8 +395,10 @@ old marker viewer, fake NPC records or client-local gameplay.
   Actual approved physical rolls reach authorized peers and the DM, even viewers
   whose own-roll preference is off. DM-origin physical rolls are shared too.
 - The DM starts/advances turns; players may end only their advertised active
-  turn. Existing trusted self HP, speed and resource edits remain available
-  through assigned-record commits. These allowances are not anti-cheat.
+  turn. Open player combat sheets update turn status and action availability
+  when the host changes turns. Existing trusted self HP, speed and resource
+  edits remain available through assigned-record commits. These allowances are
+  not anti-cheat.
   Ending combat enables assigned-player free movement without an active turn.
   Each free move uses the existing free-play allowance, not a spent combat budget.
 - Players reach DM arrival grants from their assigned roster. Actorless
@@ -739,11 +743,11 @@ retain separate physical spaces internally and use their explicit passages;
 unrelated spaces cannot accidentally share sight, targeting, collision, support,
 flight or falling.
 
-In **Locations, areas & focus**, use **Create empty location** to save a new
-independent location with an empty main area. **Location** selects the site;
-**Room / floor** selects an area within it. These controls do not move or recreate
-characters and do not move other viewers. The explicit selected-character/party
-transfer workflow remains capability-gated.
+In **Map creation**, use **Add map** to save a new independent location with an
+empty main area. In the **DM menu**, **Location** selects the site and
+**Room / floor** selects an area within it. Browsing does not move or recreate
+characters or move other viewers. The explicit selected-character/party transfer
+workflow remains capability-gated.
 
 The player's **Current location** and **Area** options derive from the active
 assigned creature. Internal areas need no additional publication checkbox.
@@ -1141,13 +1145,16 @@ subtractive aperture; climbable windows also identify their exterior map.
 Arbitrary holes do not automatically become traversal links. No travel actions
 were added to the radial menu; planned portals are described below.
 
-#### Locations, areas & focus
+#### DM menu
 
-Connected-map campaigns show a compact **Locations, areas & focus** tab for the DM only:
+The compact **DM menu** is visible only to the DM:
 
 - **Location** selects a site. Connected planned rooms and floors appear together
   under **Room / floor**, which browses an area without moving creatures and
   clears viewing focus. Separate sites remain separate even when linked by a portal.
+- **Center map** pans the DM's camera to the midpoint of the current map. It
+  preserves zoom, camera angle, creature focus and selection, and does not
+  move players' cameras.
 - **Location overview** opens a DM-only, connected top-down snapshot of the
   selected location. It includes linked cavern chambers, Dungeon walls and
   openings, creature markers, and labeled links between building levels.
@@ -1259,7 +1266,7 @@ Raise/Lower sculpting and flora controls remain.
   preserves the authored connection.
 - Each new building/turret storey owns a finite, separately editable floor grid.
   A 30-foot building has floors at 0, 10 and 20 feet; roof rise is separate.
-  Automatic switchback stairs link successive floors. Use **Locations, areas & focus** to
+  Automatic switchback stairs link successive floors. Use the **DM menu** to
   inspect a floor without moving a creature, or click the actual entrance/stairs
   to travel normally.
 - **Floors and room height** edits individual levels. Choose a **Level**, enter
@@ -1369,7 +1376,7 @@ fits stays visibly unavailable rather than silently switching; Apply still check
 the real route and body clearance.
 
 Use **Edit cellar** to select a buried structure from the exterior as an alternative, and
-**Locations, areas & focus** to inspect its underground rooms. Character travel still uses
+the **DM menu** to inspect its underground rooms. Character travel still uses
 the actual stairs/ladder and confirmation popup, never a radial command.
 Room data, access, cutouts, movement and the canonical actor survive save/reopen.
 
@@ -1428,7 +1435,7 @@ editable construction, not painted room outlines.
 
 Real stairs connect **keep -> storage cellar -> dungeon**, with separate stairwells
 that preserve the keep's original entrances and above-ground stairs. Open the named
-**Storage cellar** or **Dungeon** area through **Locations, areas & focus**, or use
+**Storage cellar** or **Dungeon** area through the **DM menu**, or use
 **Map creation -> Terrain Tools -> View -> Show underground** to select and resize the Cellar.
 Edit dungeon walls through the normal Build controls while viewing its floor.
 Seed-locked regeneration preserves the layout and existing room edits. A different
@@ -1669,7 +1676,7 @@ dressing. Natural chambers use the original cavern terrain and the selected
 biome scenery and asset pack where available. Walls sit outside the drawn
 playable footprint; natural chambers use up to two extra rows of rock. Planned
 doorways, portals and floor connectors stay accessible. In
-**Locations, areas & focus -> Location overview**, browse a
+**DM menu > Location overview**, browse a
 room and choose **Edit layout** to revise it. Edits that would overwrite
 creatures or modified room contents are refused.
 Saved natural caverns use recipe 7 and planned caverns use recipe 14.
@@ -1899,16 +1906,23 @@ exchanges are not reversible with action Undo; manual DM corrections remain
 available afterward. Damage/HP and Shield's Magic Missile immunity remain manual.
 Removing a participant cancels the unplayed exchange explicitly in history,
 without inventing a hit/miss or leaving the decision window stuck.
-Broader attack families and matched shield/deflection choreography are still pending.
 For supported adjacent, standing, grounded hits, the displayed cutting edge or
 actual striking hand/foot skin is aligned to the target's posed skin using a bounded, clearance-checked visual
 lunge/turn. The authored impact pose is rendered even at uneven frame rates,
 then a trimmed hit reaction begins. Neither canonical placement/facing nor
 movement or Reaction resources change. Misses receive no paired hit reaction.
-The four reviewed automatic blade variants can pair a confirmed ordinary miss
-with stationary, height-matched evasion. The existing stat owner exposes AC
-contributions: avoidance is selected only below the known base/Dexterity threshold,
-not for a miss caused only by armor, a shield, magic or an unknown statblock AC.
+The reviewed blade and unarmed variants can pair a confirmed ordinary miss
+with stationary, height-matched evasion. Compatible one-handed sword attacks
+also draw from three light cuts with authored recoveries when the attacking
+weapon and displayed weapon are both swords. Greatswords, greataxes and the
+explicit two-handed battleaxe option use the authored one-handed heavy visuals
+for now. The full cuts and recoveries play before returning to guard; weapon
+grip requirements and damage are unchanged.
+Weaponless strikes can use a hook; armed unarmed strikes still use a kick.
+Avoidance is selected only below the known base/Dexterity threshold.
+When an equipped shield accounts for the miss, the blade stops against it
+and recoils. A miss caused by an active Shield spell can stop at a brief
+ward instead. Armor-only and unattributed misses use checked whiffs.
 Natural ones, incapacitated/prone/restrained/grappled defenders and zero walking
 speed never invent an active dodge; supported standing misses can instead use a
 checked attacker whiff while the target remains still. The stationary intent and
@@ -1918,7 +1932,7 @@ threat, with a small knee bend and planted feet, or an in-place hop for a
 lower sweep. Both are fitted to the actual weapon and defender proportions. The hop uses a
 whole-body takeoff, tuck and landing, temporarily leaving the entering guard
 before blending back to it.
-Both actors use one timeline; the actual metal sweep must clear the posed skin
+Both actors use one timeline; the actual weapon or striking-limb sweep must clear the posed skin
 by at least 0.02 tile throughout. Posed bounds filter out distant skin triangles
 before exact intersection tests. Misses aim close past the body rather than
 forcing a hit trajectory and then requiring a large escape. The defender's
@@ -1945,9 +1959,14 @@ the real limb extension, and the defender flinches at the exact contact frame.
 Unpaired misses keep the in-place strike and never borrow a hit lunge or hit reaction.
 Targeting rings/range outlines use depth-tested indicators beneath creature
 artwork, not foreground overlays; airborne/projection heights are retained.
-Damage/HP application remains manual. Other dodge directions, physical shield
-blocks, deflections, matched unarmed defences, unsupported natural attack families,
-ranged outcomes and spell-attack choreography remain future work.
+Supported single-target bow shots, throws and ranged spell attacks release
+a visible projectile on the authored action. A hit flinches when the
+projectile reaches the target; a miss goes clear or meets a shield/ward.
+Touch spell attacks use measured adjacent hand contact. Saving throws and
+multiple projectiles are not converted into a single attack result.
+Unsustained casters still return to their neutral combat idle. Shove shows
+the grounded attempt only; the contest/save and any push or prone result
+remain manual, as do damage and HP.
 AC-0 training targets still do not flinch on natural-1 misses; ordinary
 confirmed hits receive their hit reaction.
 Animations do not run for cancelled, failed or retried uses and are not yet
@@ -2177,10 +2196,25 @@ Changing level updates proficiency and slots, not max HP or feature choices.
 **Core** remains the configuration page. The two play tabs use a compact identity
 header and read-only check/save buttons instead of editable ability boxes.
 
-- **Combat:** choose **Start Turn** to enable scene-wide manual turn tracking.
-  End the current turn, select the next creature, and start its turn. There is
-  no automatic initiative order. **End Combat / Free Play** removes turn
-  enforcement without restoring persistent spell slots or limited uses.
+- **Combat:** choose **Start combat** on the turn tracker, a slim bar at the top of
+  the board above the DM menu, pick the combatants (creatures on the viewed map
+  start selected) and roll initiative from each character sheet. **Roll NPCs**
+  rolls every unrolled NPC on the viewed map digitally. Turn 1 starts once everyone
+  has a value; **End Turn** or **Next turn** then starts the next combatant in
+  initiative order, skipping NPCs at 0 HP. **Manage** edits values, swaps exact
+  ties and adds or removes combatants; **Take turn now** on a sheet starts a turn
+  out of order. On the board, the creature whose turn it is stands in a slowly turning
+  white segmented ring, outside the gold selection ring, so the active creature is
+  easy to spot even when another creature is selected. The tracker's **-** button
+  minimizes it to the round, whose turn it is and **Next turn**; the choice is
+  remembered. When the side panels leave little
+  room, the order moves to a second row and **Manage** and **End combat** fold
+  behind **...**; when there is no room at the top, the tracker and DM menu move to
+  the bottom edge together. Players see the order and current
+  turn for creatures they can see, without initiative values, and the bar is
+  highlighted when they need to roll or act. Without a tracker, **Start Turn**
+  still runs a manual turn. **End combat** removes turn enforcement without
+  restoring persistent spell slots or limited uses.
 - Actions, bonus actions, reactions and remaining attacks have separate budgets.
   **Action** choices are grouped into vertically stacked **Attacks**, **Spells**
   and **Other actions**. Spell attacks stay under Spells; weapon attacks,
@@ -2285,7 +2319,9 @@ larger; their edition-specific contest/save and outcomes remain manual.
   and Medium; these are not inferred from their appearance. Matching non-neutral
   sides are allies, opposite sides are enemies. Healing profiles prefer allies
   without forbidding otherwise legal healing of enemies.
-- **Select targets:** click a token or its panel button. Repeated-target spells
+- **Select targets:** click the creature's visible model, held gear, or overhead
+  portrait, or use its panel button. If a connected-room creature is shown only
+  as a dot, use the panel button. Repeated-target spells
   let each click allocate another projectile, with a minus button to remove one.
   Allocate all Magic Missile darts, Scorching Ray rays or Eldritch Blast beams
   before confirming. Each attack projectile rolls separately; damage rolls and
@@ -2362,7 +2398,7 @@ larger; their edition-specific contest/save and outcomes remain manual.
   grants remain intact. Undo restores a replaced concentration grant or area.
 - **Creature size:** Enlarge/Reduce offers **Enlarge (double size)** and
   **Reduce (half size)** in either edition. Confirmation resizes only the selected
-  creature's model, selection collider and overhead token, including player views.
+  creature's model and overhead token, including player views.
   Walking/running animation cadence follows the visible stride length: larger
   creatures take slower cycles and smaller creatures faster cycles at the same
   world speed and movement cost, including remote player playback.

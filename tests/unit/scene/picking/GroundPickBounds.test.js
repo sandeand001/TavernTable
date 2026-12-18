@@ -205,7 +205,6 @@ describe('Visible board picking bounds', () => {
     };
     gm.placedTokens.push(token);
     gm.token3DAdapter = new Token3DAdapter(gm);
-    gm.token3DAdapter._attachSelectionCollider(mesh, three);
     scene.updateMatrixWorld(true);
     return token;
   }
@@ -221,7 +220,13 @@ describe('Visible board picking bounds', () => {
 
   test('an invisible creature collider outside the board is not a visible hit', () => {
     const { gm, scene, pick } = fixture();
-    addEdgeCreature(gm, scene, new three.BoxGeometry(0.1, 0.9, 0.1));
+    const token = addEdgeCreature(gm, scene, new three.BoxGeometry(0.1, 0.9, 0.1));
+    token.__threeMesh.add(
+      new three.Mesh(
+        new three.BoxGeometry(1, 1, 1),
+        new three.MeshBasicMaterial({ transparent: true, opacity: 0 })
+      )
+    );
     expect(pick(-0.15, 1.5)).toBeNull();
   });
 

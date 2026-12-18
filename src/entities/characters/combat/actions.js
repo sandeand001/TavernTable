@@ -1,5 +1,6 @@
 import { targetingProfile, validateTargetingProfile } from '../../../rules/targeting/profiles.js';
 import { sizeChangeLabel } from '../../../rules/targeting/size.js';
+import { weaponVisualForEntry } from '../../../config/WeaponVisualCatalog.js';
 
 const signed = (value) => `${value >= 0 ? '+' : ''}${value}`;
 
@@ -41,8 +42,9 @@ export function characterActionOptions(library, token, choices = {}, snapshot = 
       : null,
     followups: [],
   }));
-  for (const attack of stats.attacks.filter((entry) => !entry.npc)) {
-    actions.push({
+  const weapons = stats.attacks.filter((entry) => !entry.npc);
+  for (const attack of weapons) {
+    const option = {
       id: `attack:${attack.itemId}`,
       label: attack.name,
       cost: 'attack',
@@ -60,7 +62,24 @@ export function characterActionOptions(library, token, choices = {}, snapshot = 
           ? [{ expression: attack.versatileDamage, label: `${attack.name} two-handed damage` }]
           : []),
       ],
-    });
+    };
+    actions.push(option);
+    if (
+      weapons.length === 1 &&
+      attack.versatileDamage &&
+      weaponVisualForEntry(library.catalog.get(attack.entryId)) === 'axe' &&
+      !stats.armorClassBreakdown.shield
+    ) {
+      actions.push({
+        ...option,
+        id: `${option.id}:two-handed`,
+        label: `${attack.name} (two-handed)`,
+        twoHandedUse: true,
+        followups: [
+          { expression: attack.versatileDamage, label: `${attack.name} two-handed damage` },
+        ],
+      });
+    }
   }
   actions.push({
     id: 'attack:unarmed',

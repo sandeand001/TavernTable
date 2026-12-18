@@ -4,6 +4,7 @@ import PlayerTargetingController from '../../../src/ui/sessions/PlayerTargetingC
 import { preparePlayerApplication } from '../../../src/ui/sessions/PlayerApplication.js';
 import { createPlayerAuthorityTable } from '../../helpers/playerAuthority.js';
 import { createCampaignBoard } from '../../helpers/campaignBoard.js';
+import { performPlayAction } from '../../../src/ui/characters/playActions.js';
 
 test('the real projected Fly action selects visible canonical targets without guessing foreign tags or requesting willingness consent', async () => {
   const table = await createPlayerAuthorityTable({
@@ -35,10 +36,12 @@ test('the real projected Fly action selects visible canonical targets without gu
       (entry) => entry.targeting?.requiresWilling
     );
     expect(action).toBeDefined();
+    const previewFacing = (gameManager.token3DAdapter.previewCombatFacing = jest.fn());
     picker = new PlayerTargetingController({ gameManager, getState: () => app.state });
     const choosing = picker.choose(own, action, { slotLevel: 3 });
     expect(document.querySelector('[data-target-willing]')).toBeNull();
     document.querySelector('[data-target-token="token-2"]').click();
+    expect(previewFacing).toHaveBeenLastCalledWith(own, foreign, null);
     document.querySelector('[data-target-action="confirm"]').click();
     const intent = await choosing;
     expect(intent).toMatchObject({
@@ -46,6 +49,9 @@ test('the real projected Fly action selects visible canonical targets without gu
       targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
     });
     expect(intent.targeting).not.toHaveProperty('willingConfirmed');
+    expect(previewFacing).toHaveBeenLastCalledWith(own, foreign, null);
+    picker.finish();
+    expect(previewFacing).toHaveBeenLastCalledWith(own);
     expect(app.input.movementBudget(own).spentFeet).toBe(0);
     expect(own.id).toBe('token-1');
     expect(app.state.observerTokenId).toBe('token-1');
@@ -54,6 +60,77 @@ test('the real projected Fly action selects visible canonical targets without gu
     ).toBeTruthy();
   } finally {
     picker?.destroy();
+    if (app) await app.destroy();
+    await table.close();
+    document.body.replaceChildren();
+    delete document.body.dataset.sessionRole;
+  }
+}, 30000);
+
+test('the assigned player selects repeated targets once and submits separate ordered attack uses', async () => {
+  const table = await createPlayerAuthorityTable({
+    characterUpdates: { classId: 'fighter', level: 20 },
+    visibleNPC: true,
+    playerCount: 2,
+  });
+  let app;
+  try {
+    const root = path.resolve(__dirname, '..', '..', '..');
+    document.body.innerHTML = new DOMParser().parseFromString(
+      readFileSync(path.join(root, 'index.html'), 'utf8'),
+      'text/html'
+    ).body.innerHTML;
+    const gameManager = createCampaignBoard(null);
+    app = await preparePlayerApplication({
+      gameManager,
+      connection: table.connection,
+      identity: { role: 'player' },
+      resources: { catalog: async () => table.catalog, close() {} },
+    });
+    await app.start();
+    const token = gameManager.placedTokens.find(({ id }) => id === 'token-1');
+    const target = gameManager.placedTokens.find(({ id }) => id === 'token-2');
+    app.input.ownedToken(token).attackRolls = [
+      { sequence: 'previous-roll', label: 'Unarmed strike', targetId: 'token-3', result: 'hit' },
+    ];
+    const previewFacing = jest.spyOn(gameManager.token3DAdapter, 'previewCombatFacing');
+    const picker = app.input.targeting;
+    const send = jest.spyOn(app.input.commands, 'send').mockResolvedValue({
+      outcome: 'applied',
+      receipt: { visualDeferred: true },
+    });
+    const context = {
+      token,
+      characterId: token.characterSheetId,
+      gameManager,
+      services: { playerGameplay: app.input },
+      rollStatus: document.createElement('p'),
+      render: jest.fn(),
+      _run: jest.fn(),
+      _failure: jest.fn(),
+    };
+    const run = performPlayAction(context, 'attack:unarmed');
+    expect(picker.root.textContent).toContain('0 of 4 attacks selected');
+    expect(picker.root.querySelector('[data-target-token="token-1"]')).toBeNull();
+    expect(app.state.publicScene.actors.some(({ id }) => id === 'token-3')).toBe(true);
+    expect(picker.root.querySelector('[data-target-token="token-3"]')).toBeNull();
+    picker.root.querySelector('[data-target-token="token-2"]').click();
+    expect(previewFacing).toHaveBeenLastCalledWith(token, target, null);
+    picker.root.querySelector('[data-target-token="token-2"]').click();
+    expect(send).not.toHaveBeenCalled();
+    picker.root.querySelector('[data-target-action="confirm"]').click();
+    await run;
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const [kind, actor, payload] of send.mock.calls) {
+      expect([kind, actor]).toEqual(['action.use', 'token-1']);
+      expect(payload).toMatchObject({
+        actionId: 'attack:unarmed',
+        targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
+        queueAttack: true,
+      });
+    }
+    expect(context._failure).not.toHaveBeenCalled();
+  } finally {
     if (app) await app.destroy();
     await table.close();
     document.body.replaceChildren();
@@ -151,7 +228,7 @@ test('the native player area picker converts an authorized map-local destination
   }
 }, 30000);
 
-test('a player can select a host-visible connected-room target without receiving its map', async () => {
+test('a player can choose a marker-only connected-room target from the list but not the map', async () => {
   const table = await createPlayerAuthorityTable({
     characterUpdates: { classId: 'wizard', level: 5 },
     spells: ['spell:fly'],
@@ -183,8 +260,8 @@ test('a player can select a host-visible connected-room target without receiving
     document.body.append(canvas);
     gameManager.threeSceneManager.canvas = canvas;
     gameManager.pickingService = {
-      pickLogicalTargetSync: jest.fn(() => 'connected-target'),
-      pickGroundSync: jest.fn(),
+      pickLogicalTargetSync: jest.fn(() => null),
+      pickGroundSync: jest.fn(() => ({ grid: { gx: 5, gy: 1 }, world: { x: 5.5, y: 0, z: 1.5 } })),
     };
     const own = gameManager.placedTokens.find(({ id }) => id === 'token-1');
     const action = state.gameplay.ownedTokens[0].availableActions.find(
@@ -213,9 +290,11 @@ test('a player can select a host-visible connected-room target without receiving
     });
     canvas.dispatchEvent(mouseDown);
     expect(mouseDown.defaultPrevented).toBe(true);
+    expect(picker.active.targets).toEqual([]);
+    document.querySelector('[data-target-token="connected-target"]').click();
     document.querySelector('[data-target-action="confirm"]').click();
     expect((await choosing).targeting.targets).toEqual([{ tokenId: 'connected-target', count: 1 }]);
-    expect(gameManager.pickingService.pickGroundSync).not.toHaveBeenCalled();
+    expect(gameManager.pickingService.pickGroundSync).toHaveBeenCalledTimes(1);
     expect(gameManager.placedTokens.some(({ id }) => id === 'connected-target')).toBe(false);
     state.publicScene.glimpses = [];
     const cancelled = picker.choose(own, action, { slotLevel: 3 });

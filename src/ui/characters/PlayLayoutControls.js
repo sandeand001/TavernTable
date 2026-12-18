@@ -10,6 +10,8 @@ const USE_ACTIONS = new Set([
   'combat-end',
   'use-undo',
   'attack-finish',
+  'attack-series-finish',
+  'attack-damage',
   'movement-adjust',
   'economy-adjust',
 ]);

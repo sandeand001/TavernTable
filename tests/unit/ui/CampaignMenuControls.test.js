@@ -7,7 +7,7 @@ import { ErrorHandler } from '../../../src/utils/error/ErrorHandler.js';
 jest.mock('../../../src/ui/campaigns/CampaignMapControls.js', () =>
   jest.fn().mockImplementation(() => {
     const root = globalThis.document.createElement('details');
-    root.innerHTML = '<summary>Locations, areas &amp; focus</summary>';
+    root.innerHTML = '<summary>DM menu</summary>';
     const legend = globalThis.document.createElement('details');
     return { root, legend };
   })
@@ -90,7 +90,7 @@ test('Settings contains campaign/session options while the floating region conta
 
   const floating = document.querySelector('.campaign-tools');
   expect(floating.getAttribute('aria-label')).toBe('DM map controls');
-  expect(floating.textContent).toBe('Locations, areas & focus');
+  expect(floating.textContent).toBe('DM menu');
   expect([...floating.children]).toEqual([
     CampaignMapControls.mock.results[0].value.root,
     CampaignMapControls.mock.results[0].value.legend,
@@ -98,7 +98,7 @@ test('Settings contains campaign/session options while the floating region conta
   expect(floating.querySelector('output')).toBeNull();
 });
 
-test.each(['player', 'unknown'])('%s does not receive floating Maps & focus controls', (role) => {
+test.each(['player', 'unknown'])('%s does not receive the floating DM menu', (role) => {
   services.workspace.store.identity.role = role;
   mountCampaignControls(gm, services);
   expect(CampaignMapControls).not.toHaveBeenCalled();

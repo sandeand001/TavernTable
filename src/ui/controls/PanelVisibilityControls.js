@@ -1,24 +1,27 @@
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 
 export function attachPanelToggles() {
-  for (const panel of document.querySelectorAll('[data-collapsible-panel]')) {
-    const button = panel.querySelector('[data-panel-toggle]');
-    if (button.dataset.boundPanelToggle) continue;
-    let collapsed = false;
-    try {
-      collapsed = localStorage.getItem(`taverntable.panels.${panel.id}.collapsed`) === 'true';
-    } catch (error) {
-      GameErrors.input(error, {
-        component: 'PanelVisibilityControls',
-        operation: 'restorePreference',
-      });
-    }
-    setPanelCollapsed(panel, collapsed, { persist: false });
-    button.addEventListener('click', () =>
-      setPanelCollapsed(panel, panel.dataset.collapsed !== 'true')
-    );
-    button.dataset.boundPanelToggle = 'true';
+  for (const panel of document.querySelectorAll('[data-collapsible-panel]'))
+    attachPanelToggle(panel);
+}
+
+export function attachPanelToggle(panel) {
+  const button = panel.querySelector('[data-panel-toggle]');
+  if (button.dataset.boundPanelToggle) return;
+  let collapsed = false;
+  try {
+    collapsed = localStorage.getItem(`taverntable.panels.${panel.id}.collapsed`) === 'true';
+  } catch (error) {
+    GameErrors.input(error, {
+      component: 'PanelVisibilityControls',
+      operation: 'restorePreference',
+    });
   }
+  setPanelCollapsed(panel, collapsed, { persist: false });
+  button.addEventListener('click', () =>
+    setPanelCollapsed(panel, panel.dataset.collapsed !== 'true')
+  );
+  button.dataset.boundPanelToggle = 'true';
 }
 
 export function setPanelCollapsed(panel, collapsed, { persist = true } = {}) {

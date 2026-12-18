@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-2-quaternius/contents/Source/Unreal-Godot/UAL2.glb",
+  "sourceSha256": "ad3ae049c7d3d4846133b59dba6218fdabebe05d3aec646caef6665f6c540684",
+  "output": "assets/animated-sprites/UAL2-Blocks.glb",
+  "bytes": 381528,
+  "sha256": "8b090e4e53f402b4bad7f979f57a37410448963c87524574cc4f445cb4cd3284",
+  "clips": [
+    {
+      "name": "Shield_OneShot",
+      "sources": [
+        "Shield_OneShot"
+      ],
+      "sourceDurations": [
+        0.8333333134651184
+      ],
+      "duration": 0.8333333134651184
+    },
+    {
+      "name": "Sword_Block",
+      "sources": [
+        "Sword_Block"
+      ],
+      "sourceDurations": [
+        1.2333333492279053
+      ],
+      "duration": 1.2333333492279053
+    }
+  ]
+}

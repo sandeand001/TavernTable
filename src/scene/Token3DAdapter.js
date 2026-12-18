@@ -13,10 +13,12 @@ import { installFurnitureDestinationMethods } from './token-adapter/FurnitureDes
 import { installFurnitureTransitionMethods } from './token-adapter/FurnitureTransitions.js';
 import { installTraversalMotionMethods } from './token-adapter/movement/TraversalMotion.js';
 import { installSelectionMethods } from './token-adapter/SelectionEffects.js';
+import { installTurnIndicatorMethods } from './token-adapter/TurnIndicator.js';
 import { installMeshFactoryMethods } from './token-adapter/MeshFactory.js';
 import { installWeaponVisualMethods } from './token-adapter/WeaponVisuals.js';
 import { installMeleeContactMethods } from './token-adapter/MeleeContact.js';
 import { installCombatStanceMethods } from './token-adapter/CombatStances.js';
+import { hitMaterial, pickVisibleTokenHit } from './picking/VisibleHits.js';
 
 import { installClimbMethods } from './token-adapter/movement/ClimbPhases.js';
 import { installWallMovementMethods } from './token-adapter/movement/WallMovement.js';
@@ -90,6 +92,10 @@ export class Token3DAdapter {
     this._tacticalTokenFailures = new WeakSet();
     this._tacticalView = false;
     this._tacticalViewSynced = false;
+    this._turnTokenId = null;
+    this._turnRing = null;
+    this._turnRingOwner = null;
+    this._turnRingPromise = null;
   }
 
   // ── Pathing & Debug Logging (installed via PathingLogger mixin) ──────────
@@ -188,6 +194,14 @@ export class Token3DAdapter {
                   tokenId: selected.id,
                 });
               }
+            }
+            try {
+              this._syncTurnIndicator(delta);
+            } catch (error) {
+              GameErrors.rendering(error, {
+                component: 'Token3DAdapter',
+                operation: 'syncTurnIndicator',
+              });
             }
           }
 
@@ -814,58 +828,34 @@ export class Token3DAdapter {
     delete tokenEntry.__threeMeshPromise;
   }
 
-  pickTokenByRay(raycaster, { precise = false } = {}) {
-    try {
-      if (!raycaster) return null;
-      const gm = this.gameManager;
-      const tokens = gm?.placedTokens || [];
-      if (!tokens.length) return null;
-      const scratch = this._raycastScratch || (this._raycastScratch = []);
-      let closest = null;
-      let minDistance = Infinity;
-
-      for (const tokenEntry of tokens) {
-        const mesh = this.getTokenVisual(tokenEntry);
-        if (!mesh || mesh.visible === false) {
-          continue;
+  pickTokenByRay(raycaster) {
+    if (!raycaster) return null;
+    const scratch = (this._raycastScratch ??= []);
+    const scene = this.gameManager?.threeSceneManager?.scene;
+    let closest = null;
+    let closestObject;
+    for (const token of this.gameManager?.placedTokens || []) {
+      const mesh = this.getTokenVisual(token);
+      if (!mesh) continue;
+      const hit = pickVisibleTokenHit(raycaster, mesh, scratch, scene);
+      if (!hit) continue;
+      const tactical = mesh.userData.__ttTacticalToken === true;
+      const overlaysBoard = tactical && !hitMaterial(hit).depthTest;
+      if (closest) {
+        if (closest.overlaysBoard && !overlaysBoard) continue;
+        if (overlaysBoard === closest.overlaysBoard) {
+          // Depthless portrait tokens are painted in render order, then by depth.
+          const order =
+            (overlaysBoard && hit.object.renderOrder - closestObject.renderOrder) ||
+            closest.distance - hit.distance ||
+            (tactical && hit.object.id - closestObject.id);
+          if (order <= 0) continue;
         }
-        scratch.length = 0;
-        let intersections = null;
-        try {
-          intersections = raycaster.intersectObject(mesh, true, scratch);
-        } catch (_) {
-          intersections = scratch;
-        }
-        if (!intersections || !intersections.length) {
-          continue;
-        }
-        const hit =
-          precise || this.isWallAttached(tokenEntry)
-            ? intersections.find(
-                (entry) =>
-                  entry.object !== mesh.userData?.__ttSelectionCollider &&
-                  entry.object !== tokenEntry.__ttSelectionIndicator
-              )
-            : intersections[0];
-        if (!hit) continue;
-        const distance = typeof hit?.distance === 'number' ? hit.distance : Infinity;
-        if (distance >= minDistance) {
-          continue;
-        }
-        const point = hit?.point;
-        closest = {
-          token: tokenEntry,
-          distance,
-          point: point && typeof point.clone === 'function' ? point.clone() : point || null,
-        };
-        minDistance = distance;
       }
-
-      scratch.length = 0;
-      return closest;
-    } catch (_) {
-      return null;
+      closest = { token, distance: hit.distance, point: hit.point, overlaysBoard };
+      closestObject = hit.object;
     }
+    return closest;
   }
 
   _applyTint(mesh, colorHex) {
@@ -918,6 +908,7 @@ installFurnitureDestinationMethods(Token3DAdapter.prototype);
 installFurnitureTransitionMethods(Token3DAdapter.prototype);
 installTraversalMotionMethods(Token3DAdapter.prototype);
 installSelectionMethods(Token3DAdapter.prototype);
+installTurnIndicatorMethods(Token3DAdapter.prototype);
 installMeshFactoryMethods(Token3DAdapter.prototype);
 installWeaponVisualMethods(Token3DAdapter.prototype);
 installMeleeContactMethods(Token3DAdapter.prototype);

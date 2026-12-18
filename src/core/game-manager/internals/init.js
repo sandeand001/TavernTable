@@ -198,14 +198,7 @@ export async function enableHybridRender(gm) {
                   evt.clientY,
                   targetEl
                 );
-                let hoverToken = ground?.token || null;
-                if (!hoverToken && !ground?.surface && ground?.grid) {
-                  const gx = Math.round(ground.grid.gx);
-                  const gy = Math.round(ground.grid.gy);
-                  if (Number.isFinite(gx) && Number.isFinite(gy) && gm.findExistingTokenAt) {
-                    hoverToken = gm.findExistingTokenAt(gx, gy) || null;
-                  }
-                }
+                const hoverToken = ground?.token || null;
                 gm.token3DAdapter.setHoverToken(hoverToken);
                 try {
                   const t1 =

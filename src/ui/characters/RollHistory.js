@@ -135,6 +135,7 @@ export default class RollHistory {
           .map((roll, index) => {
             const key = `${entry.sequence}:${index}`;
             const results = followups.get(key) || [];
+            if (!results.length && entry.attackSeries) return '';
             const pending = this.pending.has(`${entry.characterId}:${key}`);
             return `<div data-sheet-key="followup:${key}">${
               results.length

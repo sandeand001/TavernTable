@@ -297,7 +297,7 @@ describe('Actual-FBX wall-climb continuity', () => {
     const ring = token.__ttSelectionIndicator;
     const bodyBounds = new three.Box3();
     mesh.traverseVisible((child) => {
-      if (child.isMesh && child !== ring && child !== mesh.userData.__ttSelectionCollider)
+      if (child.isMesh && child !== ring)
         bodyBounds.union(new three.Box3().setFromObject(child, true));
     });
     const expected = bodyBounds.getCenter(new three.Vector3());

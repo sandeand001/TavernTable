@@ -4,7 +4,7 @@ import PlayerCommandAdapter from './PlayerCommandAdapter.js';
 import PlayerInputController from './PlayerInputController.js';
 import PlayerControls from './PlayerControls.js';
 import CloudCacheControls from './CloudCacheControls.js';
-import { connectCharacterServices } from '../characters/characterServices.js';
+import { connectCharacterServices, notifyCombatChanged } from '../characters/characterServices.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import {
   validateLivePlayerPresentation,
@@ -14,9 +14,11 @@ import { isCloudWorldCommandReceipt } from '../../campaigns/CloudProtocol.js';
 import AuthoritativeDiceReplay from '../../systems/dice/AuthoritativeDiceReplay.js';
 import CampaignTraversalPopup from '../campaigns/CampaignTraversalPopup.js';
 import { samePlacement } from '../../scene/token-adapter/SavedPlacements.js';
+import { playAttackVisuals } from '../../scene/token-adapter/AttackCombination.js';
 import { getCharacterDefinition } from '../../config/CharacterCatalog.js';
 import { readDice3DPreference, dicePreferenceParticipant } from '../../config/DicePreferences.js';
 import DefencePrompt from '../characters/DefencePrompt.js';
+import PlayerTurnTracker from '../combat/PlayerTurnTracker.js';
 
 const samePresentedPlacement = (left, right) =>
   samePlacement(left, right) &&
@@ -99,11 +101,7 @@ export default class PlayerGameApplication {
       onChanged: (commands) => {
         if (this.destroyed || this.accessEnded) return;
         this.controls?.updateCommandState(commands);
-        window.dispatchEvent(
-          new CustomEvent('taverntable:combatChanged', {
-            detail: { gameManager },
-          })
-        );
+        notifyCombatChanged(gameManager);
       },
     });
     this.input = new PlayerInputController({
@@ -144,6 +142,11 @@ export default class PlayerGameApplication {
       onDoor: (id, open) => this.changeDoor(id, open),
       onPassage: (id, point) => this.traversalPopup?.open(id, point),
     });
+    this.turnTracker = new PlayerTurnTracker({
+      openSheet: (id) => void this.showSheet(id).catch((error) => this.fail(error)),
+      showTurn: (tokenId) => void this.gameManager.token3DAdapter?.setTurnIndicator?.(tokenId),
+    }).attach();
+    this.turnTracker.update(initialState);
     this.defencePrompt = new DefencePrompt({
       getRequest: () =>
         this.destroyed || this.accessEnded
@@ -427,6 +430,8 @@ export default class PlayerGameApplication {
     if (artwork) this._applyArtwork(artwork, { defer: false });
     this._updateCommandReadiness();
     this.controls.update(state, { placementGrantId: this.placementGrantId });
+    this.turnTracker.update(state);
+    notifyCombatChanged(this.gameManager);
     this.defencePrompt?.refresh();
     if (this.traversalPopup && previous.observerTokenId !== state.observerTokenId) {
       this.traversalPopup.dispose();
@@ -455,13 +460,11 @@ export default class PlayerGameApplication {
           )
         );
         if (ownIndex >= 0) result.movementPresentation = movementResults[ownIndex];
-        for (const entry of result.sharedVisuals || []) {
-          if (this.destroyed || this.accessEnded || version !== this.selectionVersion) break;
-          await this.gameManager.token3DAdapter.playApprovedVisual(
-            this.gameManager.placedTokens.find((token) => token.id === entry.tokenId),
-            entry
-          );
-        }
+        await playAttackVisuals(this.gameManager, result.sharedVisuals ?? [], (entry, flow) =>
+          this.destroyed || this.accessEnded || version !== this.selectionVersion
+            ? { completed: false, reason: 'presentation-replaced' }
+            : this._playSharedVisual(entry, flow)
+        );
         for (const entry of result.sharedDice || []) {
           if (this.destroyed || this.accessEnded || version !== this.selectionVersion) break;
           if (entry.commandId === this.commands.lastRequest?.command.commandId) continue;
@@ -530,11 +533,12 @@ export default class PlayerGameApplication {
         }
       : null;
     const visualTokenId = receipt.receipt.attackResponse?.tokenId ?? command.tokenId;
-    const visual =
-      receipt.receipt.attackResponse?.visual ??
-      (receipt.receipt.kind === 'emote'
-        ? { actionId: receipt.receipt.actionId, animationKey: receipt.receipt.animationKey }
-        : receipt.receipt.visual);
+    const visual = receipt.receipt.visualDeferred
+      ? null
+      : (receipt.receipt.attackResponse?.visual ??
+        (receipt.receipt.kind === 'emote'
+          ? { actionId: receipt.receipt.actionId, animationKey: receipt.receipt.animationKey }
+          : receipt.receipt.visual));
     const alreadyRenderedVisual =
       this.connection.kind === 'cloud-player' &&
       visual &&
@@ -550,6 +554,21 @@ export default class PlayerGameApplication {
         value: result.presentation,
         configurable: true,
       });
+    if (receipt.receipt.attackVisuals) {
+      if (animate) {
+        await result.presentation;
+        const shared = new Set((result.sharedVisuals ?? []).map(({ commandId }) => commandId));
+        await playAttackVisuals(
+          this.gameManager,
+          receipt.receipt.attackVisuals.filter(({ commandId }) => !shared.has(commandId)),
+          (entry, flow) =>
+            this.destroyed || this.accessEnded || this.observerId !== command.observerTokenId
+              ? { completed: false, reason: 'presentation-replaced' }
+              : this._playSharedVisual(entry, flow)
+        );
+      }
+      return result;
+    }
     if (receipt.receipt.rerollRequired && !receipt.receipt.roll) {
       this.controls.status.textContent = 'The falling-damage die was cocked. Try the fall again.';
       return result;
@@ -632,6 +651,33 @@ export default class PlayerGameApplication {
     return result;
   }
 
+  async _playSharedVisual(entry, flow) {
+    try {
+      const presented = await this.gameManager.token3DAdapter.playApprovedVisual(
+        this.gameManager.placedTokens.find(({ id }) => id === entry.tokenId),
+        entry,
+        ...(flow && Object.keys(flow).length ? [flow] : [])
+      );
+      if (
+        entry.attackSeries &&
+        presented?.completed === false &&
+        presented.reason !== 'duplicate-presentation'
+      )
+        this.controls.status.textContent =
+          'An attack animation was interrupted. The recorded result still applies.';
+      return presented;
+    } catch (error) {
+      if (!entry.attackSeries) throw error;
+      this.controls.status.textContent = `An attack was saved, but its animation failed: ${error.message}`;
+      GameErrors.rendering(error, {
+        component: 'PlayerGameApplication',
+        operation: 'attackSeriesVisual',
+        tokenId: entry.tokenId,
+      });
+      return { completed: false, reason: 'presentation-failed' };
+    }
+  }
+
   async _presentReceiptRoll(receipt, command) {
     if (
       this.destroyed ||
@@ -711,6 +757,7 @@ export default class PlayerGameApplication {
     this.state = next;
     this.sheets.refresh(next);
     this.controls.update(next, { placementGrantId: this.placementGrantId });
+    this.turnTracker.update(next);
     this.defencePrompt?.refresh();
     if (!animate) return { applied: true };
     this.presentationRevision = acknowledgement.applied.sceneRevision;
@@ -1136,6 +1183,7 @@ export default class PlayerGameApplication {
     if (error.status === 401 || endAccess) {
       this.accessEnded = true;
       this.defencePrompt?.dispose();
+      this.turnTracker.update(null);
       this.unsubscribe?.();
       closing = this.connection.close();
       this.sheets.destroy();
@@ -1187,6 +1235,7 @@ export default class PlayerGameApplication {
     if (this.destroyed) return;
     this.destroyed = true;
     this.defencePrompt?.dispose();
+    this.turnTracker.dispose();
     this.traversalPopup?.dispose();
     this.pendingArtwork = null;
     this.refreshQueued = false;

@@ -711,7 +711,7 @@ export default class PublicPlayerRuntime {
             })
           );
           marker.position.set(actor.world.x, actor.world.y + tile * 0.08, actor.world.z);
-          marker.userData.logicalTargetId = actor.id;
+          marker.raycast = () => {};
           marker.renderOrder = 10;
           group.add(marker);
           const canvas = document.createElement('canvas');

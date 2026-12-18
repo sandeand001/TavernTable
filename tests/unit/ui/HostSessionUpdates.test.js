@@ -887,3 +887,80 @@ test('a canonical resource update arriving during a DM draft stays paused withou
     close();
   }
 });
+
+async function initiativeRace(localValue, remoteValue, remoteTokenId) {
+  const fixed = await fixture({ extraActor: true });
+  const { store, campaign, library, gm, autosave } = fixed;
+  const combat = gm.characterServices.combat;
+  combat.startCombat([...gm.placedTokens]);
+  await autosave.flush();
+  const before = await store.readCharacters(campaign.id);
+  const canonical = decodeScene(before.scene, { ruleset: library.ruleset, library });
+  canonical.combat.tracker.entries = [
+    { tokenId: remoteTokenId, initiative: remoteValue, modifier: 0 },
+    ...canonical.combat.tracker.entries.filter(({ tokenId }) => tokenId !== remoteTokenId),
+  ];
+  await store.commitScene(campaign.id, {
+    ruleset: library.ruleset,
+    revision: before.sceneRevision,
+    charactersRevision: before.revision,
+    scene: encodeScene(canonical, { ruleset: library.ruleset, library }),
+  });
+  combat.setInitiative(gm.placedTokens[1], localValue);
+  fixed.notice({
+    type: 'campaign',
+    campaignId: campaign.id,
+    actorId: 'player',
+    kind: 'playerCommand',
+  });
+  for (
+    let check = 0;
+    check < 100 && !fixed.parent.textContent.match(/up to date|conflict|paused/i);
+    check++
+  )
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  return fixed;
+}
+
+test('a local DM initiative value rebases over a simultaneous player initiative roll', async () => {
+  const { store, campaign, library, gm, autosave, parent, close } = await initiativeRace(
+    12,
+    15,
+    'token-1'
+  );
+  try {
+    expect(parent.textContent).not.toMatch(/conflict|paused|reopen/i);
+    expect(
+      gm.characterServices.combat
+        .turnOrderStatus()
+        .entries.map(({ token, initiative }) => [token.id, initiative])
+    ).toEqual([
+      ['token-1', 15],
+      ['token-2', 12],
+    ]);
+    await autosave.flush();
+    const saved = decodeScene((await store.readScene(campaign.id)).scene, {
+      ruleset: library.ruleset,
+      library,
+    });
+    expect(saved.combat.tracker).toMatchObject({
+      phase: 'initiative',
+      entries: [
+        { tokenId: 'token-1', initiative: 15 },
+        { tokenId: 'token-2', initiative: 12 },
+      ],
+    });
+  } finally {
+    close();
+  }
+});
+
+test('competing initiative values for the same creature still pause for explicit resolution', async () => {
+  const { autosave, parent, close } = await initiativeRace(12, 15, 'token-2');
+  try {
+    expect(parent.textContent).toMatch(/conflict|paused/i);
+    expect(autosave.sharedConflict).toBeTruthy();
+  } finally {
+    close();
+  }
+});

@@ -19,12 +19,24 @@ import { movementSpeed, movementSpeeds } from '../../rules/flight.js';
 import { getTokenMovementBudgetMode } from '../creatures/TokenMovement.js';
 import { sameJsonValue } from '../../utils/JsonValue.js';
 import { sizeEffectMultiplier } from '../../rules/targeting/size.js';
-import { combatVisualForUse, supportsMeleeContact } from './combat/ActionVisuals.js';
+import { combatVisualForUse, supportsPairedAttack } from './combat/ActionVisuals.js';
 import {
   defenceArmorBonus,
   effectiveArmorClass,
   resolveMeleeAttack,
 } from './combat/AttackResolution.js';
+import {
+  attackDamagePart,
+  attackDamageWasRolled,
+  availableAttackDamage,
+  isConfirmedHit,
+  MAX_QUEUED_ATTACKS,
+  newAttackSeriesMarker,
+  queuedAttacks,
+  releasedAttacks,
+  turnAttacks,
+} from './combat/AttackSeries.js';
+import { hitDamageView, isManualBonusDamage } from './combat/HitDamage.js';
 import {
   cancelBladeDefenceFor,
   defensiveActions,
@@ -38,6 +50,21 @@ import {
   syncTargetingEffects,
   effectMoveAction,
 } from './combat/targetingEffects.js';
+import {
+  addToTurnOrder,
+  beginTurnOrder,
+  canTakeTurn,
+  createTurnOrder,
+  INITIATIVE_LIMIT,
+  initiativeRoll,
+  isAwaitingInitiative,
+  moveTiedEntry,
+  nextCombatant,
+  readyToBegin,
+  removeFromTurnOrder,
+  setTurnOrderInitiative,
+  turnOrderAfterStart,
+} from './combat/TurnOrder.js';
 
 const EPSILON = 1e-7;
 
@@ -103,6 +130,8 @@ export default class CombatSession {
     this.committing = null;
     this.effects = [];
     this.targeting = null;
+    this.tracker = null;
+    this.trackerNotice = null;
   }
 
   get pending() {
@@ -187,7 +216,7 @@ export default class CombatSession {
     if (this.pending || this.committing || this.moves.size)
       throw new Error('Finish pending work before restoring combat');
     const restored = restoreCombat(data, tokens, this.library);
-    Object.assign(this, restored);
+    Object.assign(this, restored, { trackerNotice: null });
     this._publish();
   }
 
@@ -197,6 +226,12 @@ export default class CombatSession {
   }
 
   startTurn(token) {
+    if (this.tracker?.phase === 'initiative')
+      throw new Error('Finish rolling initiative before starting a turn');
+    return this._startTurn(token);
+  }
+
+  _startTurn(token, advance = null) {
     this._character(token);
     this._assertSettled();
     if (this.isMoving(token)) throw new Error('Finish movement before starting this turn');
@@ -205,6 +240,10 @@ export default class CombatSession {
       session.active = true;
       session.activeToken = token;
       session.turn++;
+      if (session.tracker) {
+        session.tracker = turnOrderAfterStart(session.tracker, token, advance);
+        session.trackerNotice = null;
+      }
       for (const previous of session.states.values()) {
         previous.customTurnUses = Object.fromEntries(
           Object.entries(previous.customTurnUses).filter(([id]) => id.startsWith('npc:'))
@@ -235,8 +274,14 @@ export default class CombatSession {
   endTurn() {
     if (!this.activeToken) throw new Error('No turn is active');
     this._assertSettled();
+    return this._continueTurnOrder(this._endActiveTurn());
+  }
+
+  _endActiveTurn() {
     return this._advanceTurn(this.activeToken, 'end', this.turn, (session) => {
+      const released = session._releaseAttackSeries(session.activeToken);
       session.activeToken = null;
+      return released;
     });
   }
 
@@ -252,8 +297,9 @@ export default class CombatSession {
         this.library.get(effect.characterId).concentration === effect.concentrationSpellId
     );
     const apply = (_, session = this) => {
-      advance(session);
+      const result = advance(session);
       advanceTargetingEffects(session, token, phase);
+      return result;
     };
     const npcTurnReset =
       phase === 'start' &&
@@ -263,9 +309,9 @@ export default class CombatSession {
           (entry) => entry.reset === 'turn' && entry.id.startsWith('npc:') && entry.used > 0
         );
     if (!expiredConcentration && !npcTurnReset) {
-      apply();
+      const result = apply();
       this._publish();
-      return;
+      return result;
     }
     const ticket = Object.freeze({
       token,
@@ -291,10 +337,193 @@ export default class CombatSession {
 
   endCombat() {
     this._assertSettled();
+    const released = this._releaseAttackSeries(this.activeToken);
     this.active = false;
     this.activeToken = null;
+    this.tracker = null;
+    this.trackerNotice = null;
     this.states.clear();
     this._publish();
+    return released;
+  }
+
+  // -- Initiative turn order --
+  startCombat(tokens) {
+    this._assertSettled();
+    if (this.tracker) throw new Error('This combat already has a turn order');
+    if (this.activeToken) throw new Error('End the current turn before setting up a turn order');
+    for (const token of tokens) this._character(token);
+    this.tracker = createTurnOrder(tokens);
+    this.active = true;
+    this.trackerNotice = null;
+    this._publish();
+  }
+
+  addCombatants(tokens) {
+    const tracker = this._turnOrder();
+    for (const token of tokens) this._character(token);
+    this.tracker = addToTurnOrder(tracker, tokens);
+    this._publish();
+  }
+
+  removeCombatant(token) {
+    const tracker = this._turnOrder();
+    if (this.activeToken === token)
+      throw new Error("End this creature's turn before removing it from the turn order");
+    this.tracker = removeFromTurnOrder(tracker, token);
+    this._publish();
+  }
+
+  setInitiative(token, initiative) {
+    const tracker = this._turnOrder();
+    this.tracker = setTurnOrderInitiative(
+      tracker,
+      token,
+      initiative,
+      this.initiativeRequest(token).modifier
+    );
+    this._publish();
+  }
+
+  moveTiedCombatant(token, direction) {
+    this.tracker = moveTiedEntry(this._turnOrder(), token, direction);
+    this._publish();
+  }
+
+  initiativeRequest(token) {
+    return initiativeRoll(this.library, this._character(token).id);
+  }
+
+  isAwaitingInitiative(token) {
+    return isAwaitingInitiative(this.tracker, token);
+  }
+
+  recordInitiative(scope, roll) {
+    const entry = this._appendRoll(scope, roll);
+    const total = roll.rollResult?.total;
+    const applied =
+      isAwaitingInitiative(this.tracker, scope.token) &&
+      Number.isSafeInteger(total) &&
+      Math.abs(total) <= INITIATIVE_LIMIT;
+    if (applied)
+      this.tracker = setTurnOrderInitiative(
+        this.tracker,
+        scope.token,
+        total,
+        this.initiativeRequest(scope.token).modifier
+      );
+    this._publish();
+    return { ...entry, initiativeApplied: applied };
+  }
+
+  beginTurns() {
+    if (!readyToBegin(this.tracker)) return null;
+    this._assertSettled();
+    this.tracker = beginTurnOrder(this.tracker);
+    return this._continueTurnOrder(null);
+  }
+
+  nextTurn() {
+    const tracker = this._turnOrder();
+    if (tracker.phase === 'initiative') {
+      if (!readyToBegin(tracker))
+        throw new Error('Every combatant needs an initiative value before turns begin');
+      return this.beginTurns();
+    }
+    if (this.activeToken) return this.endTurn();
+    const next = nextCombatant(tracker, (token) => this._canTakeTurn(token));
+    if (!next) throw new Error('No combatant in the turn order can take a turn');
+    return this._startTurn(next.token, next);
+  }
+
+  jumpToTurn(token) {
+    if (this._turnOrder().phase !== 'turns')
+      throw new Error('Finish rolling initiative before starting a turn');
+    if (this.activeToken === token) throw new Error('This creature is already taking its turn');
+    this._character(token);
+    if (!this.activeToken) return this._startTurn(token);
+    if (queuedAttacks(this, this.activeToken).length)
+      throw new Error("Play or finish the active creature's queued attacks first");
+    this._assertSettled();
+    const ended = this._endActiveTurn();
+    return typeof ended?.then === 'function'
+      ? ended.then(() => this._startTurn(token))
+      : this._startTurn(token);
+  }
+
+  turnOrderStatus() {
+    const tracker = this.tracker;
+    if (!tracker) return null;
+    const characters = new Map(
+      tracker.entries.map(({ token }) => [token, this._trackedCharacter(token)])
+    );
+    const canAct = (token) => canTakeTurn(characters.get(token));
+    const next = tracker.phase === 'turns' ? nextCombatant(tracker, canAct) : null;
+    return {
+      phase: tracker.phase,
+      round: tracker.round,
+      ready: readyToBegin(tracker),
+      notice: this.trackerNotice,
+      next: next?.token ?? null,
+      entries: tracker.entries.map(({ token, initiative, modifier }) => ({
+        token,
+        initiative,
+        modifier,
+        current: this.activeToken === token,
+        skipped: initiative !== null && !canAct(token),
+        downed: characters.get(token)?.hp.current === 0,
+      })),
+    };
+  }
+
+  _continueTurnOrder(result) {
+    if (this.tracker?.phase !== 'turns') return result;
+    const advance = (value) => {
+      const next = nextCombatant(this.tracker, (token) => this._canTakeTurn(token));
+      if (!next)
+        return this._noteTurnOrder(
+          new Error('No combatant in the turn order can take a turn'),
+          value
+        );
+      let started;
+      try {
+        started = this._startTurn(next.token, next);
+      } catch (error) {
+        return this._noteTurnOrder(error, value);
+      }
+      return typeof started?.then === 'function'
+        ? started.then(
+            () => value,
+            (error) => this._noteTurnOrder(error, value)
+          )
+        : value;
+    };
+    return typeof result?.then === 'function' ? result.then(advance) : advance(result);
+  }
+
+  _noteTurnOrder(error, value) {
+    this.trackerNotice = `The next turn did not start: ${error.message}`;
+    GameErrors.gameState(error, { component: 'CombatSession', operation: 'advanceTurnOrder' });
+    this._publish();
+    return value;
+  }
+
+  _turnOrder() {
+    if (!this.tracker) throw new Error('Start combat with a turn order first');
+    return this.tracker;
+  }
+
+  _canTakeTurn(token) {
+    return canTakeTurn(this._trackedCharacter(token));
+  }
+
+  _trackedCharacter(token) {
+    if (!this.hasToken(token) || !token.characterSheetId) return null;
+    try {
+      return this.library.get(token.characterSheetId);
+    } catch {
+      return null;
+    }
   }
 
   status(token, travelMode = getTokenMovementBudgetMode(token), characterSnapshot = null) {
@@ -314,6 +543,7 @@ export default class CombatSession {
       bonusActions: state.bonusActions,
       reactions: state.reactions,
       attacksRemaining: state.attacksRemaining,
+      queuedAttacks: queuedAttacks(this, token).length,
       attacksAvailable:
         isTurn && !this.library.rules.cannotTakeActions(character)
           ? state.attacksRemaining +
@@ -381,6 +611,75 @@ export default class CombatSession {
     };
   }
 
+  attackDamage(token) {
+    return availableAttackDamage(this, token);
+  }
+
+  attackRolls(token, visibleTargets = null) {
+    const visible = (id) => !visibleTargets || visibleTargets.has(id);
+    return turnAttacks(this, token).map((entry) => {
+      const targets = entry.targetingSelection?.targets ?? [];
+      const first = targets[0];
+      const separate = entry.targetRolls?.length > 0;
+      const rolls = (
+        separate
+          ? entry.targetRolls
+          : [{ tokenId: first?.tokenId, text: entry.rollText, summary: entry.rollResult }]
+      ).map(({ tokenId, text, summary }) => {
+        const showTarget = separate
+          ? visible(tokenId)
+          : targets.every(({ tokenId }) => visible(tokenId));
+        const name =
+          targets.length > 1 &&
+          showTarget &&
+          targets.find((target) => target.tokenId === tokenId)?.name;
+        const breakdown = summary?.breakdown ?? (showTarget ? text : '');
+        return {
+          ...(summary ? { total: summary.total } : {}),
+          breakdown: (name && breakdown ? `${name}: ${breakdown}` : breakdown).slice(0, 10000),
+        };
+      });
+      const result = entry.defenceCancelled ? null : entry.visual?.resolution?.result;
+      return {
+        sequence: entry.sequence,
+        label: (targets.length === 1 && first.name && visible(first.tokenId)
+          ? `${entry.label} vs ${first.name}`
+          : entry.label
+        ).slice(0, 10000),
+        rolls,
+        ...(first && visible(first.tokenId) ? { targetId: first.tokenId } : {}),
+        ...(result ? { result } : {}),
+      };
+    });
+  }
+
+  hitDamage(token) {
+    return hitDamageView(this, token);
+  }
+
+  hasHitDamage(token) {
+    return releasedAttacks(this, token).attacked.some(
+      (entry) => !entry.undone && isConfirmedHit(entry)
+    );
+  }
+
+  bonusDamageRequest(token, sequence, bonus) {
+    const hit = this.historyEntry(token, sequence);
+    if (hit.attackSeries?.tokenId !== token.id || hit.undone || !isConfirmedHit(hit))
+      throw new Error('Add extra damage only to a confirmed hit');
+    if (!isManualBonusDamage(bonus)) throw new Error('Enter an effect name and valid damage dice');
+    return { label: bonus.label.trim(), expression: bonus.expression.trim() };
+  }
+
+  attackDamageRequest(token, sequence, part) {
+    const entry = this.historyEntry(token, sequence);
+    const roll =
+      entry.attackSeries?.tokenId === token.id && !entry.undone && attackDamagePart(entry, part);
+    if (!roll || attackDamageWasRolled(this.histories.get(entry.characterId), entry, part))
+      throw new Error('No damage roll is available for this confirmed hit');
+    return roll;
+  }
+
   captureRoll(token) {
     if (this.active && this.library.isSaving)
       throw new Error('Finish saving character changes before rolling');
@@ -389,12 +688,19 @@ export default class CombatSession {
       characterId: character.id,
       characterName: character.name,
       turn: this.active ? this.turn : null,
+      token,
     });
     this.rollScopes.add(scope);
     return scope;
   }
 
   recordRoll(scope, roll) {
+    const entry = this._appendRoll(scope, roll);
+    this._publish();
+    return entry;
+  }
+
+  _appendRoll(scope, roll) {
     if (!this.rollScopes.has(scope)) throw new Error('This roll context is no longer available');
     if (
       !roll ||
@@ -407,6 +713,7 @@ export default class CombatSession {
             'rollText',
             'parentSequence',
             'parentPart',
+            'bonusDamage',
             'rollResult',
           ].includes(key)
       ) ||
@@ -414,6 +721,11 @@ export default class CombatSession {
         (key) => typeof roll[key] !== 'string' || !roll[key].length || roll[key].length > 10000
       ) ||
       (roll.parentSequence !== undefined && typeof roll.parentSequence !== 'string') ||
+      (roll.bonusDamage !== undefined &&
+        (roll.bonusDamage !== true ||
+          !roll.parentSequence ||
+          roll.parentPart !== undefined ||
+          !isManualBonusDamage({ label: roll.label, expression: roll.expression }))) ||
       (roll.parentPart !== undefined &&
         (!Number.isInteger(roll.parentPart) || roll.parentPart < 0 || !roll.parentSequence))
     ) {
@@ -428,11 +740,17 @@ export default class CombatSession {
     if (roll.parentSequence && !parent) {
       throw new Error('The original use is no longer in this character history');
     }
-    if (
-      roll.parentPart !== undefined &&
-      (parent?.type !== 'use' || parent.followups[roll.parentPart]?.expression !== roll.expression)
-    )
-      throw new Error('The original follow-up roll is no longer available');
+    if (roll.bonusDamage && (parent.undone || !isConfirmedHit(parent)))
+      throw new Error('That confirmed hit is no longer available for extra damage');
+    if (roll.parentPart !== undefined) {
+      const request = parent?.attackSeries
+        ? !parent.undone &&
+          !attackDamageWasRolled(entries, parent, roll.parentPart) &&
+          attackDamagePart(parent, roll.parentPart)
+        : parent?.type === 'use' && parent.followups[roll.parentPart];
+      if (!request || request.expression !== roll.expression)
+        throw new Error('The original follow-up roll is no longer available');
+    }
     const entry = {
       ...roll,
       characterId: scope.characterId,
@@ -446,7 +764,6 @@ export default class CombatSession {
     this.rollScopes.delete(scope);
     if (!this.histories.has(scope.characterId)) this.histories.set(scope.characterId, entries);
     entries.unshift(entry);
-    this._publish();
     return { ...entry };
   }
 
@@ -604,14 +921,17 @@ export default class CombatSession {
     rollText = '',
     rollResult = null,
     targetingSelection = null,
-    targetRolls = []
+    targetRolls = [],
+    { queueAttack = false } = {}
   ) {
     if (!this.isActionPending(ticket))
       throw new Error('This action reservation is no longer active');
     if (this.isActionCommitting(ticket)) throw new Error('This use is already being saved');
     if (this.library.isSaving)
       return this.persistenceRequests.enqueue(ticket.token, () =>
-        this.commitAction(ticket, rollText, rollResult, targetingSelection, targetRolls)
+        this.commitAction(ticket, rollText, rollResult, targetingSelection, targetRolls, {
+          queueAttack,
+        })
       );
     let managed = false;
     try {
@@ -725,7 +1045,7 @@ export default class CombatSession {
           .get(character.id)
           ?.find((entry) => entry.type === 'use' && !entry.undone && entry.visual)?.visual;
         let visual = combatVisualForUse(result, character, session.library.catalog, previousVisual);
-        if (supportsMeleeContact(visual) && this.targeting?.getAttackTarget) {
+        if (supportsPairedAttack(visual) && this.targeting?.getAttackTarget) {
           const targetId = selected?.targets?.[0]?.tokenId;
           const target = targetId ? this.targeting.getAttackTarget(targetId) : null;
           const resolved = resolveMeleeAttack({
@@ -745,6 +1065,16 @@ export default class CombatSession {
           }
         }
         if (visual) result.visual = visual;
+        if (
+          session.activeToken === ticket.token &&
+          action.roll?.attack === true &&
+          action.cost !== 'reaction' &&
+          (queuedAttacks(session, ticket.token).length ||
+            (queueAttack && selected && !selected.manual && selected.targets.length > 0))
+        ) {
+          result.attackSeries = newAttackSeriesMarker(ticket.token);
+          result.visualDeferred = true;
+        }
         session.effects = session.effects.filter((effect) => !replaces(effect));
         if (action.kind === 'spell-effect') {
           session.effects = session.effects.map((effect) => {
@@ -765,8 +1095,12 @@ export default class CombatSession {
                 };
           });
         } else if (plannedEffect) session.effects = [...session.effects, plannedEffect];
-        if (action.defenceFor)
+        if (action.defenceFor) {
+          const pending = pendingBladeDefence(session);
           result.attackResponse = finalizeBladeDefence(session, ticket.token, action);
+          if (pending.attackSeries && !pending.attackSeries.releasedBy)
+            result.visualDeferred = true;
+        }
         if (!session.histories.has(character.id)) session.histories.set(character.id, []);
         session.histories.get(character.id).unshift(result);
         state.recent.unshift(result);
@@ -987,6 +1321,34 @@ export default class CombatSession {
     this._publish();
   }
 
+  finishAttackSeries(token) {
+    this._assertSettled();
+    const released = this._releaseAttackSeries(token);
+    if (!released.length) throw new Error('There are no queued attacks for this creature');
+    this._publish();
+    return released;
+  }
+
+  _releaseAttackSeries(token) {
+    const queue = queuedAttacks(this, token);
+    if (!queue.length) return [];
+    const releasedBy = queue.at(-1).sequence;
+    const updates = new Map(
+      queue.map((entry) => [
+        entry.sequence,
+        { ...entry, attackSeries: { ...entry.attackSeries, releasedBy } },
+      ])
+    );
+    const released = (entry) => updates.get(entry.sequence) ?? entry;
+    this.histories.set(
+      token.characterSheetId,
+      this.histories.get(token.characterSheetId).map(released)
+    );
+    const state = this._state(token);
+    state.recent = state.recent.map(released);
+    return [...updates.values()];
+  }
+
   adjustEconomy(token, values) {
     this._assertSettled();
     this._character(token);
@@ -1109,6 +1471,8 @@ export default class CombatSession {
     if (action.cost === 'reaction') return state.reactions > 0;
     if (action.cost === 'free') return !action.ownTurnOnly || this.activeToken === token;
     if (this.activeToken !== token) return false;
+    if (action.roll?.attack && queuedAttacks(this, token).length >= MAX_QUEUED_ATTACKS)
+      return false;
     if (action.cost === 'attack') return state.attacksRemaining > 0 || state.actions > 0;
     if (action.cost === 'action')
       return (
@@ -1303,6 +1667,7 @@ export default class CombatSession {
     this.pendingActions.delete(token);
     this.committingActions.delete(token);
     this.states.delete(token);
+    if (this.tracker) this.tracker = removeFromTurnOrder(this.tracker, token);
     this.effects = this.effects.flatMap((effect) => {
       if (
         (effect.followCaster || effect.kind === 'flight' || effect.movement) &&
