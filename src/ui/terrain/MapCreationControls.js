@@ -3,7 +3,6 @@ import {
   createCampaignCavernArea,
   createCampaignLogicalCavernArea,
 } from '../../campaigns/CampaignCavernEditing.js';
-import { oppositeCavernSide } from '../../terrain/generation/CavernInteriors.js';
 import { occupiedCavernSides } from '../../campaigns/CampaignLogicalPassages.js';
 import { changeCampaignView } from '../../campaigns/SceneWorld.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
@@ -103,27 +102,20 @@ export default class MapCreationControls {
       !gm.characterServices?.library?.saveScene
     );
     const world = gm.campaignWorld;
-    const scene = world?.save();
-    const used = new Set(
-      (world?.getConnections(gm.campaignMapId) || [])
-        .filter((connection) => connection.cavern)
-        .map((connection) =>
-          connection.cavern.parentMapId === gm.campaignMapId
-            ? connection.cavern.side
-            : oppositeCavernSide(connection.cavern.side)
-        )
-    );
-    for (const passage of world?.getLogicalPassages?.(gm.campaignMapId) || []) {
-      const end = passage.ends?.find((entry) => entry.mapId === gm.campaignMapId) || passage;
-      if (end.side) used.add(end.side);
-    }
     const eligible = !!world && !!gm.terrainEngine?.cavern && gm.terrainEngine.cavern.version < 8;
     this.physical.hidden = !eligible;
-    this.logical.hidden = !eligible || !!world?.getMap(gm.campaignMapId).building;
+    this.logical.hidden = !eligible || !!world.getMapSnapshot(gm.campaignMapId).building;
     this.root.querySelector('[data-linked-creation]').hidden =
       this.physical.hidden && this.logical.hidden;
     for (const control of this.root.querySelectorAll('input,select,button'))
       control.disabled = disabled;
+    this.root.setAttribute('aria-busy', String(disabled));
+    if (!eligible) return;
+    const links = {
+      connections: world.getConnections(),
+      logicalPassages: world.getLogicalPassages(),
+    };
+    const used = occupiedCavernSides(links, gm.campaignMapId);
     const physicalSide = this.physical.querySelector('[aria-label="Cavern passage side"]');
     const logicalSide = this.logical.querySelector('[aria-label="Linked cavern entrance"]');
     const exits = new Set(gm.terrainEngine?.cavern?.exits || []);
@@ -143,15 +135,15 @@ export default class MapCreationControls {
     this.logical.querySelector('[data-outside-destination]').hidden = !outside;
     const destination = this.logical.querySelector('[aria-label="Linked outside destination"]');
     const mapIds = new Set(
-      (scene?.logicalPassages || [])
+      links.logicalPassages
         .filter((passage) => passage.kind === 'outside')
         .map((passage) => passage.ends[1].mapId)
     );
     const choices = [
       ['', 'New outside map'],
       ...[...mapIds]
-        .filter((id) => occupiedCavernSides(scene, id).size < 4)
-        .map((id) => [id, world.getMap(id).name]),
+        .filter((id) => occupiedCavernSides(links, id).size < 4)
+        .map((id) => [id, world.getMapSnapshot(id).name]),
     ];
     const signature = JSON.stringify(choices);
     if (destination.dataset.options !== signature) {
@@ -168,7 +160,6 @@ export default class MapCreationControls {
       destination.dataset.options = signature;
     }
     destination.disabled = disabled || !outside || !logicalSide.value;
-    this.root.setAttribute('aria-busy', String(disabled));
   }
 
   async perform(operation) {

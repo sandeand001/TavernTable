@@ -3757,6 +3757,7 @@ test.each(['2014', '2024'])(
       activeTokenId: null,
       states: [],
     };
+    delete scene.combat.weaponCarry;
     const switched = await host.request('commitScene', [
       campaignId,
       {
@@ -4400,6 +4401,8 @@ test('another authorized client sees the committed canonical placement and exact
       'stand',
       'roll',
       'action.use',
+      'weapon.draw',
+      'weapon.stow',
       'attack.finish',
       'place',
       'remove',

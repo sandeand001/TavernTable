@@ -6,6 +6,14 @@ import { HEARTHFOLD_CIVIC_ASSETS } from './HearthfoldCivicAssets.js';
 import { HEARTHFOLD_SERVICES_ASSETS } from './HearthfoldServicesAssets.js';
 import { HEARTHFOLD_DEFENCE_ASSETS } from './HearthfoldDefenceAssets.js';
 import { HEARTHFOLD_CASTLE_ORIGINALS } from './HearthfoldCastleOriginals.js';
+import { HEARTHFOLD_ALDER_TURRET_ASSETS } from './HearthfoldAlderTurretAssets.js';
+import { HEARTHFOLD_ALDER_HALL_ASSETS } from './HearthfoldAlderHallAssets.js';
+import { ALDER_INTAKE_REVEAL_ASSETS } from './HearthfoldAlderEntryAssets.js';
+import {
+  HEARTHFOLD_BAILEY_ASSETS,
+  baileyRangeAssets,
+  baileySlateAssets,
+} from './HearthfoldBaileyAssets.js';
 import {
   HEARTHFOLD_INTERIORS_ASSETS,
   HEARTHFOLD_INTERIORS_KIT,
@@ -400,6 +408,7 @@ export const HEARTHFOLD_CHAPEL_KIT = Object.freeze({
   interiorWindow: 'hearthfold-chapel-interior-window',
   corner: 'hearthfold-chapel-buttress',
   gableSource: 'hearthfold-chapel-rose-gable',
+  roseWindow: 'hearthfold-chapel-rose-window',
   gableWall: 'hearthfold-chapel-rose-gable-wall',
   gableRoof: 'hearthfold-chapel-rose-gable-roof',
   roof: 'hearthfold-chapel-slate-roof',
@@ -797,7 +806,7 @@ const scenery = (
     });
   });
 
-export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
+const sceneryAssets = Object.freeze([
   ...HEARTHFOLD_VILLAGE_ASSETS,
   ...HEARTHFOLD_CITY_ASSETS,
   ...HEARTHFOLD_COMMERCE_ASSETS,
@@ -807,6 +816,9 @@ export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
   ...HEARTHFOLD_SERVICES_ASSETS,
   ...HEARTHFOLD_DEFENCE_ASSETS,
   ...HEARTHFOLD_CASTLE_ORIGINALS,
+  ...HEARTHFOLD_ALDER_TURRET_ASSETS,
+  ...HEARTHFOLD_ALDER_HALL_ASSETS,
+  ...ALDER_INTAKE_REVEAL_ASSETS,
   ...HEARTHFOLD_INTERIORS_ASSETS,
   ...scenery('tree', 'tree', ['forestTemperate'], 6.2, [
     ['hearthfold-oak-01', 'HF_Nat_Tree_Oak_01', 'assets/protected/hearthfold-oak-01.ttasset'],
@@ -1680,6 +1692,32 @@ export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
       sourcePack: 'hearthfold-temple-graveyard',
     })
   ),
+  Object.freeze({
+    id: HEARTHFOLD_CHAPEL_KIT.roseWindow,
+    source: 'HF_Tmp_Chapel_Gable_Rose_01',
+    path: 'assets/protected/hearthfold-chapel-rose-gable.ttasset',
+    protectedAssetId: HEARTHFOLD_CHAPEL_KIT.gableSource,
+    geometrySource: HEARTHFOLD_CHAPEL_KIT.gableSource,
+    meshComponentBounds: Object.freeze({
+      minX: -0.725,
+      maxX: 0.725,
+      minY: 2.8,
+      maxY: 4.25,
+      minZ: -0.007,
+      maxZ: 0.252,
+    }),
+    meshOffsetY: -3.525,
+    meshOffsetZ: -0.19,
+    meshScaleZ: 0.18,
+    kind: 'construction-piece',
+    category: 'prop',
+    biomes: Object.freeze(['castle']),
+    generatedBiomes: Object.freeze(['castle']),
+    unitScale: 0.5,
+    groundPivot: true,
+    generatedOnly: true,
+    sourcePack: 'hearthfold-temple-graveyard',
+  }),
   Object.freeze({
     id: HEARTHFOLD_CHAPEL_KIT.interiorWindow,
     source: 'HF_Tmp_Chapel_Wall_Window_01',
@@ -2557,6 +2595,13 @@ export const HEARTHFOLD_CAVE_TILES = Object.freeze([
 ]);
 
 export const HEARTHFOLD_GENERATION_BIOMES = Object.freeze(Object.keys(HEARTHFOLD_BIOME_WEIGHTS));
+
+export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
+  ...sceneryAssets,
+  ...HEARTHFOLD_BAILEY_ASSETS,
+  ...baileySlateAssets(sceneryAssets),
+  ...baileyRangeAssets(sceneryAssets.find(({ id }) => id === HEARTHFOLD_HERBALIST_KIT.wall)),
+]);
 
 const byId = new Map(
   [...HEARTHFOLD_SCENERY_ASSETS, ...HEARTHFOLD_CAVE_TILES].map((asset) => [asset.id, asset])

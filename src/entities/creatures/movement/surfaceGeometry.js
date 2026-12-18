@@ -284,6 +284,46 @@ export function navigationGeometry(
     const body = world.toCampaignBounds(mapId, { min: local(bounds.min), max: local(bounds.max) });
     return !foreign.inBounds(body).some((obstacle) => boundsIntersectSolid(body, obstacle, 1e-6));
   };
+  const sweptObstaclesClear = (start, end, radius, bottom, top) => {
+    const bounds = {
+      min: {
+        x: Math.min(start.x, end.x) - radius,
+        y: bottom,
+        z: Math.min(start.z, end.z) - radius,
+      },
+      max: { x: Math.max(start.x, end.x) + radius, y: top, z: Math.max(start.z, end.z) + radius },
+    };
+    if (waterBlocked(bounds)) return false;
+    if (
+      cover
+        .inBounds(bounds)
+        .some((obstacle) =>
+          sweptBodyIntersectsSolid(start, end, radius, bottom + 1e-6, top - 1e-6, obstacle)
+        )
+    )
+      return false;
+    if (
+      occupiedBounds.length &&
+      occupancy
+        .inBounds(bounds)
+        .some(
+          (obstacle) =>
+            sweptBodyIntersectsSolid(start, end, radius, bottom + 1e-6, top - 1e-6, obstacle) &&
+            !leavingOverlap(obstacle, start, end, radius)
+        )
+    )
+      return false;
+    if (!world) return true;
+    const a = world.toCampaignPosition(mapId, local({ ...start, y: bottom }));
+    const b = world.toCampaignPosition(mapId, local({ ...end, y: top }));
+    const body = {
+      min: { x: Math.min(a.x, b.x) - radius, y: a.y, z: Math.min(a.z, b.z) - radius },
+      max: { x: Math.max(a.x, b.x) + radius, y: b.y, z: Math.max(a.z, b.z) + radius },
+    };
+    return !foreign
+      .inBounds(body)
+      .some((obstacle) => sweptBodyIntersectsSolid(a, b, radius, a.y + 1e-6, b.y - 1e-6, obstacle));
+  };
   return {
     get movementTerrain() {
       refresh();
@@ -534,12 +574,24 @@ export function navigationGeometry(
           : null;
       if (physical && (!support || physical.mapId === mapId)) {
         const local = world.toMapPosition(mapId, physical.positionFeet);
-        support = {
-          id: physical.surfaceId || 'terrain',
-          heightFeet: local.y / unit,
-          layerId: 'ground',
-          requiresTransfer: physical.mapId !== mapId,
-        };
+        const heightFeet = local.y / unit;
+        if (!support || heightFeet > support.heightFeet + 1e-6) {
+          if (physical.mapId === mapId && physical.surfaceId?.startsWith('hatch:')) {
+            // A closed hatch supports this map even when terrain also exists below the shaft.
+            support = world.findLocalSupport(mapId, local, {
+              surfaceId: physical.surfaceId,
+              clearanceFeet: options.clearanceFeet ?? 0,
+              geometry: gm.terrainEngine.geometry,
+            });
+          } else if (!support) {
+            support = {
+              id: physical.surfaceId || 'terrain',
+              heightFeet,
+              layerId: 'ground',
+              requiresTransfer: physical.mapId !== mapId,
+            };
+          } else support = null;
+        }
       }
       if (support && options.surfaceId != null && support.id !== options.surfaceId) support = null;
       if (
@@ -574,58 +626,17 @@ export function navigationGeometry(
         top,
         belowFeet
       );
-      return (
-        clearance !== null &&
-        this.isSweptSpaceClear(start, end, radius, clearance.bottom, clearance.top)
-      );
+      // The supporting step can raise required headroom, not the actor's feet above other obstacles.
+      return clearance !== null && sweptObstaclesClear(start, end, radius, bottom, clearance.top);
     },
     isSweptSpaceClear(start, end, radius, bottom, top, belowFeet = null) {
+      if (belowFeet !== null)
+        return this.isSweptGroundSpaceClear(start, end, radius, bottom, top, belowFeet);
       refresh();
-      const bounds = {
-        min: {
-          x: Math.min(start.x, end.x) - radius,
-          y: bottom,
-          z: Math.min(start.z, end.z) - radius,
-        },
-        max: { x: Math.max(start.x, end.x) + radius, y: top, z: Math.max(start.z, end.z) + radius },
-      };
-      if (waterBlocked(bounds)) return false;
-      const clear =
-        belowFeet === null
-          ? gm.terrainEngine.geometry.isSweptSpaceClear(start, end, radius, bottom, top)
-          : gm.terrainEngine.geometry.isGroundSpaceClear(bounds, belowFeet);
-      if (!clear) return false;
-      if (
-        cover
-          .inBounds(bounds)
-          .some((obstacle) =>
-            sweptBodyIntersectsSolid(start, end, radius, bottom + 1e-6, top - 1e-6, obstacle)
-          )
-      )
-        return false;
-      if (
-        occupiedBounds.length &&
-        occupancy
-          .inBounds(bounds)
-          .some(
-            (obstacle) =>
-              sweptBodyIntersectsSolid(start, end, radius, bottom + 1e-6, top - 1e-6, obstacle) &&
-              !leavingOverlap(obstacle, start, end, radius)
-          )
-      )
-        return false;
-      if (!world) return true;
-      const a = world.toCampaignPosition(mapId, local({ ...start, y: bottom }));
-      const b = world.toCampaignPosition(mapId, local({ ...end, y: top }));
-      const body = {
-        min: { x: Math.min(a.x, b.x) - radius, y: a.y, z: Math.min(a.z, b.z) - radius },
-        max: { x: Math.max(a.x, b.x) + radius, y: b.y, z: Math.max(a.z, b.z) + radius },
-      };
-      return !foreign
-        .inBounds(body)
-        .some((obstacle) =>
-          sweptBodyIntersectsSolid(a, b, radius, a.y + 1e-6, b.y - 1e-6, obstacle)
-        );
+      return (
+        gm.terrainEngine.geometry.isSweptSpaceClear(start, end, radius, bottom, top) &&
+        sweptObstaclesClear(start, end, radius, bottom, top)
+      );
     },
   };
 }

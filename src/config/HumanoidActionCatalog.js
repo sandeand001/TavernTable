@@ -792,6 +792,13 @@ export const HUMANOID_ANIMATIONS = {
   ),
 };
 
+export const HUMANOID_MOTION_FILE = 'assets/animated-sprites/humanoid-motion.bin';
+export const HUMANOID_MOTION_PATHS = new Set(
+  Object.values(HUMANOID_ANIMATIONS)
+    .filter(({ lazy, format = 'FBX', rig }) => !lazy && format === 'FBX' && !rig)
+    .map(({ path }) => path)
+);
+
 const manualActions = new Map(MANUAL_ACTIONS.map((action) => [action.id, action]));
 
 export function getManualAction(commandId) {

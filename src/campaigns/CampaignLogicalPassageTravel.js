@@ -13,10 +13,15 @@ import {
 import { volumeCell } from '../terrain/TerrainVolumeShape.js';
 import { movementCellBlocker } from '../terrain/PlaceableCollision.js';
 import { CAVERN_SIDES } from '../terrain/generation/CavernInteriors.js';
-import { ConnectionUnavailableError } from './CampaignConnectionGeometry.js';
+import {
+  ConnectionUnavailableError,
+  logicalDoorwayAlignment,
+  logicalPassageInwardDirection,
+} from './CampaignConnectionGeometry.js';
 import { localWorldToCampaign } from './CampaignCoordinates.js';
 import { localMapSupport } from './PhysicalMapQueries.js';
 import { planMappedWindow } from './CampaignMappedWindow.js';
+import { alderMappedDoorView } from './HearthfoldAlderFittings.js';
 import { buildingExteriorDoorLocalPoint, buildingLocalToFeet } from '../terrain/BuildingModel.js';
 import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
 import {
@@ -70,6 +75,10 @@ export function logicalPassageEndpoint(
     typeof sideOrEnd === 'string' ? { side: sideOrEnd } : sideOrEnd || {};
   if (!map?.grid) throw new Error('A connection requires a valid map');
   const { cols, rows, tileWorldSize } = map.grid;
+  if (sideOrEnd?.apertureId) {
+    const { approachFeet } = alderMappedDoorView(map, sideOrEnd, false);
+    return footEndpoint(approachFeet, tileWorldSize);
+  }
   const vertical = side === undefined;
   const raised = vertical && heightFeet !== undefined;
   if (
@@ -129,6 +138,15 @@ export function logicalPassageEndpoint(
   };
 }
 
+function footEndpoint(point, tileWorldSize) {
+  const unit = tileWorldSize / 5;
+  return {
+    gridX: Math.floor(point.x / 5),
+    gridY: Math.floor(point.z / 5),
+    world: { x: point.x * unit, y: point.y * unit, z: point.z * unit },
+  };
+}
+
 export function logicalPassageElevationFeet(map, end, getTerrainHeight = null, elevationUnit) {
   const { world } = logicalPassageEndpoint(map, end, getTerrainHeight, elevationUnit);
   return localWorldToCampaign(map, world).y;
@@ -142,6 +160,8 @@ export function logicalPassageMapEndpoint(
   getTerrainHeight = null,
   elevationUnit
 ) {
+  if (passage.door?.approachFeet)
+    return footEndpoint(passage.door.approachFeet, map.grid.tileWorldSize);
   const endpoint = logicalPassageEndpoint(map, end, getTerrainHeight, elevationUnit);
   if (passage.version !== 5 || map.id !== passage.building.ownerMapId) return endpoint;
   const spec = world
@@ -153,12 +173,7 @@ export function logicalPassageMapEndpoint(
     spec,
     buildingExteriorDoorLocalPoint(spec, passage.building.entryId, 2.5)
   );
-  const unit = map.grid.tileWorldSize / 5;
-  return {
-    gridX: Math.floor(point.x / 5),
-    gridY: Math.floor(point.z / 5),
-    world: { x: point.x * unit, y: point.y * unit, z: point.z * unit },
-  };
+  return footEndpoint(point, map.grid.tileWorldSize);
 }
 
 export function logicalPassageWallPlane(map, end) {
@@ -864,8 +879,9 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
   const sourceMap = world.getMap(mapId);
   const targetMap = world.getMap(target.mapId);
   const doorway = passage.version === 2 || passage.version === 5;
-  const entranceName = passage.version === 5 ? 'building doorway' : 'cavern entrance';
-  const passageName = passage.version === 5 ? 'building doorway' : 'cavern passage';
+  const fitted = passage.version === 5 || source.apertureId !== undefined;
+  const entranceName = fitted ? 'building doorway' : 'cavern entrance';
+  const passageName = fitted ? 'building doorway' : 'cavern passage';
   let sourceEntry = logicalPassageMapEndpoint(
     world,
     passage,
@@ -1049,12 +1065,15 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
     requireDoorwaySupport(world, sourceMap, source, sourceWorld, sourceGeometry);
     requireDoorwaySupport(world, targetMap, target, targetWorld, targetGeometry);
   }
-  const direction = {
-    north: { x: 0, z: 1 },
-    east: { x: -1, z: 0 },
-    south: { x: 0, z: -1 },
-    west: { x: 1, z: 0 },
-  }[target.side];
+  let alignment;
+  if (vertical || portal) {
+    alignment = { facingDelta: ((targetMap.quarterTurns - sourceMap.quarterTurns) * Math.PI) / 2 };
+  } else if (passage.kind === 'door') {
+    alignment = logicalDoorwayAlignment(passage, source, target, sourceMap, targetMap);
+  } else {
+    const { x, z } = logicalPassageInwardDirection(target.side);
+    alignment = { targetFacingAngle: facingAngleFromDirection(x, z) };
+  }
   if (flight) validatePhysicalStairRoute(world, flight, mapId, options, occupants, fromTop);
   const verticalCost = flight
     ? fromTop
@@ -1080,9 +1099,7 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
     targetMapId: target.mapId,
     targetWorld,
     targetPose: { kind: flying ? 'flight' : 'ground', world: targetWorld },
-    ...(vertical || portal
-      ? { facingDelta: ((targetMap.quarterTurns - sourceMap.quarterTurns) * Math.PI) / 2 }
-      : { targetFacingAngle: facingAngleFromDirection(direction.x, direction.z) }),
+    ...alignment,
     costFeet,
     travelMode,
   };

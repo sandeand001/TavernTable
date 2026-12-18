@@ -2,8 +2,108 @@ import GameManager from '../../../src/core/GameManager.js';
 import { applyMapTerrain } from '../../../src/campaigns/SceneWorld.js';
 import { TerrainEngineSceneAdapter } from '../../../src/scene/terrain/TerrainEngineSceneAdapter.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
+import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
 import { TerrainHeightUtils } from '../../../src/utils/terrain/TerrainHeightUtils.js';
 import { sceneState } from '../../helpers/sceneState.js';
+
+test('an attached scene rebuilds ordinary ground once per restore, including deferred height sync', async () => {
+  const { grid, terrain } = sceneState();
+  const previous = [
+    window.selectedBiome,
+    window.richShadingSettings,
+    TerrainHeightUtils.getElevationUnit(),
+  ];
+  const gm = new GameManager({ cols: 4, rows: 4 });
+  gm.renderMode = '3d';
+  gm.threeSceneManager = {
+    canvas: document.createElement('canvas'),
+    scene: {},
+    isReady: () => true,
+    clearTerrainBrushPreview() {},
+  };
+  gm.terrainRebuilder = { request: jest.fn() };
+  gm.token3DAdapter = { resyncHeights: jest.fn() };
+  gm.placeableMeshPool = {
+    clearAll: jest.fn(),
+    restorePlacements: jest.fn(),
+    resyncHeights: jest.fn(),
+  };
+  gm.ensureInstancing = () => gm.placeableMeshPool;
+  gm.terrainCoordinator.attachScene();
+  try {
+    await applyMapTerrain(gm, { grid, terrain, base: 'ground' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(gm.terrainRebuilder.request).toHaveBeenCalledTimes(1);
+    expect(gm.token3DAdapter.resyncHeights).toHaveBeenCalledTimes(1);
+    expect(gm.placeableMeshPool.resyncHeights).toHaveBeenCalledTimes(1);
+    gm.terrainEngine.setHeightAt(1, 1, 3);
+    expect(gm.terrainRebuilder.request).toHaveBeenCalledTimes(2);
+  } finally {
+    gm.terrainCoordinator.dispose();
+    [window.selectedBiome, window.richShadingSettings] = previous;
+    TerrainHeightUtils.setElevationUnit(previous[2]);
+  }
+});
+
+test('restoring curved ground shares the camera query cells until an elevation or wall changes', async () => {
+  const { grid, terrain } = sceneState();
+  const saved = new TerrainGeometry({
+    widthFeet: grid.cols * 5,
+    depthFeet: grid.rows * 5,
+    getTerrainHeightFeet: (x, z) => terrain.heights[Math.floor(z / 5)][Math.floor(x / 5)] * 1.5,
+  });
+  saved.addSolid({
+    id: 'tower',
+    bounds: { min: { x: 1, y: 0, z: 1 }, max: { x: 9, y: 8, z: 9 } },
+    shape: { kind: 'cylinder', axis: 'y' },
+  });
+  const cells = saved.getSolidCells();
+  const gm = new GameManager({ cols: grid.cols, rows: grid.rows });
+  gm.campaignMapId = 'yard';
+  gm.campaignWorld = { getMapGeometry: () => saved };
+  gm.threeSceneManager = { clearTerrainBrushPreview() {} };
+  gm.ensureInstancing = () => null;
+  const adapter = new TerrainEngineSceneAdapter({
+    engine: gm.terrainEngine,
+    gameManager: gm,
+    threeSceneManager: gm.threeSceneManager,
+  });
+  const previous = [
+    window.selectedBiome,
+    window.richShadingSettings,
+    TerrainHeightUtils.getElevationUnit(),
+  ];
+  const restore = (overrides = {}) =>
+    applyMapTerrain(gm, {
+      grid,
+      base: 'ground',
+      terrain: { ...terrain, geometry: saved.save(), ...overrides },
+    });
+  adapter.attach();
+  try {
+    await restore();
+    expect(gm.terrainEngine.geometry.getSolidCells() === cells).toBe(true);
+    gm.terrainEngine.setHeightAt(4, 4, 2);
+    expect(gm.terrainEngine.geometry.getSolidCells()).not.toBe(cells);
+    expect(saved.findSupport(22, 22).heightFeet).toBe(0);
+    await restore({ heights: gm.terrainEngine.save().heights });
+    expect(gm.terrainEngine.geometry.getSolidCells()).not.toBe(cells);
+    expect(gm.terrainEngine.geometry.findSupport(22, 22).heightFeet).toBe(3);
+    const moved = saved.save();
+    moved.volumes[0].bounds.max.y = 10;
+    moved.volumes[0].shape = { kind: 'cylinder', axis: 'y' };
+    await restore({ geometry: moved });
+    expect(gm.terrainEngine.geometry.getSolidCells()).not.toBe(cells);
+    expect(gm.terrainEngine.geometry.findSupport(5, 5).heightFeet).toBe(10);
+    await restore();
+    expect(gm.terrainEngine.geometry.getSolidCells() === cells).toBe(true);
+  } finally {
+    adapter.detach();
+    gm.terrainCoordinator.dispose();
+    [window.selectedBiome, window.richShadingSettings] = previous;
+    TerrainHeightUtils.setElevationUnit(previous[2]);
+  }
+});
 
 test('explicit elevation changes settle physical geometry before later scene synchronization', () => {
   const previousPixels = TerrainHeightUtils.getElevationUnit();

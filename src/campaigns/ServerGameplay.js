@@ -49,6 +49,7 @@ import { PLAYER_DICE_DEFAULT_COLOR } from '../config/PlayerDiceCatalog.js';
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { fallingDice } from '../rules/falling.js';
 import { ConnectionUnavailableError } from './CampaignConnections.js';
+import { doorwayView } from './CampaignConnectionGeometry.js';
 import {
   movementOccupants,
   navigationGeometry,
@@ -101,13 +102,19 @@ import { isOutdoorWalkReached } from './OutdoorWallAccess.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
-function followMovedCreature(scene, moved) {
+function followMovedCreature(scene, moved, doorway = undefined) {
   if (
     scene.version === 3 &&
     scene.view.focusTokenId === moved.id &&
     scene.view.mapId !== moved.mapId
   )
-    scene.view = focusCampaignSceneView(scene.view, moved.id, moved.mapId, moved.pose.world);
+    scene.view = focusCampaignSceneView(
+      scene.view,
+      moved.id,
+      moved.mapId,
+      moved.pose.world,
+      doorway
+    );
 }
 
 function canPlayerEmote(saved, character, library, world) {
@@ -2237,7 +2244,8 @@ export async function executePlayerCommand(
     else delete actor.surfaceHold;
     if (costFeet > 0) runtime.combat.completeFreeMovement(actor);
     next.combat = runtime.combat.snapshot();
-    followMovedCreature(next, moved);
+    const doorway = doorwayView(plan);
+    followMovedCreature(next, moved, doorway);
     encodeScene(next, { ruleset: library.ruleset, library });
     return {
       scene: next,
@@ -2247,6 +2255,7 @@ export async function executePlayerCommand(
         costFeet,
         routeFeet: plan.routeFeet,
         placement: sceneActorPlacement(next, moved),
+        ...doorway,
         ...(plan.outdoorAccess?.points.length
           ? {
               route: outdoorAccessRoute(

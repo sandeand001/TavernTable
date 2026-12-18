@@ -557,39 +557,17 @@ class GameManager {
     if (!this.terrainRebuilder || !this.threeSceneManager || !this.is3DModeActive()) {
       return;
     }
-    // Synchronous optimistic request so callers (and tests) can observe the call immediately.
-    // A second debounced request with the three namespace (if available) will override args.
-    try {
-      this.terrainRebuilder.request();
-    } catch (_) {
-      /* ignore */
-    }
-    try {
-      import('three')
-        .then((threeNS) => {
-          try {
-            this.terrainRebuilder.request({ three: threeNS });
-            // After scheduling rebuild, resync token heights (placeables future when we store per-instance coords)
-            try {
-              this.token3DAdapter?.resyncHeights?.();
-            } catch (_) {
-              /* ignore */
-            }
-            try {
-              this.placeableMeshPool?.resyncHeights?.();
-            } catch (_) {
-              /* ignore */
-            }
-          } catch (_) {
-            /* ignore */
-          }
-        })
-        .catch(() => {
-          /* ignore dynamic import failure */
-        });
-    } catch (_) {
-      /* ignore */
-    }
+    this.terrainRebuilder.request({ three: this.threeSceneManager.three });
+    // Let the remaining terrain listeners settle before adjusting attached models.
+    for (const target of ['token3DAdapter', 'placeableMeshPool'])
+      Promise.resolve()
+        .then(() => this[target]?.resyncHeights?.())
+        .catch((error) =>
+          errorHandler.handle(error, ERROR_SEVERITY.ERROR, ERROR_CATEGORY.RENDERING, {
+            stage: 'resyncHeights',
+            target,
+          })
+        );
   }
 
   // ── Private Helpers ────────────────────────────────────────

@@ -4,6 +4,7 @@ import { wallStairLayout } from './WallStairs.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
 import { FootprintIndex } from './FootprintIndex.js';
 import { createDifficultTerrainContext } from './DifficultTerrain.js';
+import { sameJsonValue } from '../utils/JsonValue.js';
 import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
 import { gatehouseRoofNavigationPoints } from './HearthfoldGatehouseRoof.js';
 import {
@@ -37,6 +38,13 @@ function terrainCuts(extent) {
   const values = new Set([0, extent]);
   for (let value = 5; value < extent; value += 5) values.add(value);
   return values;
+}
+
+function terrainAxes({ widthFeet, depthFeet }) {
+  return {
+    x: [...terrainCuts(widthFeet)].sort((a, b) => a - b),
+    z: [...terrainCuts(depthFeet)].sort((a, b) => a - b),
+  };
 }
 
 function freezeCells(value, seen = new WeakSet()) {
@@ -223,27 +231,41 @@ export class TerrainGeometry {
     this.invalidate();
   }
 
-  getSolidSpansAt(x, z) {
+  getSolidSpansAt(x, z, visibleLayers = null) {
     this._validatePosition(x, z);
     const terrainHeight = this._getTerrainHeightFeet(x, z);
     if (!Number.isFinite(terrainHeight)) throw new Error('The terrain support height is invalid');
-    let spans = this.includeTerrain
-      ? [
-          {
-            bottom:
-              this.terrainThicknessFeet === null
-                ? -Infinity
-                : terrainHeight - this.terrainThicknessFeet,
-            top: terrainHeight,
-            id: 'terrain',
-            layerId: 'ground',
-          },
-        ]
-      : [];
+    let spans =
+      this.includeTerrain && (!visibleLayers || visibleLayers.includes('ground'))
+        ? [
+            {
+              bottom:
+                this.terrainThicknessFeet === null
+                  ? -Infinity
+                  : terrainHeight - this.terrainThicknessFeet,
+              top: terrainHeight,
+              id: 'terrain',
+              layerId: 'ground',
+            },
+          ]
+        : [];
     this._volumeIndex ??= new FootprintIndex(this._operations.values());
-    const volumes = this._volumeIndex.atPoint(x, z);
+    // Independently transformed, adjoining half-open footprints can disagree by
+    // one floating-point step. Resolve the inclusive edge in the correct bucket
+    // without shifting the sample along a slope or extending an exclusive edge.
+    const edgeX = x + x * Number.EPSILON;
+    const edgeZ = z + z * Number.EPSILON;
+    const volumes = this._volumeIndex.atPoint(edgeX, edgeZ);
     for (const volume of volumes) {
-      const interval = volumeIntervalAt(volume, this._cells.get(volume.id), x, z);
+      if (volume.operation === 'add' && visibleLayers && !visibleLayers.includes(volume.layerId))
+        continue;
+      const { min } = volume.bounds;
+      const interval = volumeIntervalAt(
+        volume,
+        this._cells.get(volume.id),
+        x < min.x && min.x <= edgeX ? min.x : x,
+        z < min.z && min.z <= edgeZ ? min.z : z
+      );
       if (interval) {
         const { top } = interval;
         const bottom = volume.throughTerrain ? -Infinity : interval.bottom;
@@ -704,12 +726,21 @@ export class TerrainGeometry {
     if (!this._navigationPoints) {
       const points = [];
       for (const volume of this._operations.values()) {
-        if (volume.operation !== 'add' || volume.layerId !== 'stairs' || volume.shape) continue;
-        const x = (volume.bounds.min.x + volume.bounds.max.x) / 2;
-        const z = (volume.bounds.min.z + volume.bounds.max.z) / 2;
+        if (volume.operation !== 'add' || volume.layerId !== 'stairs') continue;
+        const landing =
+          volume.shape?.kind === 'prism' && volume.materialRole === 'paving'
+            ? volume.shape.points
+            : null;
+        if (volume.shape && !landing) continue;
+        const centre = (axis) =>
+          landing
+            ? landing.reduce((sum, point) => sum + point[axis], 0) / landing.length
+            : (volume.bounds.min[axis] + volume.bounds.max[axis]) / 2;
+        const x = centre('x');
+        const z = centre('z');
         const support = this.findSupport(x, z, { belowFeet: volume.bounds.max.y + 1e-6 });
         if (support && Math.abs(support.heightFeet - volume.bounds.max.y) < 1e-6)
-          points.push({ x, y: support.heightFeet, z });
+          points.push({ x, y: support.heightFeet, z, ...(landing ? { clearance: true } : {}) });
       }
       const structures = [...this._structures.values()];
       const nativeLayouts = structures.some(isHearthfoldCityWall)
@@ -760,6 +791,27 @@ export class TerrainGeometry {
     return this._navigationPoints.map((point) => ({ ...point }));
   }
 
+  shareSolidCells(checkpoint) {
+    if (
+      this.widthFeet !== checkpoint.widthFeet ||
+      this.depthFeet !== checkpoint.depthFeet ||
+      this.terrainThicknessFeet !== checkpoint.terrainThicknessFeet ||
+      !sameJsonValue([...this._operations.values()], [...checkpoint._operations.values()])
+    )
+      return;
+    const { x, z } = terrainAxes(this);
+    for (let i = 1; i < x.length; i++)
+      for (let j = 1; j < z.length; j++) {
+        const u = (x[i - 1] + x[i]) / 2;
+        const v = (z[j - 1] + z[j]) / 2;
+        if (this._getTerrainHeightFeet(u, v) !== checkpoint._getTerrainHeightFeet(u, v)) return;
+      }
+    // Only share an already frozen default partition. A deferred read of the
+    // engine's live heights could otherwise see the next map instead.
+    this._solidCells = checkpoint.getSolidCells();
+    this._solidCellIndex = null;
+  }
+
   getSolidCells({ partition = null, floorFeet = -1000000 } = {}) {
     if (!Number.isFinite(floorFeet)) throw new RangeError('The geometry floor must be finite');
     if (
@@ -803,10 +855,7 @@ export class TerrainGeometry {
     bounds = null,
     disjointAdditions = true,
   } = {}) {
-    const axes = partition || {
-      x: [...terrainCuts(this.widthFeet)].sort((a, b) => a - b),
-      z: [...terrainCuts(this.depthFeet)].sort((a, b) => a - b),
-    };
+    const axes = partition || terrainAxes(this);
     let cells = [];
     if (this.includeTerrain)
       for (let i = 1; i < axes.x.length; i++)

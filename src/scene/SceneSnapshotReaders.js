@@ -1,9 +1,19 @@
 export function captureCameraView(manager) {
+  // Carry the user's orbit through the next door, not an automatic close-up.
+  const fit = manager._exitFrame;
+  const target = manager.getCameraTarget();
+  const fitted =
+    fit &&
+    manager._targetZoom === fit.zoom &&
+    manager._isoPitch === fit.pitch &&
+    manager._isoYaw === fit.view.yaw &&
+    ['x', 'y', 'z'].every((axis) => target[axis] === fit.view.target[axis]);
   return {
-    target: manager.getCameraTarget(),
+    target,
     yaw: manager._isoYaw,
-    pitch: manager._isoPitch,
-    zoom: manager._targetZoom,
+    pitch: fit && manager._isoPitch === fit.pitch ? fit.view.pitch : manager._isoPitch,
+    zoom: fit && manager._targetZoom === fit.zoom ? fit.view.zoom : manager._targetZoom,
+    ...(fitted ? { frameExit: true } : {}),
     isometric: manager._isoMode,
     topDown: manager._topDownView === true,
     manualLock: manager._isoManualLock === true,

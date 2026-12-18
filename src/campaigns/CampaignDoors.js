@@ -5,18 +5,49 @@ import { connectionEndpointFeet } from './CampaignConnectionGeometry.js';
 import { logicalPassageEndpoint, logicalPassageWallPlane } from './CampaignLogicalPassageTravel.js';
 import { logicalBuildingDoorView } from './CampaignLogicalPassages.js';
 import { hearthfoldGateControls, hearthfoldPortcullis } from './HearthfoldGatehouse.js';
-import { hearthfoldHallDoorCells, hearthfoldHallDoorView } from './HearthfoldHallDoor.js';
 import { hatchMapBounds } from './InteriorShaftGeometry.js';
+import {
+  HEARTHFOLD_HALL_DOOR_PROFILE,
+  hearthfoldHallDoorCells,
+  hearthfoldHallDoorView,
+} from './HearthfoldHallDoor.js';
+import {
+  castleHatchPanel,
+  hearthfoldCastleHatch,
+  isHearthfoldCastleHatch,
+} from './HearthfoldCellarHatch.js';
+import {
+  ALDER_GATE,
+  alderGateCells,
+  alderMappedDoorView,
+  alderSingleDoorCells,
+  alderSingleDoorView,
+  alderTurretRevealCells,
+} from './HearthfoldAlderFittings.js';
 
 const EPSILON = 1e-6;
 const AXES = ['x', 'y', 'z'];
 const dot = (a, b) => AXES.reduce((total, axis) => total + a[axis] * b[axis], 0);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
+export function alderMappedDoorPanel(map, passage) {
+  const end = passage.ends.find(({ mapId }) => mapId === map.id);
+  const fitted = alderMappedDoorView(map, end, passage.open);
+  if (!fitted) return null;
+  const { pointFeet, angleRadians, widthFeet, heightFeet, style, open } = fitted;
+  const door = { pointFeet, angleRadians, widthFeet, heightFeet, style, open };
+  if (passage.doorProfile === HEARTHFOLD_HALL_DOOR_PROFILE) {
+    const hallDoor = { pointFeet, angleRadians, widthFeet, heightFeet, open };
+    const { leaves, trim } = hearthfoldHallDoorCells(hallDoor);
+    return { id: passage.id, map, hallDoor, cells: [...leaves, ...trim] };
+  }
+  return { id: passage.id, map, turretDoor: door, cells: [alderSingleDoorCells(door).leaf] };
+}
+
 function logicalDoorSurface(map, end, world, passage) {
   const scale = 5 / map.grid.tileWorldSize;
   const entry = logicalPassageEndpoint(map, end).world;
-  const view = passage.version === 5 ? logicalBuildingDoorView(world, passage, map.id) : null;
+  const view = logicalBuildingDoorView(world, passage, map.id);
   const horizontal = ['north', 'south'].includes(end.side);
   const center = view?.center[horizontal ? 'x' : 'z'] ?? end.offsetFeet + 2.5;
   const floor = view?.center.y ?? entry.y * scale;
@@ -33,6 +64,15 @@ function logicalDoorSurface(map, end, world, passage) {
 
 export function doorLeafCells(world, connection, options = {}) {
   if (connection.kind !== 'door') throw new Error('Choose a door to change its state');
+  if (connection.doorProfile === ALDER_GATE) return alderGateCells(world, connection, options);
+  const fitted = alderSingleDoorView(world, connection, options);
+  if (fitted) return [alderSingleDoorCells(fitted).leaf];
+  if (isHearthfoldCastleHatch(connection)) {
+    const { mapId } = connection.feature;
+    const geometry = (options.mapId === mapId && options.geometry) || world.getMapGeometry(mapId);
+    const hatch = hearthfoldCastleHatch(connection, geometry);
+    return [castleHatchPanel({ ...hatch, open: options.open ?? hatch.open })];
+  }
   const hall = hearthfoldHallDoorView(world, connection, options);
   if (hall) return hearthfoldHallDoorCells(hall).leaves;
   const map = world.getMapSnapshot(connection.feature.mapId);
@@ -117,6 +157,11 @@ export function doorLeafCells(world, connection, options = {}) {
 }
 
 export function physicalDoorCells(world, connection, options = {}) {
+  const fitted = alderSingleDoorView(world, connection, options);
+  if (fitted) {
+    const { leaf, trim } = alderSingleDoorCells(fitted);
+    return [leaf, ...trim, ...alderTurretRevealCells(fitted)];
+  }
   const hall = hearthfoldHallDoorView(world, connection, options);
   if (!hall) return doorLeafCells(world, connection, options);
   const { leaves, trim } = hearthfoldHallDoorCells(hall);
@@ -127,31 +172,30 @@ export function nearbyDoors(world, observer, options = {}) {
   const position = world.toCampaignPosition(observer.mapId, observer.world);
   const eye = { ...position, y: position.y + 4 };
   const sight = { ...options, mapId: observer.mapId };
+  const canReachLeaf = (map, { bounds: leaf }) => {
+    const unit = map.grid.tileWorldSize / 5;
+    const local = (point) => Object.fromEntries(AXES.map((axis) => [axis, point[axis] * unit]));
+    const bounds = world.toCampaignBounds(map.id, { min: local(leaf.min), max: local(leaf.max) });
+    const nearest = Object.fromEntries(
+      AXES.map((axis) => [axis, clamp(eye[axis], bounds.min[axis], bounds.max[axis])])
+    );
+    return (
+      Math.max(...AXES.map((axis) => Math.abs(nearest[axis] - eye[axis]))) <= 5 + EPSILON &&
+      world.hasSurfaceLineOfSight(position, nearest, sight)
+    );
+  };
   const physical = world.getConnections().filter((connection) => {
     if (
       connection.kind !== 'door' ||
+      connection.doorProfile === ALDER_GATE ||
       connection.enabled === false ||
       !world.sharesLocation(observer.mapId, connection.feature.mapId)
     )
       return false;
     const map = world.getMapSnapshot(connection.feature.mapId);
-    const unit = map.grid.tileWorldSize / 5;
-    return doorLeafCells(world, connection, { ...options, open: false }).some((cell) => {
-      const local = (point) => Object.fromEntries(AXES.map((axis) => [axis, point[axis] * unit]));
-      const bounds = world.toCampaignBounds(map.id, {
-        min: local(cell.bounds.min),
-        max: local(cell.bounds.max),
-      });
-      const nearest = Object.fromEntries(
-        AXES.map((axis) => [
-          axis,
-          Math.max(bounds.min[axis], Math.min(bounds.max[axis], eye[axis])),
-        ])
-      );
-      if (Math.max(...AXES.map((axis) => Math.abs(nearest[axis] - eye[axis]))) > 5 + EPSILON)
-        return false;
-      return world.hasSurfaceLineOfSight(position, nearest, sight);
-    });
+    return doorLeafCells(world, connection, { ...options, open: false }).some((cell) =>
+      canReachLeaf(map, cell)
+    );
   });
   const logical = (world.getLogicalPassages?.(observer.mapId) || [])
     .filter((passage) => {
@@ -159,6 +203,10 @@ export function nearbyDoors(world, observer, options = {}) {
       if (hearthfoldPortcullis(world, passage)) return false;
       const map = world.getMapSnapshot(observer.mapId);
       const end = passage.ends?.find((entry) => entry.mapId === observer.mapId) || passage;
+      if (end.apertureId)
+        return alderMappedDoorPanel(map, { ...passage, open: false }).cells.some((cell) =>
+          canReachLeaf(map, cell)
+        );
       if (passage.kind === 'trap-door') {
         const hatch = world
           .getInteriorHatches()

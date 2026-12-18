@@ -56,7 +56,10 @@ import {
 import { prepareHearthfoldVillageSupportReview } from './HearthfoldVillageSupportReview.js';
 import { prepareHearthfoldVillageHomesReview } from './HearthfoldVillageHomesReview.js';
 import { prepareHearthfoldCityResidencesReview } from './HearthfoldCityResidencesReview.js';
-import { prepareAlderCourtReview } from './HearthfoldCastleAssembly.js';
+import {
+  prepareAlderCourtReview,
+  prepareAlderNativeCastleReview,
+} from './HearthfoldCastleAssembly.js';
 import {
   prepareHearthfoldCityCommerceReview,
   prepareHearthfoldCityCraftsReview,
@@ -227,6 +230,23 @@ export async function generateHearthfoldCityDefencesReview(gm) {
 
 export async function generateAlderCourtReview(gm) {
   return generateHearthfoldPilot(gm, prepareAlderCourtReview, 'Alder Court linked-room review');
+}
+
+export async function generateAlderNativeCastleReview(gm) {
+  return generateHearthfoldPilot(
+    gm,
+    prepareAlderNativeCastleReview,
+    'Alder Court native castle review'
+  );
+}
+
+export async function generateBaileyNativeCastleReview(gm) {
+  const { prepareBaileyNativeCastleReview } = await import('./HearthfoldBailey.js');
+  return generateHearthfoldPilot(
+    gm,
+    prepareBaileyNativeCastleReview,
+    'Three-Gate Bailey native castle review'
+  );
 }
 
 export async function generateHearthfoldBuildingShowcase(gm) {

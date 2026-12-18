@@ -602,6 +602,29 @@ test('a saved doorway plans five feet of real travel in both directions without 
   expect(reopened.getConnections('inside')).toEqual([door]);
 });
 
+test('entering a rotated room turns with travel and exiting looks back along the outdoor bearing', () => {
+  const { world, door, context } = fixture();
+  const scene = world.save();
+  Object.assign(
+    scene.maps.find(({ id }) => id === 'inside'),
+    {
+      originFeet: { x: 30, y: 0, z: 5 },
+      quarterTurns: 1,
+    }
+  );
+  door.ends[1].positionFeet = { x: 7.5, y: 0, z: 22.5 };
+  const rotated = CampaignWorld.fromScene(scene, context);
+  rotated.addConnection(door);
+  const outward = rotated.planConnection(door.id, 'map-main', { x: 0.5, y: 0, z: 2.5 });
+  expect(outward.targetWorld).toEqual({ x: 1.5, y: 0, z: 4.5 });
+  expect(outward.targetFacingAngle).toBeCloseTo(Math.PI / 2);
+  expect(outward.doorwayTurn).toBeCloseTo(-Math.PI / 2);
+  const returning = rotated.planConnection(door.id, 'inside', outward.targetWorld);
+  expect(Math.cos(returning.targetFacingAngle)).toBeCloseTo(-1);
+  expect(returning.doorwayTurn).toBeUndefined();
+  expect(Math.cos(returning.doorwayYaw)).toBeCloseTo(-1);
+});
+
 test('a doorway cannot bridge unsupported space between its supported endpoints', () => {
   const { world, door } = fixture();
   world.addConnection(door);

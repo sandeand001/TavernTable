@@ -433,6 +433,23 @@ export function buildSurfaceRange({
       }
       const standingHeight = Math.max(current.heightFeet, support.heightFeet);
       const radius = bodyRadiusFeet;
+      const from = { x: currentX, y: standingHeight, z: currentZ };
+      const to = { x: targetX, y: standingHeight, z: targetZ };
+      const levelStride =
+        distanceMetric === 'physical' &&
+        !curved &&
+        Math.abs(current.heightFeet - support.heightFeet) < 1e-7;
+      // Even one level slab can have an opening between neighbouring footsteps.
+      if (
+        levelStride &&
+        !target.directGoal &&
+        !clearFloorSegment(
+          followingStairs ? { ...floorContext, distanceMetric } : floorContext,
+          from,
+          to
+        )
+      )
+        continue;
       const body = {
         min: {
           x: Math.min(currentX, targetX) - radius,
@@ -447,6 +464,7 @@ export function buildSurfaceRange({
       };
       const clear =
         target.directGoal ||
+        levelStride ||
         (curved
           ? geometry.isGroundSpaceClear(body, standingHeight + MAX_STEP_HEIGHT_FEET)
           : geometry.isSpaceClear(body));
@@ -458,8 +476,8 @@ export function buildSurfaceRange({
               Math.abs(targetX - currentX) > 1e-7 &&
               Math.abs(targetZ - currentZ) > 1e-7)) &&
           geometry.isSweptSpaceClear?.(
-            { x: currentX, y: standingHeight, z: currentZ },
-            { x: targetX, y: standingHeight, z: targetZ },
+            from,
+            to,
             radius,
             standingHeight,
             standingHeight + bodyHeightFeet,
@@ -469,8 +487,8 @@ export function buildSurfaceRange({
         !(
           (current.layerId === 'stairs' || support.layerId === 'stairs') &&
           geometry.isSweptGroundSpaceClear?.(
-            { x: currentX, y: standingHeight, z: currentZ },
-            { x: targetX, y: standingHeight, z: targetZ },
+            from,
+            to,
             radius,
             standingHeight,
             standingHeight + bodyHeightFeet,
@@ -592,6 +610,8 @@ export function getSurfaceRoute(
       if (range.isOccupied?.(gridX, gridY, support.heightFeet, range.bodyHeightFeet ?? 5))
         return null;
       const radius = range.bodyRadiusFeet ?? SURFACE_BODY_RADIUS_FEET;
+      const clearApproach =
+        range.distanceMetric === 'physical' ? clearFloorSegment : canTraverseFloorSegment;
       const precise = [...range.tiles]
         .flatMap(([entryKey, cell]) => {
           const x = cell.xFeet ?? (cell.gridX + 0.5) * FEET_PER_GRID_SQUARE;
@@ -611,7 +631,7 @@ export function getSurfaceRoute(
             surfaceMovementCost(range, { x, y: cell.heightFeet, z }, nearFeet, distance);
           const cost = surfaceCost(rawCost, range.roundingOffsetFeet ?? 0, range.distanceMetric);
           if (cost > range.speed + 1e-7) return [];
-          if (!canTraverseFloorSegment(range, { x, y: cell.heightFeet, z }, nearFeet)) return [];
+          if (!clearApproach(range, { x, y: cell.heightFeet, z }, nearFeet)) return [];
           const samples = Math.max(1, Math.ceil(Math.hypot(x - nearFeet.x, z - nearFeet.z)));
           for (let i = 1; i < samples; i++)
             if (

@@ -7638,7 +7638,7 @@ test('a short walk waits for cold locomotion assets instead of sliding', async (
   let release;
   let requested = false;
   const gate = new Promise((resolve) => (release = resolve));
-  await page.route('**/assets/animated-sprites/Walking.fbx', async (route) => {
+  await page.route('**/assets/animated-sprites/humanoid-motion.bin', async (route) => {
     requested = true;
     await gate;
     await route.continue();

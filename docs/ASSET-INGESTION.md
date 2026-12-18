@@ -306,6 +306,43 @@ This completes source ingestion, not playable castle qualification. Floor
 assembly, controllable doors, vertical travel, visibility, actor movement and
 save/reopen must pass their normal runtime checks before deployment.
 
+## Shared humanoid startup motion
+
+The [action catalogue](../src/config/HumanoidActionCatalog.js) selects the
+non-lazy FBX sources. The [motion builder](../tools/animations/prepare-humanoid-motion.js)
+reads those originals with the pinned Three.js loader in local headless Chrome.
+Using Chrome for the build and checks avoids Node/browser rounding differences
+in bone rotations. Requests are served from the checkout, not a running campaign.
+The builder stores only the
+transform hierarchies, clip metadata and original Float32 keyframes in one
+compressed game asset. No target characters, skins, textures, equipment or
+keys go into the pack. The original [Mixamo terms](../assets/FRONTEND-NOTICES.txt)
+still apply; this is not a redistributable animation library.
+
+The first character loads and verifies the pack. Characters share the source
+motions, not their playback state. Retargeting, heading correction, climbing,
+landing and prone calculations still run before movement is ready. Lazy actions
+use their existing loaders unless the source is already in the pack (bunk
+climbing and stepping down). The frontend excludes superseded animation-only
+FBXs, but retains `Standing Idle.fbx` as the mannequin model.
+
+After changing an eager source, its catalogue membership, the format or Three.js,
+regenerate the pack and its digest first. Then regenerate the cover measurements
+with the authorized character provider, comparing all numeric poses:
+
+```powershell
+npm run resources:motion
+npm run resources:cover
+npm run resources:motion:check
+npm run resources:cover:check
+npm run test:browser -- humanoid-motion.spec.js
+```
+
+The motion check compares the shipped bytes against regeneration. The
+[browser comparison](../tests/browser/humanoid-motion.spec.js) checks every take, keyframe and rest hierarchy
+against the original FBXs. A missing or mismatched pack fails character setup
+and can be retried; it never substitutes an unanimated character.
+
 ## Quaternius animation Source intake: 2026-12-11
 
 The owner's two downloaded **Source** archives now reside beside their retained

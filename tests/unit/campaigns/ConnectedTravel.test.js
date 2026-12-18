@@ -238,6 +238,46 @@ test('ordinary five-foot stair landing cells cost twenty feet and retain a reach
   }
 });
 
+test('a creature crossing the inn door faces into the room and keeps its approach-side camera', async () => {
+  const gm = await fixture();
+  const actor = gm.placedTokens[0];
+  const sourceCamera = { ...gm.threeSceneManager.snapshotView(), yaw: Math.PI };
+  gm.threeSceneManager.restoreView(sourceCamera);
+  gm.campaignView.showMap('ground-floor');
+  gm.campaignView.setCamera({ ...sourceCamera, yaw: 0 });
+  gm.campaignView.focus(actor.id);
+  actor.facingAngle = Math.PI;
+  try {
+    await travelCampaignConnection(gm, actor, 'building-door');
+    expect(actor.mapId).toBe('ground-floor');
+    expect(actor.world).toEqual({ x: 0.5, y: 0, z: 6.5 });
+    expect(actor.facingAngle).toBeCloseTo(0);
+    expect(gm.threeSceneManager.snapshotView().yaw).toBeCloseTo(Math.PI);
+    expect(gm.threeSceneManager.snapshotView().target).toEqual(actor.world);
+  } finally {
+    dispose(gm);
+  }
+});
+
+test('leaving the inn faces the camera back at the departing creature, even from a side view', async () => {
+  const gm = await fixture({ mapId: 'ground-floor', position: { x: 0.5, y: 0, z: 6.5 } });
+  const actor = gm.placedTokens[0];
+  try {
+    const view = { ...gm.threeSceneManager.snapshotView(), yaw: 0.81, zoom: 1.6 };
+    gm.threeSceneManager.restoreView(view);
+    await travelCampaignConnection(gm, actor, 'building-door');
+    const camera = gm.threeSceneManager.snapshotView();
+    expect(actor.mapId).toBe('map-main');
+    expect(Math.cos(actor.facingAngle)).toBeCloseTo(-1);
+    expect(Math.cos(camera.yaw)).toBeCloseTo(-1);
+    expect(camera.target).toEqual(actor.world);
+    expect(camera.zoom).toBeCloseTo(view.zoom);
+    expect(camera.pitch).toBeCloseTo(view.pitch);
+  } finally {
+    dispose(gm);
+  }
+});
+
 test('a rejected destination save restores the source, refunds movement and can retry saving safely', async () => {
   const store = new CampaignStore({
     indexedDB: testIndexedDB(),

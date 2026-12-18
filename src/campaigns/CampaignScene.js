@@ -77,6 +77,7 @@ function validateCamera(camera) {
     !finite(camera.yaw) ||
     !finite(camera.pitch, -Math.PI, Math.PI) ||
     !finite(camera.zoom, 0.001, 10000) ||
+    (camera.frameExit !== undefined && typeof camera.frameExit !== 'boolean') ||
     typeof camera.topDown !== 'boolean' ||
     typeof camera.isometric !== 'boolean' ||
     typeof camera.manualLock !== 'boolean' ||

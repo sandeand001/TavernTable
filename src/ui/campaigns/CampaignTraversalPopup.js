@@ -10,6 +10,7 @@ import { logger, LOG_CATEGORY } from '../../utils/logger/Logger.js';
 import { isFloorSurface } from '../../terrain/SurfaceNavigation.js';
 import { changeCampaignDoor } from '../../campaigns/CampaignDoorActions.js';
 import { hearthfoldPortcullis } from '../../campaigns/HearthfoldGatehouse.js';
+import { ALDER_GATE } from '../../campaigns/HearthfoldAlderFittings.js';
 import { movementMetricFor } from '../../entities/creatures/movement/movementRules.js';
 import { isLogicalStairSupport } from '../../campaigns/CampaignLogicalPassageTravel.js';
 import { fallingDice } from '../../rules/falling.js';
@@ -50,7 +51,7 @@ export default class CampaignTraversalPopup {
         }
         this._cancelApproachOffer();
         this.hide();
-      } else if (!this.root.hidden && !this.pending) this._refresh();
+      } else this.refresh();
     };
     this.keyDown = (event) => {
       if (event.key === 'Escape' && (this.approach || !this.root.hidden)) {
@@ -328,6 +329,15 @@ export default class CampaignTraversalPopup {
     if (hadFocus) this.gameManager.getEventCanvas?.()?.focus({ preventScroll: true });
   }
 
+  refresh() {
+    if (this.root.hidden || this.pending) return;
+    if (!this.surfaceTarget && !this._connection()) {
+      this.hide();
+      return;
+    }
+    this._refresh();
+  }
+
   _captureFeature(event) {
     if (this.root.contains(event.target)) return;
     const gm = this.gameManager;
@@ -481,7 +491,14 @@ export default class CampaignTraversalPopup {
         ? [
             {
               kind: 'door',
-              name: this.controlOnly ? 'Gate capstan' : connection.name || 'Door',
+              name: this.controlOnly
+                ? connection?.doorProfile === ALDER_GATE ||
+                  /:(?:alder-exterior|bailey-exterior:(?:cart|well)):portcullis$/.test(
+                    connection?.id
+                  )
+                  ? 'Gate lever'
+                  : 'Gate capstan'
+                : connection.name || 'Door',
               actionLabel: '',
               allowed: true,
             },
@@ -662,13 +679,26 @@ export default class CampaignTraversalPopup {
     if (!nearby && !['door', 'trap-door'].includes(door?.kind)) return;
     const gate =
       this.controlOnly ||
+      door?.doorProfile === ALDER_GATE ||
       this._connection()?.door?.mechanism === 'portcullis' ||
       door?.control?.kind === 'portcullis' ||
       (!player && hearthfoldPortcullis(gm.campaignWorld, door));
+    if (player && gate && !this.controlOnly) return;
+    const roofHatch = door.id.endsWith('-roof:hatch');
     const actions = [
       [
         door.open ? 'close' : 'open',
-        gate ? (door.open ? 'Lower gate' : 'Raise gate') : door.open ? 'Close door' : 'Open door',
+        gate
+          ? door.open
+            ? 'Lower gate'
+            : 'Raise gate'
+          : roofHatch
+            ? door.open
+              ? 'Close hatch'
+              : 'Open hatch'
+            : door.open
+              ? 'Close door'
+              : 'Open door',
       ],
       ...(!player
         ? [
@@ -694,7 +724,7 @@ export default class CampaignTraversalPopup {
       button.title =
         player && !nearby
           ? gate
-            ? 'Move your active character within 5 feet of the gate capstan.'
+            ? 'Move your active character within 5 feet of the inside gate control.'
             : 'Move your active character within 5 feet of the visible door.'
           : action === 'open' && door.locked
             ? player
@@ -822,6 +852,7 @@ export default class CampaignTraversalPopup {
         ? await changeCampaignView(this.gameManager, {
             mapId: option.targetMapId,
             ...(option.targetWorld ? { targetWorld: option.targetWorld } : {}),
+            doorway: option.doorway,
           })
         : await travelCampaignConnection(this.gameManager, actor, id, { action });
       this.hide();

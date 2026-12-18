@@ -56,6 +56,8 @@ export class TerrainEngineSceneAdapter {
               gm.campaignWorld.getMap(gm.campaignMapId).base === 'floor' ? 0.5 : null
             );
           e.configureGeometryScale((gm.spatial.elevationUnit * 5) / gm.spatial.tileWorldSize);
+          if (kind === 'load' && e.geometry.hasCurves && gm.campaignWorld && gm.campaignMapId)
+            e.geometry.shareSolidCells(gm.campaignWorld.getMapGeometry(gm.campaignMapId));
           gm.notifyTerrainHeightsChanged();
         }
       }),

@@ -1,4 +1,5 @@
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
+import { isCastleExterior } from '../config/assets/HearthfoldCastleMaps.js';
 import {
   COMPACT_STAIR_PROFILE,
   ConnectionUnavailableError,
@@ -7,6 +8,7 @@ import {
   connectionFeatureBounds,
   connectionOpeningAxis,
   connectionGroundEntry,
+  physicalDoorwayAlignment,
   connectionWideCoordinate,
   windowCreatureDimensions,
   windowCreatureFitsSize,
@@ -21,6 +23,12 @@ import {
   facingAngleFromDirection,
 } from '../entities/creatures/TokenMovement.js';
 import { planPhysicalLadder } from './CampaignLadderClimb.js';
+import {
+  HEARTHFOLD_CELLAR_HATCH,
+  HEARTHFOLD_ROOF_HATCH,
+  isHearthfoldCastleHatch,
+} from './HearthfoldCellarHatch.js';
+import { ALDER_GATE, ALDER_KEEP_DOORS, ALDER_TURRET_DOOR } from './HearthfoldAlderFittings.js';
 
 export {
   ConnectionUnavailableError,
@@ -108,12 +116,38 @@ export function validateConnections(connections, maps) {
     if (
       !owner ||
       (connection.doorProfile !== undefined &&
-        (connection.doorProfile !== HEARTHFOLD_HALL_DOOR_PROFILE ||
+        (![
+          HEARTHFOLD_HALL_DOOR_PROFILE,
+          HEARTHFOLD_CELLAR_HATCH,
+          HEARTHFOLD_ROOF_HATCH,
+          ALDER_GATE,
+          ALDER_TURRET_DOOR,
+          ...Object.values(ALDER_KEEP_DOORS),
+        ].includes(connection.doorProfile) ||
           connection.kind !== 'door' ||
-          sameMap ||
-          connection.ends.some(({ mapId }) => !byId.get(mapId).castleRoom) ||
+          sameMap !== (connection.doorProfile === ALDER_GATE) ||
+          (connection.doorProfile !== ALDER_GATE &&
+            (connection.doorProfile === ALDER_TURRET_DOOR
+              ? !connection.ends.some(({ mapId }) => byId.get(mapId).castleRoom)
+              : connection.ends.some(
+                  ({ mapId }) =>
+                    !byId.get(mapId).castleRoom &&
+                    !(
+                      Object.values(ALDER_KEEP_DOORS).includes(connection.doorProfile) &&
+                      connection.ends.some((end) => byId.get(end.mapId).castleRoom)
+                    ) &&
+                    !(
+                      connection.doorProfile === HEARTHFOLD_ROOF_HATCH &&
+                      mapId === feature.mapId &&
+                      isCastleExterior(mapId)
+                    )
+                ))) ||
           !connection.ends.some(({ mapId }) => mapId === feature.mapId) ||
-          feature.volumeIds?.length !== 1)) ||
+          feature.volumeIds?.length !== 1 ||
+          (isHearthfoldCastleHatch(connection) &&
+            (feature.mapId !== connection.ends[1].mapId ||
+              byId.get(connection.ends[0].mapId).originFeet.y + connection.ends[0].positionFeet.y >=
+                owner.originFeet.y + connection.ends[1].positionFeet.y)))) ||
       (terrainFeature
         ? connection.kind !== 'opening' ||
           feature.volumeIds !== undefined ||
@@ -293,7 +327,9 @@ export function connectionFlightEntry(world, connection, mapId, localWorld, opti
 
 function supported(world, position, options, minimumHeight = position.y) {
   return world.listLocationMaps(options.mapId).some(({ id }) => {
-    const map = world.getMap(id);
+    // A stair tests every half-foot against the same immutable boards. Do not
+    // deep-copy the entire native ward for each sample.
+    const map = world.getMapSnapshot(id);
     const local = world.toMapPosition(id, position);
     const scale = 5 / map.grid.tileWorldSize;
     const x = local.x * scale;
@@ -354,6 +390,7 @@ export function planConnection(world, connection, mapId, localWorld, options = {
       ? windowCreatureDimensions(options.creatureSize)
       : { height: 5, width: 1 };
   if (connection.enabled === false) unavailable('This connection is unavailable');
+  if (isHearthfoldCastleHatch(connection)) unavailable('Use the stairs to pass through the hatch');
   if (connection.kind === 'door' && connection.open !== true)
     unavailable(connection.locked ? 'This door is locked' : 'Open the closed door before crossing');
   const featureBounds = connectionFeatureBounds(world, connection, options);
@@ -497,6 +534,23 @@ export function planConnection(world, connection, mapId, localWorld, options = {
       },
     };
     let intersects = (bounds) => boundsIntersectSolid(body, bounds, 0);
+    if (
+      !flying &&
+      connection.kind === 'door' &&
+      Math.abs(previous.x - current.x) > EPSILON &&
+      Math.abs(previous.z - current.z) > EPSILON
+    ) {
+      // The unused corners of a diagonal doorway's box are not part of the walking path.
+      intersects = (solid) =>
+        sweptBodyIntersectsSolid(
+          previous,
+          current,
+          dimensions.width / 2,
+          bottom,
+          body.max.y,
+          solid
+        );
+    }
     if (compact) {
       const standing = Math.max(previous.y, current.y);
       const from = campaignToMapFeet(stairMap, { ...previous, y: standing });
@@ -529,6 +583,12 @@ export function planConnection(world, connection, mapId, localWorld, options = {
   const targetWorld =
     physicalLadder?.targetWorld ??
     world.toMapPosition(targetMapId, flying ? flightPoint(exit) : exit);
+  const doorway = physicalDoorwayAlignment(
+    world,
+    connection,
+    connection.ends[index],
+    connection.ends[1 - index]
+  );
   let ladderFacing = null;
   if (ladder && !physicalLadder) {
     const height = Math.max(...featureBounds.map((bounds) => bounds.max.y - bounds.min.y));
@@ -556,6 +616,7 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     routeFeet,
     ...(ladder ? { connectionMotion: 'ladder' } : {}),
     ...(ladderFacing !== null ? { targetFacingAngle: ladderFacing } : {}),
+    ...doorway,
     costFeet: Math.max(0, Math.ceil(cost / 5 - EPSILON) * 5),
     ...(flying ? { travelMode: 'fly', targetPose: { kind: 'flight', world: targetWorld } } : {}),
     facingDelta:
