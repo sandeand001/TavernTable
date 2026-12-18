@@ -7,6 +7,13 @@ const { parse } = require('acorn');
 const { JSDOM } = require('jsdom');
 const { validateApplicationRuntime } = require('../../src/campaigns/CloudRuntime.js');
 const { FIREBASE_BROWSER_VERSION } = require('../../src/campaigns/CloudAccount.js');
+const {
+  HUMANOID_MOTION_FILE,
+  HUMANOID_MOTION_PATHS,
+} = require('../../src/config/HumanoidActionCatalog.js');
+const {
+  HUMANOID_MOTION_SHA256,
+} = require('../../src/config/token-adapter/HumanoidMotionDigest.js');
 const { isProtectedAssetFile } = require('../public-files.js');
 
 const COMPATIBILITY = Object.freeze({ runtime: 1, participant: 1, privateCache: 1 });
@@ -44,6 +51,7 @@ const PLAYER_DICE_ASSETS = [
   ),
 ];
 const FIXED_ASSETS = [
+  HUMANOID_MOTION_FILE,
   'assets/Items/d20-gold.glb',
   'assets/terrain/3d Assets/Tropical/source/MZRa_Pack_M02P.fbx',
   'assets/terrain/3d Assets/License_Pro.txt',
@@ -203,6 +211,8 @@ async function runtimeAssetSelection(root) {
       const filename = diskPath(root, source);
       candidateFiles++;
       candidateBytes += (await fs.stat(filename)).size;
+      // Standing Idle is also a character mesh. Keep direct model references, not packed clips.
+      if (HUMANOID_MOTION_PATHS.has(source) && !references.has(source)) continue;
       const stem = path.parse(entry.name).name;
       const referenced =
         representative ||
@@ -336,6 +346,8 @@ async function applicationSources(root, html) {
 }
 
 async function publicAssets(root) {
+  const motion = await fileDigest(await sourceFile(root, HUMANOID_MOTION_FILE));
+  if (motion.sha256 !== HUMANOID_MOTION_SHA256) throw invalid('Invalid humanoid motion pack');
   const runtimeAssets = await runtimeAssetSelection(root);
   const selected = new Set(FIXED_ASSETS);
   for (const source of runtimeAssets.files) selected.add(source);

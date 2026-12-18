@@ -5,7 +5,7 @@ const { JSDOM } = require('jsdom');
 const { Token3DAdapter } = require('../src/scene/Token3DAdapter.js');
 const { CHARACTER_DEFINITIONS } = require('../src/config/CharacterCatalog.js');
 const { TOKEN_3D_MODELS } = require('../src/config/token-adapter/MannequinConfig.js');
-const { getManualAction } = require('../src/config/HumanoidActionCatalog.js');
+const { getManualAction, HUMANOID_MOTION_FILE } = require('../src/config/HumanoidActionCatalog.js');
 const { COVER_POSES } = require('../src/config/token-adapter/CoverMetrics.js');
 const { decryptProtectedAsset } = require('../src/core/ProtectedAsset.js');
 const { loadProtectedAssetKeys } = require('./cloud/protected-assets.js');
@@ -15,8 +15,11 @@ const PROTECTED_COVER_IMPLEMENTATION = [
   'src/config/HumanoidActionCatalog.js',
   'src/config/WeaponVisualCatalog.js',
   'src/config/token-adapter/MannequinConfig.js',
+  'src/config/token-adapter/HumanoidMotionDigest.js',
   'src/scene/token-adapter/AnimationController.js',
+  'src/scene/token-adapter/HumanoidMotionPack.js',
   'src/scene/token-adapter/HumanoidRig.js',
+  HUMANOID_MOTION_FILE,
   'src/scene/token-adapter/ManualActionMotion.js',
   'src/scene/token-adapter/MeshFactory.js',
   'src/scene/token-adapter/WeaponVisuals.js',
@@ -73,6 +76,10 @@ async function measureCoverPoses(root = path.resolve(__dirname, '..')) {
     }
   }
   class CoverAdapter extends Token3DAdapter {
+    _readHumanoidMotionPack() {
+      return fs.readFile(path.join(root, HUMANOID_MOTION_FILE));
+    }
+
     _getFBXLoaderCtor() {
       return Promise.resolve(LocalFBXLoader);
     }

@@ -14,6 +14,8 @@ export const COVER_POSES = {
       '0ba3491905b04b1bab34917f85bbc1a2c1fde41d64f0fbbeeb31473b227c29fe',
     'assets/animated-sprites/Yaku J Ignite.fbx':
       'b876f19b25deb34bc50c54c20423a2098884ef7797a3940b69fdfad6f3c0163d',
+    'assets/animated-sprites/humanoid-motion.bin':
+      '321d1b82219e1e4bdf6e712ced59d1fedab8825640152e246cd0d0a0d2695d47',
     'assets/animated-sprites/stand to cover (2).fbx':
       '0f8b0b2928dec4ec323377c868450c5f6280f4d41e39a6f819a3303b61621f9e',
     'assets/protected/quaternius-elf-female.ttasset':
@@ -31,25 +33,29 @@ export const COVER_POSES = {
     'src/config/CharacterCatalog.js':
       '6f1256740c3ccbb903c151fd8e140a26b1fbbcac0e5a4852cce05036c3e5fa1e',
     'src/config/HumanoidActionCatalog.js':
-      '6abcf817cd17385b6a45ecb250acfe5eec317196f263ecf9bd0b951aefa166e3',
+      '789b3a2217a6f3d79f65a58ac1016fda57917331b09a934292965e23334b1cae',
     'src/config/WeaponVisualCatalog.js':
-      'e6350187028d4b6da65aee48d26710e74ba5757c7ce44bdb5a5d5bee1504e8e1',
+      '9255c10bf351305338dae871b34be3eca4319349d39fadb2191d467ac4fbab5e',
+    'src/config/token-adapter/HumanoidMotionDigest.js':
+      'febad3cb9693131c3edef460eba22753b577994ccc4c63735206c0389f3b8010',
     'src/config/token-adapter/MannequinConfig.js':
-      '278c1340d21415cfd28a492d0af4a87725da05ab46785e613726e969eb941230',
+      '58d3f34bcbcaec6fc6c823a99df2721e0a9f7dc20263e302f857174dce33956f',
     'src/scene/token-adapter/AnimationController.js':
-      '62c9305cd9a836362765cf4e16685071439b6f345c70e4026d69e9e0f5bd574b',
+      '1e2486dbb7a25703fd63b37e4f5c4ed491fb5694e5246c5f5741e414c7f85479',
+    'src/scene/token-adapter/HumanoidMotionPack.js':
+      '098a3c7ccdb08087d6a5268840f9c387c21c223a0fdcfae3e018dce5970c76a9',
     'src/scene/token-adapter/HumanoidRig.js':
-      'f8b76376606b8e4d0a8ec01fa2deb7ff425bf51d290344c6f18ac8b405f54d2e',
+      'ce070d51f4202409d3e00a9f30b8f1ba44db9963d0ed726c7e7f483816a13765',
     'src/scene/token-adapter/ManualActionMotion.js':
-      '217f45eb6a59de4a3fba2bca94834118d5a360529fdcc04be47facf8bb081137',
+      'f3cd5ba10c4a080371c48d577840d455602f427db950b56362bbabd3eecc1eb1',
     'src/scene/token-adapter/MeshFactory.js':
-      '435a3d2d6774684a14f28a5abe4d456e56fb9e906bf3eaaea75b02bc0fc9111c',
+      '9990e9ee3a2d636e3ec8336306f49ec900af626c883ab9206d03001c5607a75d',
     'src/scene/token-adapter/WeaponVisuals.js':
-      'c3b12b87c56aefa137bc56b563fa186fa8dc15d8cb6bacd1a83b64b025f7f5ff',
+      'bba183ff470ada733ed67608e3a84da45a8eafb77c760364cccc0591e5d954ed',
     'src/scene/token-adapter/spatial/RootMotion.js':
-      'd6cdfb0d916d650bc546998a72c0ce0ec2b47c76c5d6d13e8c7d2a37e8663f24',
+      '39fed4e1e4f92b6d81395d409b42d78ab7823a8a651cb5b5dda9bdcefd3d404d',
     'tools/measure-cover-poses.js':
-      '43cd314dbe6998e029bb79ae9e46a09f1a1d852b7dfe553d826804273edaf436',
+      '127a7c1660fea939ffe32b8b069d67bd6d0bbabc1690ed4aad426a612b3d603f',
   },
   metrics: {
     mannequin: {

@@ -20,7 +20,13 @@ import {
   PRONE_TRANSITION_BLEND_SECONDS,
 } from '../../config/token-adapter/MannequinConfig.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
-import { COMBAT_STANCES, getManualAction } from '../../config/HumanoidActionCatalog.js';
+import {
+  COMBAT_STANCES,
+  getManualAction,
+  HUMANOID_MOTION_FILE,
+  HUMANOID_MOTION_PATHS,
+} from '../../config/HumanoidActionCatalog.js';
+import { decodeHumanoidMotionPack } from './HumanoidMotionPack.js';
 import {
   HUMANOID_HIPS,
   cloneHumanoidRig,
@@ -268,14 +274,23 @@ async function _loadAnimationClip(path, options = {}) {
   }
 }
 
+function _readHumanoidMotionPack(three) {
+  return new three.FileLoader().setResponseType('arraybuffer').loadAsync(HUMANOID_MOTION_FILE);
+}
+
 async function _loadAnimationSource(path, options = {}) {
-  const cacheKey = `${path.toLowerCase()}::${options.format || 'FBX'}::${options.rig || ''}`;
-  if (this._animationSourceCache.has(cacheKey)) {
-    return this._animationSourceCache.get(cacheKey);
-  }
-  const loading = (async () => {
+  const format = options.format || 'FBX';
+  const packed = format === 'FBX' && !options.rig && HUMANOID_MOTION_PATHS.has(path);
+  const cacheKey = packed
+    ? HUMANOID_MOTION_FILE
+    : `${path.toLowerCase()}::${format}::${options.rig || ''}`;
+  const load = async () => {
     const three = await this._getThree();
     if (!three) throw new Error('Character animation loading requires Three.js');
+    if (packed) {
+      const bytes = await this._readHumanoidMotionPack(three);
+      return decodeHumanoidMotionPack(bytes, three);
+    }
     const variants = this._buildPathVariants(path);
     if (options.format === 'GLB') {
       const GLTFLoaderCtor = await this._getGLTFLoaderCtor();
@@ -306,14 +321,20 @@ async function _loadAnimationSource(path, options = {}) {
       }
     }
     throw new Error(`Unable to load configured FBX animation: ${path}`);
-  })();
-  this._animationSourceCache.set(cacheKey, loading);
-  try {
-    return await loading;
-  } catch (error) {
-    this._animationSourceCache.delete(cacheKey);
-    throw error;
+  };
+  // Share one in-flight decode across clips and appearances, but never cache a failure.
+  const cache = this._animationSourceCache;
+  if (!cache.has(cacheKey)) {
+    const pending = load().catch((error) => {
+      if (cache.get(cacheKey) === pending) cache.delete(cacheKey);
+      if (packed)
+        throw new Error(`Unable to load humanoid motion pack: ${error.message}`, { cause: error });
+      throw error;
+    });
+    cache.set(cacheKey, pending);
   }
+  const result = await cache.get(cacheKey);
+  return packed ? result.get(path) : result;
 }
 
 function _buildAnimationCacheKey(path, targetKey, retarget, clipName) {
@@ -1149,6 +1170,7 @@ export function installAnimationMethods(prototype) {
   prototype._resolveAnimationClip = _resolveAnimationClip;
   prototype._loadAnimationClip = _loadAnimationClip;
   prototype._loadAnimationSource = _loadAnimationSource;
+  prototype._readHumanoidMotionPack = _readHumanoidMotionPack;
   prototype._buildAnimationCacheKey = _buildAnimationCacheKey;
   prototype._retargetAnimationClip = _retargetAnimationClip;
   prototype._cloneClip = _cloneClip;

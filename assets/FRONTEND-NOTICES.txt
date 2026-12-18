@@ -14,6 +14,8 @@ Characters and animations
 The project owner confirms that the built-in characters, mannequin and
 animation clips were downloaded from Adobe Mixamo. They are used as content
 in the application, not offered as a separate reusable asset library.
+The shared humanoid-motion.bin runtime derivative contains the startup motions
+from those clips and is subject to the same terms.
 Adobe retains its rights to its content. Game use is described at:
 https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html
 Distribution conditions:

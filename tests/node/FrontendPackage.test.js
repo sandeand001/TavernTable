@@ -70,20 +70,25 @@ async function fixture(t) {
   await write('src/core/ModelPostProcessing.js', "export const materialTexture = 'Fixture.png';\n");
   await write(
     'src/config/HumanoidActionCatalog.js',
-    "export const action = { animation: 'Fixture' };\n"
+    "export const actions = ['Fixture', 'Walking', 'Waving', 'Standing Idle'];\n"
   );
   await write(
     'src/config/CharacterCatalog.js',
-    "export const model = 'assets/animated-sprites/Fixture.fbx';\n"
+    "export const models = ['assets/animated-sprites/Fixture.fbx', 'assets/animated-sprites/Standing Idle.fbx'];\n"
   );
   await write('src/config/token-adapter/CoverMetrics.js', 'export const metrics = {};\n');
   await write('src/config/WeaponVisualCatalog.js', 'export const weapons = [];\n');
   await write('src/config/PlayerDiceCatalog.js', 'export const dice = {};\n');
   await write('src/config/assets/PurePolyAssets.js', 'export const assets = [];\n');
   await write('src/config/assets/HearthfoldAssets.js', 'export const assets = [];\n');
+  const motion = 'assets/animated-sprites/humanoid-motion.bin';
+  await write(motion, await fs.readFile(disk(path.resolve(__dirname, '../..'), motion)));
   for (const relative of [
     'assets/animated-sprites/Fixture.fbx',
     'assets/animated-sprites/Unused.fbx',
+    'assets/animated-sprites/Walking.fbx',
+    'assets/animated-sprites/Waving.fbx',
+    'assets/animated-sprites/Standing Idle.fbx',
     'assets/terrain/3d Assets/OBJ/Fixture.obj',
     'assets/terrain/3d Assets/OBJ/Unused.obj',
     'assets/terrain/3d Assets/Textures/Fixture.png',
@@ -199,6 +204,12 @@ async function fixture(t) {
   };
 }
 
+test('a stale shared animation pack cannot be packaged', async (t) => {
+  const f = await fixture(t);
+  await f.write('assets/animated-sprites/humanoid-motion.bin', 'stale');
+  await assert.rejects(f.build('changed-motion'), /invalid humanoid motion pack/i);
+});
+
 test('a deterministic static-only package contains only reachable code, approved runtime assets and verified catalogs', async (t) => {
   const f = await fixture(t);
   const first = await f.build('first');
@@ -207,15 +218,18 @@ test('a deterministic static-only package contains only reachable code, approved
   assert.deepEqual(await verifyCloudFrontend(f.out('first')), first);
   assert.ok(first.files.some((file) => file.source === 'src/name.js'));
   assert.ok(first.files.some((file) => file.source.endsWith('MZRa_Pack_M02P.fbx')));
-  assert.equal(first.assetSelection.candidateFiles, 47);
-  assert.equal(first.assetSelection.selectedFiles, 43);
-  assert.equal(first.assetSelection.excludedFiles, 4);
+  assert.equal(first.assetSelection.candidateFiles, 50);
+  assert.equal(first.assetSelection.selectedFiles, 45);
+  assert.equal(first.assetSelection.excludedFiles, 5);
   assert.equal(
     first.assetSelection.candidateBytes,
     first.assetSelection.selectedBytes + first.assetSelection.excludedBytes
   );
   for (const source of [
     'assets/animated-sprites/Fixture.fbx',
+    'assets/animated-sprites/Standing Idle.fbx',
+    'assets/animated-sprites/Waving.fbx',
+    'assets/animated-sprites/humanoid-motion.bin',
     'assets/terrain/3d Assets/OBJ/Fixture.obj',
     'assets/terrain/3d Assets/Textures/Fixture.png',
     'assets/terrain/3d Assets/Tropical/textures/Fixture.png',
@@ -254,6 +268,7 @@ test('a deterministic static-only package contains only reachable code, approved
     );
   for (const source of [
     'assets/animated-sprites/Unused.fbx',
+    'assets/animated-sprites/Walking.fbx',
     'assets/terrain/3d Assets/OBJ/Unused.obj',
     'assets/terrain/3d Assets/Textures/Unused.png',
     'assets/terrain/3d Assets/Tropical/textures/Unused.png',
