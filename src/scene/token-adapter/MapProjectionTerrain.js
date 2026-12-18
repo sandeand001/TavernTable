@@ -705,17 +705,10 @@ export default class MapProjectionTerrain {
     );
     const connections = this.world.getConnections(active.id);
     const hatches = active.castleRoom ? connections.filter(isHearthfoldCastleHatch) : [];
-    const signature = `${this.gm.campaignMapId}:${this.revision}:${this.world.mapRevision}:${JSON.stringify([nativeInterior, nativeStairReady, stairsOnly, hatches.map(({ id, open }) => [id, open])])}`;
+    const visibleRooms =
+      active.castleRoom && this.gm.playerVisibleMapIds ? [...this.gm.playerVisibleMapIds] : null;
+    const signature = `${this.gm.campaignMapId}:${this.revision}:${this.world.mapRevision}:${JSON.stringify([nativeInterior, nativeStairReady, stairsOnly, visibleRooms, hatches.map(({ id, open }) => [id, open])])}`;
     if (signature === this.wallSignature) return;
-    const references = this.world
-      .listLocationMaps(this.gm.campaignMapId)
-      .map(({ id }) => this.world.getMapGeometry(id));
-    if (
-      signature === this.wallSignature &&
-      references.length === this.wallReferences?.length &&
-      references.every((reference, i) => reference === this.wallReferences[i])
-    )
-      return;
     const cutaway = createInteriorCutaway(this.gm);
     for (const mesh of this.wallMeshes.values()) {
       mesh.geometry.dispose();
@@ -812,7 +805,6 @@ export default class MapProjectionTerrain {
       }
     }
     this.walls.visible = this.wallMeshes.size > 0;
-    this.wallReferences = references;
     this.wallSignature = signature;
   }
 

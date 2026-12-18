@@ -435,6 +435,7 @@ export default class PlayerGameApplication {
     }
     if (this.observerId !== null && !this.traversalPopup)
       this.traversalPopup = new CampaignTraversalPopup({ gameManager: this.gameManager }).attach();
+    else this.traversalPopup?.refresh();
     if (
       result.sharedMovements?.length ||
       result.sharedVisuals?.length ||

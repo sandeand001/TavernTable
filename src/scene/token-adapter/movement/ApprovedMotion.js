@@ -137,10 +137,13 @@ function beginSegment(adapter, job) {
   const start = { ...token.world };
   const world = adapter.gameManager.campaignWorld;
   const targetWorld = job.furnitureApproaches?.get(job.index)?.nativeWorld ?? target.pose.world;
-  const endpoint =
-    target.mapId === token.mapId
-      ? targetWorld
-      : world.toMapPosition(token.mapId, world.toCampaignPosition(target.mapId, targetWorld));
+  // Separate locations have unrelated origins. Keep the actor at the threshold
+  // until the waypoint switches maps instead of walking the offset between them.
+  job.locationTransfer =
+    target.mapId !== token.mapId && world?.sharesLocation(token.mapId, target.mapId) === false;
+  const endpoint = job.locationTransfer
+    ? start
+    : mapPoint(adapter, targetWorld, target.mapId, token.mapId);
   const data = adapter._tokenAnimationData.get(token);
   const dx = endpoint.x - start.x;
   const dy = endpoint.y - start.y;
@@ -687,8 +690,11 @@ function advanceApprovedMovement(delta) {
         token.world = { ...target.pose.world };
         job.sourceKind = target.pose.kind;
         job.sourcePose = target.pose;
-        this._positionMesh(token.__threeMesh, token);
-        this._applyOrientationImmediate(token, target.facingAngle);
+        if (job.locationTransfer) token.__threeMesh.visible = this.isTokenProjectionVisible(token);
+        if (token.__threeMesh.visible) {
+          this._positionMesh(token.__threeMesh, token);
+          this._applyOrientationImmediate(token, target.facingAngle);
+        }
         if (job.index === job.route.length) {
           if (job.continuing) {
             job.waitingForContinuation = 0;

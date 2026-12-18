@@ -46,7 +46,7 @@ export default class CampaignTraversalPopup {
       if (gameManager.campaignViewBusy) {
         this._cancelApproachOffer();
         this.hide();
-      } else if (!this.root.hidden && !this.pending) this._refresh();
+      } else this.refresh();
     };
     this.keyDown = (event) => {
       if (event.key === 'Escape' && (this.approach || !this.root.hidden)) {
@@ -303,6 +303,15 @@ export default class CampaignTraversalPopup {
     const hadFocus = this.root.contains(document.activeElement);
     this.root.hidden = true;
     if (hadFocus) this.gameManager.getEventCanvas?.()?.focus({ preventScroll: true });
+  }
+
+  refresh() {
+    if (this.root.hidden || this.pending) return;
+    if (!this.surfaceTarget && !this._connection()) {
+      this.hide();
+      return;
+    }
+    this._refresh();
   }
 
   _captureFeature(event) {

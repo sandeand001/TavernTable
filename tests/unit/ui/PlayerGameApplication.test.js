@@ -1049,6 +1049,33 @@ test('native nearby-door controls serialize the host mutation and reveal only it
   await app.destroy();
 });
 
+test('a visible traversal control follows DM lock changes and disappears when withdrawn', async () => {
+  const { app, state, requests } = fixture();
+  state.doors = [{ id: 'gate', name: 'Courtyard gate', open: false, locked: true }];
+  try {
+    await app.start();
+    const popup = app.traversalPopup;
+    popup.open('gate', { controlOnly: true });
+    const open = () => popup.root.querySelector('[data-door-action="open"]');
+    expect(open().disabled).toBe(true);
+    for (const locked of [false, true]) {
+      state.sceneRevision++;
+      state.doors[0].locked = locked;
+      await app.showState(state);
+      expect(popup.root.hidden).toBe(false);
+      expect(open().disabled).toBe(locked);
+      expect(popup.root.querySelector('[data-door-action="unlock"]')).toBeNull();
+    }
+    state.sceneRevision++;
+    state.doors = [];
+    await app.showState(state);
+    expect(popup.root.hidden).toBe(true);
+    expect(requests).toEqual([]);
+  } finally {
+    await app.destroy();
+  }
+});
+
 test('native doors reject locked, unknown and uncertain requests without changing the observer or making a host call', async () => {
   const { app, state, requests, gameManager } = fixture();
   state.doors = [{ id: 'locked', name: 'Gate', open: false, locked: true }];

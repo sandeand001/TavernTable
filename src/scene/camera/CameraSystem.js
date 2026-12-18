@@ -144,27 +144,30 @@ function fitExteriorExit(manager, view) {
 
   // Aim one tile above the landing. Move in along the outward bearing, keeping
   // enough vertical space for the sprite and the arch, even under a low roof.
-  const pitch = Math.atan(1 / 5);
   const tangent = Math.tan((PERSPECTIVE_FOV * Math.PI) / 360);
-  const baseRadius = manager._getPerspectiveRadius(pitch, yaw) * view.zoom;
-  for (const height of [4, 3.5, 3, 2.5]) {
-    const zoom = Math.min(manager._maxZoom, (2 * baseRadius * tangent) / (height * tile));
-    const eye = manager._computeIsoPosition({
-      isoPitch: pitch,
-      isoYaw: yaw,
-      cx: target.x,
-      cz: target.z,
-      radius: baseRadius / zoom,
-    });
-    eye.y += target.y + tile;
-    if (!blocked(eye)) {
-      manager._exitFrame = { mapId, zoom, pitch, lift: tile, view };
-      manager._isoPitch = pitch;
-      manager._zoom = manager._targetZoom = zoom;
-      manager.reframe();
-      return;
+  // In a narrow passage even the closest low view can be behind the
+  // opposite wall. Only then raise the eye, keeping the doorway bearing.
+  for (const pitch of [Math.atan(1 / 5), Math.PI / 6, Math.PI / 4, Math.PI / 3]) {
+    const baseRadius = manager._getPerspectiveRadius(pitch, yaw) * view.zoom;
+    for (const height of [4, 3.5, 3, 2.5]) {
+      const zoom = Math.min(manager._maxZoom, (2 * baseRadius * tangent) / (height * tile));
+      const eye = manager._computeIsoPosition({
+        isoPitch: pitch,
+        isoYaw: yaw,
+        cx: target.x,
+        cz: target.z,
+        radius: baseRadius / zoom,
+      });
+      eye.y += target.y + tile;
+      if (!blocked(eye)) {
+        manager._exitFrame = { mapId, zoom, pitch, lift: tile, view };
+        manager._isoPitch = pitch;
+        manager._zoom = manager._targetZoom = zoom;
+        manager.reframe();
+        return;
+      }
+      if (zoom === manager._maxZoom) break;
     }
-    if (zoom === manager._maxZoom) return;
   }
 }
 

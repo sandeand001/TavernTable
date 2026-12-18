@@ -115,6 +115,42 @@ test.each([
   expect(manager.camera.position).toEqual(ordinary);
 });
 
+test('a close curtain wall still leaves a clear view of the sprite and the Crown door', () => {
+  const manager = new CameraHarness({ cols: 45, rows: 49, width: 900, height: 900 });
+  const wall = new three.Box3(new three.Vector3(0, 0, 21.9), new three.Vector3(45, 3.75, 23.7));
+  manager.gameManager.campaignMapId = 'outside';
+  manager.gameManager.campaignWorld = {
+    toCampaignPosition: (_, point) => point,
+    getObstacles: () => [wall],
+  };
+  const view = {
+    ...manager.snapshotView(),
+    target: { x: 20, y: 0, z: 20 },
+    yaw: Math.PI / 2,
+    frameExit: true,
+  };
+  manager.restoreView(view);
+  const eye = manager.camera.position;
+  expect(eye.x).toBeCloseTo(view.target.x);
+  expect(eye.z).toBeGreaterThan(view.target.z);
+  for (const [x, y, z] of [
+    [0, 0.05, 0],
+    [0, 1, 0],
+    [-0.5, 1.5, -0.4],
+    [0.5, 1.5, -0.4],
+    [0, 1.9, -0.4],
+  ]) {
+    const point = new three.Vector3(20 + x, y, 20 + z);
+    const segment = new three.Line3(eye, point);
+    const ray = new three.Ray(eye, segment.delta(new three.Vector3()).normalize());
+    const hit = ray.intersectBox(wall, new three.Vector3());
+    if (hit) expect(hit.distanceTo(eye)).toBeGreaterThan(segment.distance());
+    const projected = point.project(manager.camera);
+    expect(Math.max(Math.abs(projected.x), Math.abs(projected.y))).toBeLessThan(1);
+  }
+  expect(manager.snapshotView().pitch).toBe(view.pitch);
+});
+
 test('an unobstructed exterior arrival retains the original orbit and framing', () => {
   const manager = new CameraHarness();
   manager.gameManager.campaignMapId = 'outside';
