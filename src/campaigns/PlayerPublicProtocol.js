@@ -1422,7 +1422,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
   }
   const gameplay = state.gameplay;
   if (
-    !only(gameplay, ['version', 'commands', 'ownedTokens', 'turn', 'defenceRequests']) ||
+    !only(gameplay, ['version', 'commands', 'ownedTokens', 'turn', 'defenceRequests', 'tracker']) ||
     gameplay.version !== 1 ||
     !Array.isArray(gameplay.commands) ||
     gameplay.commands.some((kind) => !PLAYER_COMMAND_KINDS.includes(kind)) ||
@@ -1580,6 +1580,29 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !(gameplay.turn.tokenId === null || seen.has(gameplay.turn.tokenId)))
   )
     invalid();
+  const tracker = gameplay.tracker;
+  if (
+    tracker !== undefined &&
+    tracker !== null &&
+    (!only(tracker, ['phase', 'round', 'entries']) ||
+      !['initiative', 'turns'].includes(tracker.phase) ||
+      !revision(tracker.round) ||
+      !Array.isArray(tracker.entries) ||
+      tracker.entries.length > 2000 ||
+      new Set(tracker.entries.map((entry) => entry?.tokenId)).size !== tracker.entries.length ||
+      tracker.entries.filter((entry) => entry?.current === true).length > 1 ||
+      tracker.entries.some(
+        (entry) =>
+          !only(entry, ['tokenId', 'name', 'own', 'awaiting', 'current']) ||
+          !id(entry.tokenId) ||
+          typeof entry.name !== 'string' ||
+          entry.name.length > 1000 ||
+          ['own', 'awaiting', 'current'].some(
+            (flag) => entry[flag] !== undefined && entry[flag] !== true
+          )
+      ))
+  )
+    invalid('The public turn order is invalid');
   return state;
 }
 

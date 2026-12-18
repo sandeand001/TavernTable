@@ -1996,10 +1996,25 @@ Changing level updates proficiency and slots, not max HP or feature choices.
 **Core** remains the configuration page. The two play tabs use a compact identity
 header and read-only check/save buttons instead of editable ability boxes.
 
-- **Combat:** choose **Start Turn** to enable scene-wide manual turn tracking.
-  End the current turn, select the next creature, and start its turn. There is
-  no automatic initiative order. **End Combat / Free Play** removes turn
-  enforcement without restoring persistent spell slots or limited uses.
+- **Combat:** choose **Start combat** on the turn tracker, a slim bar at the top of
+  the board above the DM menu, pick the combatants (creatures on the viewed map
+  start selected) and roll initiative from each character sheet. **Roll NPCs**
+  rolls every unrolled NPC on the viewed map digitally. Turn 1 starts once everyone
+  has a value; **End Turn** or **Next turn** then starts the next combatant in
+  initiative order, skipping NPCs at 0 HP. **Manage** edits values, swaps exact
+  ties and adds or removes combatants; **Take turn now** on a sheet starts a turn
+  out of order. On the board, the creature whose turn it is stands in a slowly turning
+  white segmented ring, outside the gold selection ring, so the active creature is
+  easy to spot even when another creature is selected. The tracker's **-** button
+  minimizes it to the round, whose turn it is and **Next turn**; the choice is
+  remembered. When the side panels leave little
+  room, the order moves to a second row and **Manage** and **End combat** fold
+  behind **...**; when there is no room at the top, the tracker and DM menu move to
+  the bottom edge together. Players see the order and current
+  turn for creatures they can see, without initiative values, and the bar is
+  highlighted when they need to roll or act. Without a tracker, **Start Turn**
+  still runs a manual turn. **End combat** removes turn enforcement without
+  restoring persistent spell slots or limited uses.
 - Actions, bonus actions, reactions and remaining attacks have separate budgets.
   **Action** choices are grouped into vertically stacked **Attacks**, **Spells**
   and **Other actions**. Spell attacks stay under Spells; weapon attacks,

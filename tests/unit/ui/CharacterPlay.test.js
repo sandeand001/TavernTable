@@ -901,3 +901,23 @@ test('starting combat while a rest Hit Die is rolling cannot grant healing or sp
   expect(services.library.rest.status(id).hitDice.spent).toBe(0);
   expect(sheets.root.querySelector('[aria-label="Short rest"]').disabled).toBe(true);
 });
+
+test('rolling initiative from the DM Combat tab fills the awaiting turn-order slot', async () => {
+  const dice = await import('../../../src/systems/dice/dice.js');
+  jest.spyOn(dice, 'rollDiceExpression').mockImplementation(async ({ expression, label }) => ({
+    text: `${label}: ${expression} [13] = 13`,
+    total: 13,
+    summary: { label, total: 13, naturalD20: 13, breakdown: `${expression} = 13` },
+  }));
+  await sheets.open(token);
+  const combat = sheets.gameManager.characterServices.combat;
+  combat.startCombat([token]);
+  sheets.root.querySelector('[data-sheet-section="combat"]').click();
+  const prompt = () => sheets.root.querySelector('[data-sheet-key="play-initiative-roll"]');
+  expect(sheets.root.querySelector('[data-sheet-action="turn-start"]')).toBeNull();
+  prompt().click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(combat.turnOrderStatus().entries).toMatchObject([{ token, initiative: 13 }]);
+  expect(combat.history(token)[0].rollText).toBe('Nora: Initiative: 1d20+0 [13] = 13');
+  expect(prompt()).toBeNull();
+});

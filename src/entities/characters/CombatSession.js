@@ -46,6 +46,21 @@ import {
   syncTargetingEffects,
   effectMoveAction,
 } from './combat/targetingEffects.js';
+import {
+  addToTurnOrder,
+  beginTurnOrder,
+  canTakeTurn,
+  createTurnOrder,
+  INITIATIVE_LIMIT,
+  initiativeRoll,
+  isAwaitingInitiative,
+  moveTiedEntry,
+  nextCombatant,
+  readyToBegin,
+  removeFromTurnOrder,
+  setTurnOrderInitiative,
+  turnOrderAfterStart,
+} from './combat/TurnOrder.js';
 
 const EPSILON = 1e-7;
 
@@ -81,6 +96,8 @@ export default class CombatSession {
     this.committing = null;
     this.effects = [];
     this.targeting = null;
+    this.tracker = null;
+    this.trackerNotice = null;
   }
 
   get pending() {
@@ -165,7 +182,7 @@ export default class CombatSession {
     if (this.pending || this.committing || this.moves.size)
       throw new Error('Finish pending work before restoring combat');
     const restored = restoreCombat(data, tokens, this.library);
-    Object.assign(this, restored);
+    Object.assign(this, restored, { trackerNotice: null });
     this._publish();
   }
 
@@ -175,6 +192,12 @@ export default class CombatSession {
   }
 
   startTurn(token) {
+    if (this.tracker?.phase === 'initiative')
+      throw new Error('Finish rolling initiative before starting a turn');
+    return this._startTurn(token);
+  }
+
+  _startTurn(token, advance = null) {
     this._character(token);
     this._assertSettled();
     if (this.isMoving(token)) throw new Error('Finish movement before starting this turn');
@@ -183,6 +206,10 @@ export default class CombatSession {
       session.active = true;
       session.activeToken = token;
       session.turn++;
+      if (session.tracker) {
+        session.tracker = turnOrderAfterStart(session.tracker, token, advance);
+        session.trackerNotice = null;
+      }
       for (const previous of session.states.values()) {
         previous.customTurnUses = Object.fromEntries(
           Object.entries(previous.customTurnUses).filter(([id]) => id.startsWith('npc:'))
@@ -213,6 +240,10 @@ export default class CombatSession {
   endTurn() {
     if (!this.activeToken) throw new Error('No turn is active');
     this._assertSettled();
+    return this._continueTurnOrder(this._endActiveTurn());
+  }
+
+  _endActiveTurn() {
     return this._advanceTurn(this.activeToken, 'end', this.turn, (session) => {
       const released = session._releaseAttackSeries(session.activeToken);
       session.activeToken = null;
@@ -275,9 +306,190 @@ export default class CombatSession {
     const released = this._releaseAttackSeries(this.activeToken);
     this.active = false;
     this.activeToken = null;
+    this.tracker = null;
+    this.trackerNotice = null;
     this.states.clear();
     this._publish();
     return released;
+  }
+
+  // -- Initiative turn order --
+  startCombat(tokens) {
+    this._assertSettled();
+    if (this.tracker) throw new Error('This combat already has a turn order');
+    if (this.activeToken) throw new Error('End the current turn before setting up a turn order');
+    for (const token of tokens) this._character(token);
+    this.tracker = createTurnOrder(tokens);
+    this.active = true;
+    this.trackerNotice = null;
+    this._publish();
+  }
+
+  addCombatants(tokens) {
+    const tracker = this._turnOrder();
+    for (const token of tokens) this._character(token);
+    this.tracker = addToTurnOrder(tracker, tokens);
+    this._publish();
+  }
+
+  removeCombatant(token) {
+    const tracker = this._turnOrder();
+    if (this.activeToken === token)
+      throw new Error("End this creature's turn before removing it from the turn order");
+    this.tracker = removeFromTurnOrder(tracker, token);
+    this._publish();
+  }
+
+  setInitiative(token, initiative) {
+    const tracker = this._turnOrder();
+    this.tracker = setTurnOrderInitiative(
+      tracker,
+      token,
+      initiative,
+      this.initiativeRequest(token).modifier
+    );
+    this._publish();
+  }
+
+  moveTiedCombatant(token, direction) {
+    this.tracker = moveTiedEntry(this._turnOrder(), token, direction);
+    this._publish();
+  }
+
+  initiativeRequest(token) {
+    return initiativeRoll(this.library, this._character(token).id);
+  }
+
+  isAwaitingInitiative(token) {
+    return isAwaitingInitiative(this.tracker, token);
+  }
+
+  recordInitiative(scope, roll) {
+    const entry = this._appendRoll(scope, roll);
+    const total = roll.rollResult?.total;
+    const applied =
+      isAwaitingInitiative(this.tracker, scope.token) &&
+      Number.isSafeInteger(total) &&
+      Math.abs(total) <= INITIATIVE_LIMIT;
+    if (applied)
+      this.tracker = setTurnOrderInitiative(
+        this.tracker,
+        scope.token,
+        total,
+        this.initiativeRequest(scope.token).modifier
+      );
+    this._publish();
+    return { ...entry, initiativeApplied: applied };
+  }
+
+  beginTurns() {
+    if (!readyToBegin(this.tracker)) return null;
+    this._assertSettled();
+    this.tracker = beginTurnOrder(this.tracker);
+    return this._continueTurnOrder(null);
+  }
+
+  nextTurn() {
+    const tracker = this._turnOrder();
+    if (tracker.phase === 'initiative') {
+      if (!readyToBegin(tracker))
+        throw new Error('Every combatant needs an initiative value before turns begin');
+      return this.beginTurns();
+    }
+    if (this.activeToken) return this.endTurn();
+    const next = nextCombatant(tracker, (token) => this._canTakeTurn(token));
+    if (!next) throw new Error('No combatant in the turn order can take a turn');
+    return this._startTurn(next.token, next);
+  }
+
+  jumpToTurn(token) {
+    if (this._turnOrder().phase !== 'turns')
+      throw new Error('Finish rolling initiative before starting a turn');
+    if (this.activeToken === token) throw new Error('This creature is already taking its turn');
+    this._character(token);
+    if (!this.activeToken) return this._startTurn(token);
+    if (queuedAttacks(this, this.activeToken).length)
+      throw new Error("Play or finish the active creature's queued attacks first");
+    this._assertSettled();
+    const ended = this._endActiveTurn();
+    return typeof ended?.then === 'function'
+      ? ended.then(() => this._startTurn(token))
+      : this._startTurn(token);
+  }
+
+  turnOrderStatus() {
+    const tracker = this.tracker;
+    if (!tracker) return null;
+    const characters = new Map(
+      tracker.entries.map(({ token }) => [token, this._trackedCharacter(token)])
+    );
+    const canAct = (token) => canTakeTurn(characters.get(token));
+    const next = tracker.phase === 'turns' ? nextCombatant(tracker, canAct) : null;
+    return {
+      phase: tracker.phase,
+      round: tracker.round,
+      ready: readyToBegin(tracker),
+      notice: this.trackerNotice,
+      next: next?.token ?? null,
+      entries: tracker.entries.map(({ token, initiative, modifier }) => ({
+        token,
+        initiative,
+        modifier,
+        current: this.activeToken === token,
+        skipped: initiative !== null && !canAct(token),
+        downed: characters.get(token)?.hp.current === 0,
+      })),
+    };
+  }
+
+  _continueTurnOrder(result) {
+    if (this.tracker?.phase !== 'turns') return result;
+    const advance = (value) => {
+      const next = nextCombatant(this.tracker, (token) => this._canTakeTurn(token));
+      if (!next)
+        return this._noteTurnOrder(
+          new Error('No combatant in the turn order can take a turn'),
+          value
+        );
+      let started;
+      try {
+        started = this._startTurn(next.token, next);
+      } catch (error) {
+        return this._noteTurnOrder(error, value);
+      }
+      return typeof started?.then === 'function'
+        ? started.then(
+            () => value,
+            (error) => this._noteTurnOrder(error, value)
+          )
+        : value;
+    };
+    return typeof result?.then === 'function' ? result.then(advance) : advance(result);
+  }
+
+  _noteTurnOrder(error, value) {
+    this.trackerNotice = `The next turn did not start: ${error.message}`;
+    GameErrors.gameState(error, { component: 'CombatSession', operation: 'advanceTurnOrder' });
+    this._publish();
+    return value;
+  }
+
+  _turnOrder() {
+    if (!this.tracker) throw new Error('Start combat with a turn order first');
+    return this.tracker;
+  }
+
+  _canTakeTurn(token) {
+    return canTakeTurn(this._trackedCharacter(token));
+  }
+
+  _trackedCharacter(token) {
+    if (!this.hasToken(token) || !token.characterSheetId) return null;
+    try {
+      return this.library.get(token.characterSheetId);
+    } catch {
+      return null;
+    }
   }
 
   status(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
@@ -438,12 +650,19 @@ export default class CombatSession {
       characterId: character.id,
       characterName: character.name,
       turn: this.active ? this.turn : null,
+      token,
     });
     this.rollScopes.add(scope);
     return scope;
   }
 
   recordRoll(scope, roll) {
+    const entry = this._appendRoll(scope, roll);
+    this._publish();
+    return entry;
+  }
+
+  _appendRoll(scope, roll) {
     if (!this.rollScopes.has(scope)) throw new Error('This roll context is no longer available');
     if (
       !roll ||
@@ -507,7 +726,6 @@ export default class CombatSession {
     this.rollScopes.delete(scope);
     if (!this.histories.has(scope.characterId)) this.histories.set(scope.characterId, entries);
     entries.unshift(entry);
-    this._publish();
     return { ...entry };
   }
 
@@ -1358,6 +1576,7 @@ export default class CombatSession {
     this.pendingActions.delete(token);
     this.committingActions.delete(token);
     this.states.delete(token);
+    if (this.tracker) this.tracker = removeFromTurnOrder(this.tracker, token);
     this.effects = this.effects.flatMap((effect) => {
       if (
         (effect.followCaster || effect.kind === 'flight' || effect.movement) &&

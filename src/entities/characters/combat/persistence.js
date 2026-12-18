@@ -5,6 +5,7 @@ import { finitePoint, validateAreaGeometry } from '../../../rules/targeting/geom
 import { copyAttackResponse, copyCombatVisual } from './ActionVisuals.js';
 import { attackDamagePart, isAttackSeriesMarker, isConfirmedHit } from './AttackSeries.js';
 import { isManualBonusDamage } from './HitDamage.js';
+import { restoreTurnOrder, snapshotTurnOrder } from './TurnOrder.js';
 import { sameJsonValue } from '../../../utils/JsonValue.js';
 
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -61,6 +62,14 @@ export function snapshotCombat(
     states,
     histories: [...session.histories].map(([characterId, entries]) => ({ characterId, entries })),
     effects: session.effects || [],
+    ...(session.tracker
+      ? {
+          tracker: snapshotTurnOrder(
+            session.tracker,
+            (token) => session.hasToken(token) && !!token.characterSheetId
+          ),
+        }
+      : {}),
   });
 }
 
@@ -78,9 +87,16 @@ export function restoreCombat(data, tokens, library) {
     (!data.active && data.activeTokenId !== null) ||
     Object.keys(data).some(
       (key) =>
-        !['version', 'active', 'turn', 'activeTokenId', 'states', 'histories', 'effects'].includes(
-          key
-        )
+        ![
+          'version',
+          'active',
+          'turn',
+          'activeTokenId',
+          'states',
+          'histories',
+          'effects',
+          'tracker',
+        ].includes(key)
     )
   )
     fail();
@@ -278,6 +294,13 @@ export function restoreCombat(data, tokens, library) {
     states,
     histories,
     effects: restoreTargetingEffects(data.effects, data.turn, library, byId),
+    tracker:
+      data.tracker === undefined
+        ? null
+        : restoreTurnOrder(data.tracker, byId, {
+            active: data.active,
+            activeTokenId: data.activeTokenId,
+          }),
   };
 }
 

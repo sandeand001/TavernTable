@@ -385,6 +385,30 @@ function _discardSelectionIndicator(tokenEntry) {
   }
 }
 
+// The selection and turn rings share one placement contract, so both are prepared here.
+export function prepareTokenIndicator(three, marker, baseY) {
+  marker.rotation.x = -Math.PI / 2;
+  marker.position.y = baseY;
+  marker.userData = marker.userData || {};
+  marker.userData.__ttBaseY = baseY;
+  if (typeof three.Box3 === 'function') {
+    marker.userData.__ttBodyBounds = {
+      bounds: new three.Box3(),
+      vertex: new three.Vector3(),
+      pose: [],
+      valid: false,
+    };
+  }
+  const flag = (node) => {
+    node.userData = node.userData || {};
+    node.userData.__ttTokenIndicator = true;
+  };
+  if (typeof marker.traverse === 'function') marker.traverse(flag);
+  else flag(marker);
+  marker.visible = false;
+  return marker;
+}
+
 async function _ensureSelectionIndicator(tokenEntry) {
   if (!tokenEntry || !tokenEntry.__threeMesh) return null;
   const mesh = tokenEntry.__threeMesh;
@@ -404,22 +428,8 @@ async function _ensureSelectionIndicator(tokenEntry) {
       depthWrite: false,
       side: three.DoubleSide,
     });
-    const ring = new three.Mesh(geometry, material);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.02;
-    ring.userData = ring.userData || {};
-    ring.userData.__ttTokenIndicator = true;
-    ring.userData.__ttBaseY = ring.position.y;
-    if (typeof three.Box3 === 'function') {
-      ring.userData.__ttBodyBounds = {
-        bounds: new three.Box3(),
-        vertex: new three.Vector3(),
-        pose: [],
-        valid: false,
-      };
-    }
+    const ring = prepareTokenIndicator(three, new three.Mesh(geometry, material), 0.02);
     ring.name = 'TokenSelectionIndicator';
-    ring.visible = false;
     if (typeof mesh.add === 'function') {
       mesh.add(ring);
     }
@@ -485,8 +495,14 @@ function getSelectionBodyCenter(mesh, marker, target) {
 }
 
 function _updateSelectionIndicatorTransform(tokenEntry) {
+  placeIndicator.call(this, tokenEntry, tokenEntry?.__ttSelectionIndicator);
+  // The turn ring moves between creatures, so only place it on the mesh that holds it.
+  const turn = tokenEntry?.__ttTurnIndicator;
+  if (turn && turn.parent === tokenEntry.__threeMesh) placeIndicator.call(this, tokenEntry, turn);
+}
+
+function placeIndicator(tokenEntry, marker) {
   const mesh = tokenEntry?.__threeMesh;
-  const marker = tokenEntry?.__ttSelectionIndicator;
   if (!mesh || !marker) return;
   const baseY = marker.userData.__ttBaseY;
   const state = this._movementStates.get(tokenEntry);

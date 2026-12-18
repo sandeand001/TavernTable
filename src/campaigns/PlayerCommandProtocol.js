@@ -22,6 +22,7 @@ export const PLAYER_COMMAND_KINDS = Object.freeze([
   'movement.settings',
   'emote',
   'action.undo',
+  'initiative.roll',
 ]);
 
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -137,6 +138,13 @@ export function validatePlayerCommand(command) {
     command.kind === 'flight.drop' &&
     (!only(command.payload, ['useSlowFall', 'diceColor']) ||
       typeof command.payload.useSlowFall !== 'boolean' ||
+      (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)))
+  )
+    invalid();
+  if (
+    command.kind === 'initiative.roll' &&
+    (!only(command.payload, ['mode', 'diceColor']) ||
+      !['normal', 'advantage', 'disadvantage'].includes(command.payload.mode) ||
       (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)))
   )
     invalid();

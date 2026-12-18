@@ -314,6 +314,7 @@ const { PrivateCampaignAssets } = require('./tools/cloud/campaign-assets.js');
     'src/campaigns/CampaignLocations.js',
     'src/entities/characters/CombatSession.js',
     'src/entities/characters/combat/persistence.js',
+    'src/entities/characters/combat/TurnOrder.js',
     'src/entities/characters/combat/targetingEffects.js',
     'src/scene/terrain/PlayerTerrainView.js',
     'src/scene/terrain/InteriorFootprint.js',

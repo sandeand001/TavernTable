@@ -357,7 +357,9 @@ export function attachHostSessionUpdates({
       for (const token of gameManager.placedTokens)
         if (gameManager.token3DAdapter._approvedMovements?.get(token)?.holdUntilFinish)
           gameManager.token3DAdapter.cancelApprovedMovement(token);
-      output.textContent = error.message;
+      output.textContent = services.autosave.sharedConflict
+        ? services.autosave.status.text
+        : error.message;
       GameErrors.gameState(error, { component: 'HostSessionUpdates', operation: 'refresh' });
     } finally {
       updating = false;

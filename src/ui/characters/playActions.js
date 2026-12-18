@@ -28,11 +28,13 @@ export async function rollForSheet(
     if (context.services.sheetContext === 'library')
       throw new Error('Place this character before using world dice actions');
     context.rollStatus.textContent = `Waiting for the host: ${request.label}...`;
-    const result = await context.services.playerGameplay.roll(token, {
-      expression: request.expression,
-      label: request.label,
-      mode,
-    });
+    const result = await (request.initiative
+      ? context.services.playerGameplay.rollInitiative(token, { mode })
+      : context.services.playerGameplay.roll(token, {
+          expression: request.expression,
+          label: request.label,
+          mode,
+        }));
     const roll = result.receipt.roll;
     if (!context.disposed && context.token === token && context.characterId === characterId)
       context.rollStatus.textContent = roll.text;
@@ -48,7 +50,7 @@ export async function rollForSheet(
     label: request.label,
   });
   if (recordHistory && !result.cancelled) {
-    session.recordRoll(scope, {
+    const entry = {
       label: request.label,
       expression: request.expression,
       rollText: result.text,
@@ -56,7 +58,9 @@ export async function rollForSheet(
       ...(parentSequence ? { parentSequence } : {}),
       ...(parentPart !== undefined ? { parentPart } : {}),
       ...(bonusDamage ? { bonusDamage: true } : {}),
-    });
+    };
+    if (request.initiative) session.recordInitiative(scope, entry);
+    else session.recordRoll(scope, entry);
   }
   if (!context.disposed && context.token === token && context.characterId === characterId) {
     context.rollStatus.textContent = result.text;

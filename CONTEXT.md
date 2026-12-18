@@ -846,12 +846,24 @@
   remaining route without publishing an abandoned destination.
   Pending destinations are session-local and are not replayed from checkpoints.
 - **Manual combat turn**: a scene-memory owner and action/bonus/reaction/attack
-  ledger. Start/End Turn is explicit, not initiative ordering. Starting a turn
+  ledger. Without a turn tracker, Start/End Turn is explicit. Starting a turn
   refreshes that creature's budgets and global turn-limited custom uses; ending
   it does not refresh them. Persistent slots/resources are separate.
   **Attacks left** is derived from unspent actions and any ongoing Attack-action
   sequence, honoring class/level and manual attack-count overrides. The internal
   ongoing sequence starts at zero; it must not grant free attacks at turn start.
+- **Turn tracker**: the optional initiative order saved with combat state. The DM
+  starts combat by choosing combatants (the viewed map is preselected); each one
+  rolls initiative from its sheet, and players use a host-derived roll. The first
+  roll counts, while the DM may type any value, add or remove combatants and swap
+  exact ties. Higher initiative acts first, then the higher modifier. Turn 1
+  starts once everyone has a value; any End Turn or **Next turn** starts the next
+  eligible combatant, and wrapping increments the round. NPCs at 0 HP are
+  skipped; player characters at 0 HP still act. **Take turn now** is a DM-only
+  out-of-order override. A DM mass NPC roll is digital and unpublished. Players
+  see order, round and current turn for creatures they can see, never values.
+  Concurrent DM and player changes to different combatants merge instead of
+  pausing; changes to the same combatant still require explicit resolution.
 - **Player action Undo**: bounded server-owned transient receipts, scoped to the
   authenticated session and actor, pinned to committed scene/character revisions.
   Accepted player commands carry matching receipts forward; turn changes, external

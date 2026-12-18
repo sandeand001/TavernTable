@@ -372,3 +372,61 @@ describe('Selection ring support-surface alignment', () => {
     expect(mesh.children).toHaveLength(0);
   });
 });
+
+describe('Combat turn ring', () => {
+  test('shares the selection ring wall placement and moves to the next creature', async () => {
+    const { adapter, token, mesh } = fixture();
+    await adapter._showSelectionIndicator(token);
+    await adapter.setTurnIndicator(token.id);
+    const turn = token.__ttTurnIndicator;
+    expect(turn.parent).toBe(mesh);
+    expect(turn.visible).toBe(true);
+    turn.updateWorldMatrix(true, false);
+    const selection = ringPose(token);
+    expect(turn.getWorldPosition(new three.Vector3()).distanceTo(selection.center)).toBeLessThan(
+      1e-6
+    );
+    const normal = new three.Vector3(0, 0, 1).applyNormalMatrix(
+      new three.Matrix3().getNormalMatrix(turn.matrixWorld)
+    );
+    expect(normal.angleTo(selection.normal)).toBeLessThan(1e-6);
+    const next = { id: 'next', world: { x: 0, y: 0, z: 0 }, __threeMesh: new three.Group() };
+    next.__threeMesh.userData.__tt3DToken = true;
+    adapter.gameManager.placedTokens.push(next);
+    await adapter.setTurnIndicator('next');
+    expect(token.__ttTurnIndicator).toBeUndefined();
+    expect(mesh.children).not.toContain(turn);
+    expect(next.__ttTurnIndicator).toBe(turn);
+    await adapter.setTurnIndicator(null);
+    expect(turn.parent).toBeNull();
+    expect(next.__ttTurnIndicator).toBeUndefined();
+  });
+
+  test('the selection ring still centers on the body beside the wider turn ring', async () => {
+    const { adapter, token, mesh } = fixture();
+    const body = new three.Mesh(
+      new three.BoxGeometry(0.4, 0.8, 0.2),
+      new three.MeshBasicMaterial()
+    );
+    body.position.set(0.06, 0.5, 0.12);
+    mesh.add(body);
+    await adapter.setTurnIndicator(token.id);
+    await adapter._showSelectionIndicator(token);
+    body.position.y += 0.3;
+    adapter._updateSelectionIndicatorTransform(token);
+    mesh.updateWorldMatrix(true, true);
+    const moved = new three.Box3().setFromObject(body, true).getCenter(new three.Vector3());
+    expect(ringPose(token).center.y).toBeCloseTo(moved.y);
+  });
+
+  test('hides while movement suppresses creature rings', async () => {
+    const { adapter, token, state } = fixture();
+    await adapter.setTurnIndicator(token.id);
+    state.selectionIndicatorSuppressed = true;
+    adapter._syncTurnIndicator(0.016);
+    expect(token.__ttTurnIndicator.visible).toBe(false);
+    state.selectionIndicatorSuppressed = false;
+    adapter._syncTurnIndicator(0.016);
+    expect(token.__ttTurnIndicator.visible).toBe(true);
+  });
+});

@@ -2601,7 +2601,15 @@ and the Hearthfold cave cases in
       features, two-weapon fighting, rituals and conditional spell/ability effects.
 - [ ] **Targeting and automatic effect application** - Later stage; keep hit/save
       confirmation and damage/healing/effects manual during the initial combat pass.
-- [ ] **Initiative/encounter ordering** - Later than the manual-turn combat pass.
+- [x] **Initiative/encounter ordering** - A turn tracker strip runs while combat
+      is active. The DM chooses combatants, everyone rolls initiative from their
+      sheet (players through a host-derived `initiative.roll` command; the DM can
+      digitally roll unrolled NPCs on the viewed map), turn 1 starts once every
+      value is in, and any End Turn or **Next turn** advances in order with round
+      counting, downed-NPC skips and a DM-only out-of-order override. Players see a
+      sight-filtered order without values. The optional `tracker` combat field and
+      combat-only shared-scene rebases keep concurrent DM and player rolls merging
+      instead of pausing.
 
 ---
 

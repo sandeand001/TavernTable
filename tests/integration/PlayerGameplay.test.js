@@ -4082,6 +4082,7 @@ test('another authorized client sees the committed canonical placement and exact
       'stand',
       'roll',
       'action.use',
+      'attack.finish',
       'place',
       'remove',
       'flight.takeoff',
@@ -4093,6 +4094,7 @@ test('another authorized client sees the committed canonical placement and exact
       'movement.settings',
       'emote',
       'action.undo',
+      'initiative.roll',
     ],
     ownedTokens: [
       {
@@ -4274,6 +4276,66 @@ test('a player may end only their own active turn without resetting saved charac
   const character = (state) =>
     JSON.parse(state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value);
   expect(character(after.body.result)).toEqual(character(before.body.result));
+}, 30000);
+
+test('a player initiative roll through the host completes the turn order without exposing values', async () => {
+  const { campaignId, player } = await table('2024', {
+    activeTurn: false,
+    sceneTransform: (scene) => {
+      scene.combat = {
+        version: 1,
+        active: true,
+        turn: 0,
+        activeTokenId: null,
+        states: [],
+        histories: [],
+        effects: [],
+        tracker: {
+          phase: 'initiative',
+          round: 0,
+          cursorTokenId: null,
+          entries: [
+            { tokenId: 'token-2', initiative: 10, modifier: 0 },
+            { tokenId: 'token-1', initiative: null, modifier: null },
+          ],
+        },
+      };
+      return scene;
+    },
+  });
+  const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+  expect(before.body.result.gameplay.tracker).toMatchObject({
+    phase: 'initiative',
+    entries: expect.arrayContaining([
+      { tokenId: 'token-1', name: 'Owned hero', own: true, awaiting: true },
+    ]),
+  });
+  const rolled = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: before.body.result.sceneRevision,
+      charactersRevision: before.body.result.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'initiative.roll',
+      dice3D: false,
+      payload: { mode: 'normal' },
+    },
+  ]);
+  expect(rolled.status).toBe(200);
+  const result = rolled.body.result;
+  expect(validatePlayerCommandResult(result)).toBe(result);
+  expect(result.receipt).toMatchObject({ kind: 'initiative.roll', tokenId: 'token-1' });
+  expect(result.receipt.roll.label).toBe('Owned hero: Initiative');
+  const first = result.receipt.roll.total > 10 ? 'token-1' : 'token-2';
+  expect(result.state.gameplay.tracker).toMatchObject({ phase: 'turns', round: 1 });
+  expect(result.state.gameplay.tracker.entries.map(({ tokenId }) => tokenId)[0]).toBe(first);
+  expect(JSON.stringify(result.state.gameplay.tracker)).not.toMatch(/initiative|modifier/);
+  expect(result.state.gameplay.turn.tokenId).toBe(first === 'token-1' ? 'token-1' : null);
+  const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  expect(saved.combat).toMatchObject({ activeTokenId: first, tracker: { cursorTokenId: first } });
 }, 30000);
 
 test('standing preserves action economy and spends half maximum movement while clearing persistent prone', async () => {

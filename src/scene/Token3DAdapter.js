@@ -13,6 +13,7 @@ import { installFurnitureDestinationMethods } from './token-adapter/FurnitureDes
 import { installFurnitureTransitionMethods } from './token-adapter/FurnitureTransitions.js';
 import { installTraversalMotionMethods } from './token-adapter/movement/TraversalMotion.js';
 import { installSelectionMethods } from './token-adapter/SelectionEffects.js';
+import { installTurnIndicatorMethods } from './token-adapter/TurnIndicator.js';
 import { installMeshFactoryMethods } from './token-adapter/MeshFactory.js';
 import { installWeaponVisualMethods } from './token-adapter/WeaponVisuals.js';
 import { installMeleeContactMethods } from './token-adapter/MeleeContact.js';
@@ -89,6 +90,10 @@ export class Token3DAdapter {
     this._tacticalTokenFailures = new WeakSet();
     this._tacticalView = false;
     this._tacticalViewSynced = false;
+    this._turnTokenId = null;
+    this._turnRing = null;
+    this._turnRingOwner = null;
+    this._turnRingPromise = null;
   }
 
   // ── Pathing & Debug Logging (installed via PathingLogger mixin) ──────────
@@ -187,6 +192,14 @@ export class Token3DAdapter {
                   tokenId: selected.id,
                 });
               }
+            }
+            try {
+              this._syncTurnIndicator(delta);
+            } catch (error) {
+              GameErrors.rendering(error, {
+                component: 'Token3DAdapter',
+                operation: 'syncTurnIndicator',
+              });
             }
           }
 
@@ -871,6 +884,7 @@ installFurnitureDestinationMethods(Token3DAdapter.prototype);
 installFurnitureTransitionMethods(Token3DAdapter.prototype);
 installTraversalMotionMethods(Token3DAdapter.prototype);
 installSelectionMethods(Token3DAdapter.prototype);
+installTurnIndicatorMethods(Token3DAdapter.prototype);
 installMeshFactoryMethods(Token3DAdapter.prototype);
 installWeaponVisualMethods(Token3DAdapter.prototype);
 installMeleeContactMethods(Token3DAdapter.prototype);

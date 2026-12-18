@@ -244,6 +244,15 @@ export default class PlayerInputController {
     });
   }
 
+  rollInitiative(token, { mode }) {
+    if (!this.gameManager.placedTokens.includes(token))
+      throw new Error('Select a placed assigned character before rolling initiative');
+    return this.commands.send('initiative.roll', token.id, {
+      mode,
+      diceColor: readPlayerDiceColor(),
+    });
+  }
+
   finishAttackSeries(token) {
     return this.commands.send('attack.finish', token.id, {});
   }

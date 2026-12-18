@@ -425,11 +425,12 @@ export async function rollDiceExpression(
     physicalAllD20 = false,
     physicalAllDice = false,
     physical: requestedPhysical,
+    publish = true,
   } = {}
 ) {
   const rollContext = _localRollContext();
   const usePhysical = requestedPhysical ?? rollContext.physical;
-  const capture = physicalRoll === _maybePlay3DDice && !!rollContext.publish;
+  const capture = publish && physicalRoll === _maybePlay3DDice && !!rollContext.publish;
   const physics = [];
   const rollPhysical = async (request) => {
     const rolled = await physicalRoll({ ...request, capture });

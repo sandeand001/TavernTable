@@ -47,6 +47,7 @@ import { PLAY_LAYOUT_STORAGE_PREFIX } from '../../entities/characters/CharacterP
 import RollHistory from '../characters/RollHistory.js';
 import { afterCharacterCommit } from '../../entities/characters/storageChanges.js';
 import { characterActionOptions } from '../../entities/characters/combat/actions.js';
+import { initiativeRoll } from '../../entities/characters/combat/TurnOrder.js';
 import {
   TARGET_ALLEGIANCES,
   TARGET_CREATURE_TYPES,
@@ -1058,6 +1059,7 @@ export default class CharacterSheetContent {
         'roll',
         'recent-roll',
         'turn-start',
+        'turn-jump',
         'turn-end',
         'combat-end',
         'use-undo',
@@ -1134,18 +1136,24 @@ export default class CharacterSheetContent {
     }
     const session = this.services?.combat;
     if (
-      ['turn-start', 'use-undo', 'attack-finish', 'movement-adjust', 'economy-adjust'].includes(
-        action
-      )
+      [
+        'turn-start',
+        'turn-jump',
+        'use-undo',
+        'attack-finish',
+        'movement-adjust',
+        'economy-adjust',
+      ].includes(action)
     ) {
       this._run(
         () =>
           queueCampaignOperation(this.gameManager, 'combat', () => {
-            if (action === 'turn-start') {
+            if (['turn-start', 'turn-jump'].includes(action)) {
               this.dmMovementDraft = null;
               this.dmEconomyDraft = {};
             }
             if (action === 'turn-start') return session.startTurn(this.token);
+            if (action === 'turn-jump') return session.jumpToTurn(this.token);
             if (action === 'use-undo') return session.undoLastUse(this.token);
             if (action === 'attack-finish') session.finishAttackAction(this.token);
             if (action === 'movement-adjust') {
@@ -1367,13 +1375,19 @@ export default class CharacterSheetContent {
     }
     if (worldPlayer) {
       const capability = this.services.playerGameplay.commands.availability('roll', this.token.id);
+      const initiativeCapability = this.services.playerGameplay.commands.availability(
+        'initiative.roll',
+        this.token.id
+      );
       const busy = this.root.getAttribute('aria-busy') === 'true';
       const editingLayout = !!this.main.querySelector('.sheet-layout-editing');
       for (const control of this.root.querySelectorAll(
         '[data-sheet-action="roll"]:not([data-roll-kind="attack"])'
       )) {
-        control.disabled = busy || editingLayout || !capability.allowed;
-        control.title = capability.reason || capability.code.replaceAll('-', ' ');
+        const allowed =
+          control.dataset.rollKind === 'initiative' ? initiativeCapability : capability;
+        control.disabled = busy || editingLayout || !allowed.allowed;
+        control.title = allowed.reason || allowed.code.replaceAll('-', ' ');
       }
       const actionCapability = this.services.playerGameplay.commands.availability(
         'action.use',
@@ -1535,8 +1549,13 @@ export default class CharacterSheetContent {
         expression = `1d20${signed(stats.skills[key])}`;
       }
       if (data.rollKind === 'initiative') {
-        label = 'Initiative';
-        expression = `1d20${signed(stats.initiative)}`;
+        const request = initiativeRoll(library, character.id);
+        return await rollForSheet(this, {
+          expression: request.expression,
+          label: request.label,
+          check: true,
+          initiative: true,
+        });
       }
       if (['attack', 'damage', 'versatile'].includes(data.rollKind)) {
         const attack = stats.attacks.find((entry) => entry.itemId === key);

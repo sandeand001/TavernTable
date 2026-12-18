@@ -18,6 +18,7 @@ import { playAttackVisuals } from '../../scene/token-adapter/AttackCombination.j
 import { getCharacterDefinition } from '../../config/CharacterCatalog.js';
 import { readDice3DPreference, dicePreferenceParticipant } from '../../config/DicePreferences.js';
 import DefencePrompt from '../characters/DefencePrompt.js';
+import PlayerTurnTracker from '../combat/PlayerTurnTracker.js';
 
 const samePresentedPlacement = (left, right) =>
   samePlacement(left, right) &&
@@ -141,6 +142,11 @@ export default class PlayerGameApplication {
       onDoor: (id, open) => this.changeDoor(id, open),
       onPassage: (id, point) => this.traversalPopup?.open(id, point),
     });
+    this.turnTracker = new PlayerTurnTracker({
+      openSheet: (id) => void this.showSheet(id).catch((error) => this.fail(error)),
+      showTurn: (tokenId) => void this.gameManager.token3DAdapter?.setTurnIndicator?.(tokenId),
+    }).attach();
+    this.turnTracker.update(initialState);
     this.defencePrompt = new DefencePrompt({
       getRequest: () =>
         this.destroyed || this.accessEnded
@@ -424,6 +430,7 @@ export default class PlayerGameApplication {
     if (artwork) this._applyArtwork(artwork, { defer: false });
     this._updateCommandReadiness();
     this.controls.update(state, { placementGrantId: this.placementGrantId });
+    this.turnTracker.update(state);
     notifyCombatChanged(this.gameManager);
     this.defencePrompt?.refresh();
     if (this.traversalPopup && previous.observerTokenId !== state.observerTokenId) {
@@ -750,6 +757,7 @@ export default class PlayerGameApplication {
     this.state = next;
     this.sheets.refresh(next);
     this.controls.update(next, { placementGrantId: this.placementGrantId });
+    this.turnTracker.update(next);
     this.defencePrompt?.refresh();
     if (!animate) return { applied: true };
     this.presentationRevision = acknowledgement.applied.sceneRevision;
@@ -1171,6 +1179,7 @@ export default class PlayerGameApplication {
     if (error.status === 401 || endAccess) {
       this.accessEnded = true;
       this.defencePrompt?.dispose();
+      this.turnTracker.update(null);
       this.unsubscribe?.();
       closing = this.connection.close();
       this.sheets.destroy();
@@ -1222,6 +1231,7 @@ export default class PlayerGameApplication {
     if (this.destroyed) return;
     this.destroyed = true;
     this.defencePrompt?.dispose();
+    this.turnTracker.dispose();
     this.traversalPopup?.dispose();
     this.pendingArtwork = null;
     this.refreshQueued = false;

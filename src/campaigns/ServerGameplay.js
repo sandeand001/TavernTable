@@ -158,6 +158,28 @@ function playerMovementBudget(combat, actor, travelMode) {
       };
 }
 
+function playerTurnOrder(combat, owned, visibleIds) {
+  const status = combat.turnOrderStatus();
+  if (!status) return null;
+  return {
+    phase: status.phase,
+    round: status.round,
+    entries: status.entries
+      .filter(
+        ({ token, skipped }) =>
+          owned.has(token.characterSheetId) ||
+          (!skipped && (visibleIds === undefined || visibleIds.has(token.id)))
+      )
+      .map(({ token, initiative, current }) => ({
+        tokenId: token.id,
+        name: token.name,
+        ...(owned.has(token.characterSheetId) ? { own: true } : {}),
+        ...(initiative === null ? { awaiting: true } : {}),
+        ...(current ? { current: true } : {}),
+      })),
+  };
+}
+
 export function playerGameplayState(
   scene,
   library,
@@ -172,6 +194,7 @@ export function playerGameplayState(
       ownedTokens: [],
       defenceRequests: [],
       turn: null,
+      tracker: null,
     };
   const runtime = gameplayRuntime(scene, library, undo, world);
   const owned = new Set(ownedIds);
@@ -193,6 +216,7 @@ export function playerGameplayState(
             : null,
         }
       : null,
+    tracker: playerTurnOrder(runtime.combat, owned, observerSight?.tokenIds ?? visibleIds),
     ownedTokens: runtime.actors
       .filter(
         (actor) =>
@@ -335,6 +359,7 @@ export function playerGameplayState(
             facing: { allowed: true, code: 'allowed' },
             'movement.settings': { allowed: true, code: 'allowed' },
             roll: { allowed: true, code: 'allowed' },
+            'initiative.roll': { allowed: true, code: 'allowed' },
             'flight.takeoff': {
               visible: !flying && movementSpeed(flightCharacter, 'fly') > 0,
               allowed: canTakeOff,
@@ -1756,6 +1781,50 @@ export async function executePlayerCommand(
     next.combat = runtime.combat.snapshot();
     encodeScene(next, { ruleset: library.ruleset, library });
     return { scene: next, receipt: { type: 'stand', tokenId: actor.id } };
+  }
+  if (command.kind === 'initiative.roll') {
+    const { expression, label } = runtime.combat.initiativeRequest(actor);
+    const targeting = new ServerTargeting({
+      runtime,
+      scene,
+      library,
+      actor,
+      ownedIds: [actor.characterSheetId],
+    });
+    const scope = runtime.combat.captureRoll(actor);
+    const roll = await dice.roll(
+      {
+        expression,
+        label,
+        mode: command.payload.mode,
+        ...(command.payload.diceColor ? { diceColor: command.payload.diceColor } : {}),
+      },
+      targeting.rollContext()
+    );
+    roll.mapId = actor.mapId;
+    if (roll.rerollRequired)
+      return {
+        scene,
+        receipt: { type: 'initiative.roll', tokenId: actor.id, roll, rerollRequired: true },
+      };
+    const recorded = runtime.combat.recordInitiative(scope, {
+      label: roll.label,
+      expression: roll.expression,
+      rollText: roll.text,
+      ...(roll.summary ? { rollResult: roll.summary } : {}),
+    });
+    if (recorded.initiativeApplied) {
+      try {
+        await runtime.combat.beginTurns();
+      } catch {
+        // A busy combat keeps the completed order; the DM workspace begins it once settled.
+      }
+    }
+    await library.flush();
+    const next = copy(scene);
+    next.combat = runtime.combat.snapshot();
+    encodeScene(next, { ruleset: library.ruleset, library });
+    return { scene: next, receipt: { type: 'initiative.roll', tokenId: actor.id, roll } };
   }
   if (command.kind !== 'turn.end')
     throw gameplayError('This player command is not supported', 'unsupported-command', 400);
