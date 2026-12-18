@@ -2925,16 +2925,20 @@ d8, d10, d12 or d20. DMs can also press **DM Gold d20** for the original large
 gold die; player sessions do not expose that button. Bounces, tumbling,
 friction, and quiet-body settling come from a fixed-step physics simulation
 rather than a scripted tour and a final face snap.
-The low forward launch scales with the board's usable span, sending the die
-across the board with end-over-end tumble and a modest rebound from its boundary
-walls. Surface resistance keeps the finish from dragging on.
+Dice roll on the map with the normal board camera and lighting. Local throws
+bounce off the edges of the visible grid and can collide with terrain or tokens.
+The host resolves player throws once using the map's physics. Each authorized
+viewer sees that path fitted to their own visible grid, with the same settled
+faces and total. When views differ, the replay path can differ; it is not a
+second throw.
 
 The displayed result comes from the resting numbered face. D4 results use the
-down-facing face corresponding to the upward vertex convention. If a die is
-caught between faces, the result asks for a reroll. The model stays visible for
-inspection, no number is logged, and you can roll again.
-Clicking the die dismisses it; dismissing during a throw cancels that roll.
-On very small boards, its size is reduced enough to leave rolling room.
+down-facing face corresponding to the upward vertex convention. A die that
+gets stuck or doesn't settle is automatically thrown again, up to two times,
+without rerolling dice that already settled. If it is still unreadable, no
+result is selected, and you can try the roll again.
+Click a locally thrown die to dismiss it. Dismissing it before it settles
+cancels the throw; watching a shared replay does not change its result.
 
 Only an unavailable 3D renderer uses the existing 2D fallback. A failed or
 unreadable physical roll never silently becomes a random result. Host player

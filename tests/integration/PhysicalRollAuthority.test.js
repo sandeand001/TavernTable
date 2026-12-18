@@ -14,8 +14,8 @@ test('authoritative digital rolls bypass both asset loaders and a campaign overr
     dice.load=dice.loadPlayer=()=>{throw new Error('Digital rolls must not load models');};
     const request={expression:'d20+3',label:'Digital authority',mode:'advantage',diceColor:'ocean'};
     Promise.all([
-      dice.forCommand({}, {dice3D:false}).roll(request, {}),
-      dice.forCommand({diceMode:'off'}, {dice3D:true}).roll(request, {})
+      dice.forCommand({}, {dice3D:false}).roll(request),
+      dice.forCommand({diceMode:'off'}, {dice3D:true}).roll(request)
     ]).then(result=>process.stdout.write(JSON.stringify(result))).catch(error=>{console.error(error);process.exitCode=1;});
   `;
   const { stdout } = await promisify(execFile)(
@@ -40,7 +40,7 @@ test('the trusted d20 returns its actual settled asset face and real physical tr
     const {PhysicalDice}=require(process.argv[1]);
     let seed=42;
     const dice=new PhysicalDice({root:process.argv[2],random:()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}});
-    dice.d20({metrics:{cols:25,rows:25,tileSize:1},groundHeights:Array.from({length:25},()=>Array(25).fill(0)),obstacles:[]})
+    dice.d20({metrics:{cols:25,rows:25,tileSize:1},groundHeights:Array.from({length:25},()=>Array(25).fill(0))})
       .then(result=>process.stdout.write(JSON.stringify(result))).catch(error=>{console.error(error);process.exitCode=1;});
   `;
   const { stdout } = await promisify(execFile)(
@@ -71,7 +71,7 @@ test.each([4, 6, 8, 10, 12, 20])(
       const {PhysicalDice}=require(process.argv[1]);
       let seed=${sides + 7};
       const dice=new PhysicalDice({root:process.argv[2],random:()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}});
-      dice.playerDie({sides:${sides},color:'ocean',metrics:{cols:25,rows:25,tileSize:1},groundHeights:Array.from({length:25},()=>Array(25).fill(0)),obstacles:[]})
+      dice.playerDie({sides:${sides},color:'ocean',metrics:{cols:25,rows:25,tileSize:1},groundHeights:Array.from({length:25},()=>Array(25).fill(0))})
         .then(result=>process.stdout.write(JSON.stringify(result))).catch(error=>{console.error(error);process.exitCode=1;});
     `;
     const { stdout } = await promisify(execFile)(
@@ -102,7 +102,7 @@ test('a default-color single d6 uses a physical d6 rather than the gold d20', as
     const dice=new PhysicalDice({root:process.argv[2],random:()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}});
     dice.roll(
       {expression:'1d6',label:'Falling damage',mode:'normal'},
-      {metrics:{cols:25,rows:25,tileSize:1},groundHeights:Array.from({length:25},()=>Array(25).fill(0)),obstacles:[]}
+      {metrics:{cols:25,rows:25,tileSize:1},groundHeights:Array.from({length:25},()=>Array(25).fill(0))}
     ).then(result=>process.stdout.write(JSON.stringify(result))).catch(error=>{console.error(error);process.exitCode=1;});
   `;
   const { stdout } = await promisify(execFile)(

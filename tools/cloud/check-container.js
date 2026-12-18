@@ -252,10 +252,11 @@ const { PrivateCampaignAssets } = require('./tools/cloud/campaign-assets.js');
     root: process.cwd(),
     random: () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; },
   });
-  const nativeD20 = await dice.d20({
+  const diceBoard = {
     metrics: { cols: 25, rows: 25, tileSize: 1 },
-    groundHeights: Array.from({ length: 25 }, () => Array(25).fill(0)), obstacles: [],
-  });
+    groundHeights: Array.from({ length: 25 }, () => Array(25).fill(0)),
+  };
+  const nativeD20 = await dice.d20(diceBoard);
   assert.equal(nativeD20.type, 'physical-d20');
   assert.equal(nativeD20.cocked, false);
   assert.ok(Number.isInteger(nativeD20.value) && nativeD20.value >= 1 && nativeD20.value <= 20);
@@ -265,10 +266,9 @@ const { PrivateCampaignAssets } = require('./tools/cloud/campaign-assets.js');
     .update(fs.readFileSync('assets/Items/d20-gold.glb')).digest('hex'));
   seed = 13;
   const nativeD6 = await dice.playerDie({
+    ...diceBoard,
     sides: 6,
     color: 'ocean',
-    metrics: { cols: 25, rows: 25, tileSize: 1 },
-    groundHeights: Array.from({ length: 25 }, () => Array(25).fill(0)), obstacles: [],
   });
   assert.equal(nativeD6.type, 'physical-die');
   assert.equal(nativeD6.cocked, false);
@@ -307,6 +307,7 @@ const { PrivateCampaignAssets } = require('./tools/cloud/campaign-assets.js');
     'tools/cloud/immutable-objects.js', 'tools/movement-presentations.js', 'tools/physical-dice.js',
     'src/campaigns/CloudOwnerProtocol.js', 'src/campaigns/PlayerPublicProtocol.js',
     'src/campaigns/ServerGameplay.js', 'src/campaigns/CampaignTravel.js', 'src/systems/dice/D20Dynamics.js',
+    'src/systems/dice/DiceBoard.js', 'src/systems/dice/AuthoritativeRollProtocol.js',
     'src/campaigns/CampaignWorld.js', 'src/campaigns/CampaignConnectionGeometry.js',
     'src/campaigns/CampaignDoors.js', 'src/campaigns/CreatureVisibility.js',
     'src/campaigns/ServerTargeting.js',

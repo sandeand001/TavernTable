@@ -1,5 +1,11 @@
 import { FACE_INDEX_TO_NUMBER } from './DiceState.js';
 import {
+  DICE_ATTEMPT_SECONDS,
+  DICE_AUTO_REROLLS,
+  DICE_TRACE_FRAME_LIMIT,
+  diceRegion,
+} from './DiceBoard.js';
+import {
   getPlayerDiceColor,
   getPlayerDiceDefinition,
   PLAYER_DICE_SIDES,
@@ -152,6 +158,16 @@ export function validateAuthoritativeRoll(roll) {
     if (
       !object(die) ||
       die.version !== 1 ||
+      (die.polygon !== undefined &&
+        (!diceRegion(die.polygon) ||
+          die.polygon.some(
+            (point) =>
+              Object.keys(point).length !== 2 ||
+              point.x < -1e-8 ||
+              point.z < -1e-8 ||
+              point.x > 1e6 ||
+              point.z > 1e6
+          ))) ||
       (!playerDie && die.type !== 'physical-d20') ||
       (playerDie ? die.sides : 20) !== expected[index].sides ||
       !/^[a-f0-9]{64}$/.test(die.geometryKey) ||
@@ -160,7 +176,7 @@ export function validateAuthoritativeRoll(roll) {
       (die.cocked && (!roll.rerollRequired || index !== physics.length - 1)) ||
       !Array.isArray(die.frames) ||
       die.frames.length < 2 ||
-      die.frames.length > 15000 ||
+      die.frames.length > DICE_TRACE_FRAME_LIMIT ||
       (die.cocked
         ? die.value !== null || die.faceIndex !== null
         : (playerDie
@@ -172,12 +188,16 @@ export function validateAuthoritativeRoll(roll) {
     )
       invalid();
     let previousTime = -1;
+    let rerolls = 0;
     for (const frame of die.frames) {
       if (
         !object(frame) ||
         !Number.isFinite(frame.timeSeconds) ||
         frame.timeSeconds < 0 ||
+        frame.timeSeconds > DICE_ATTEMPT_SECONDS * (1 + DICE_AUTO_REROLLS) + 1e-8 ||
         frame.timeSeconds <= previousTime ||
+        (Object.hasOwn(frame, 'relaunch') &&
+          (frame.relaunch !== true || previousTime < 0 || ++rerolls > DICE_AUTO_REROLLS)) ||
         !point(frame.position, ['x', 'y', 'z']) ||
         !point(frame.quaternion, ['x', 'y', 'z', 'w']) ||
         Math.abs(Math.hypot(...['x', 'y', 'z', 'w'].map((axis) => frame.quaternion[axis])) - 1) >

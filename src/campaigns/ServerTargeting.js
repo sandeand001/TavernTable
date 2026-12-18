@@ -3,8 +3,8 @@ import { targetingAvailability, validateTargetSelection } from '../rules/targeti
 import { areaPlacement, boardDistance, finitePoint, inArea } from '../rules/targeting/geometry.js';
 import { playerCreatureVisibility, physicalSightObstacles } from './CreatureVisibility.js';
 import { logicalPassageSight } from './LogicalPassageSight.js';
-import { collectCollisionObstacles } from '../systems/dice/DicePhysics.js';
 import { physicalSegmentSight } from './PhysicalMapQueries.js';
+import { collectCollisionObstacles } from '../systems/dice/DicePhysics.js';
 import {
   buildLogicalPassageTerrainView,
   logicalPassageViewTransforms,
@@ -689,7 +689,9 @@ export default class ServerTargeting {
 
   rollContext(mapId = this.actor.mapId) {
     const map = this.runtime.world.getMap(mapId);
-    const projected = this.visible()
+    const { cols, rows, tileWorldSize: tileSize } = map.grid;
+    const metrics = { cols, rows, tileSize };
+    const placedTokens = this.visible()
       .filter((entry) =>
         this.runtime.world.sharesLocation(
           this.scene.version === 3 ? entry.mapId : 'map-main',
@@ -697,32 +699,15 @@ export default class ServerTargeting {
         )
       )
       .map((entry) => {
-        const point = this.runtime.world.projectCreature(entry.id, mapId).world;
-        return {
-          gridX: Math.floor(point.x / map.grid.tileWorldSize),
-          gridY: Math.floor(point.z / map.grid.tileWorldSize),
-        };
+        const { x, z } = this.runtime.world.projectCreature(entry.id, mapId).world;
+        return { gridX: Math.floor(x / tileSize), gridY: Math.floor(z / tileSize) };
       });
     return {
-      metrics: { cols: map.grid.cols, rows: map.grid.rows, tileSize: map.grid.tileWorldSize },
+      metrics,
       groundHeights: map.terrain.heights.map((row) =>
         row.map((height) => height * map.terrain.worldElevationUnit)
       ),
-      obstacles: collectCollisionObstacles(
-        {
-          gameManager: {
-            placedTokens: projected,
-            spatial: {
-              tileWorldSize: map.grid.tileWorldSize,
-              gridToWorld: (x, z) => ({
-                x: x * map.grid.tileWorldSize,
-                z: z * map.grid.tileWorldSize,
-              }),
-            },
-          },
-        },
-        { tileSize: map.grid.tileWorldSize }
-      ),
+      obstacles: collectCollisionObstacles({ placedTokens }, metrics),
     };
   }
 }

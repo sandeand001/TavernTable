@@ -773,6 +773,12 @@
   rules/models, scoped SDK authority, isolated Linux runtime and approved real
   HTTPS off-turn/Free Play/bidirectional motion/physical-dice/pause/rejoin gates
   passed without changing real accounts, hosted frontend or routine-save UX.
+- **Visible-grid dice**: the board's terrain and token collision snapshot
+  determines each die's actual resting face. The local roller's camera clips
+  the board to a convex set of physical walls. Shared rolls keep their existing
+  authority and visibility rules: a player's host-resolved trajectory can be
+  re-positioned over another visible grid without resimulation or a new face.
+  Stuck dice relaunch at most twice without changing any other die's value.
 - **Scoped participant cache (M3-06 through M3-09 development gates verified; activation gated)**:
   private IndexedDB checkpoint entries are separate from edition-local public
   resource databases and are keyed by UID hash, campaign, schema, member seat/
