@@ -201,6 +201,7 @@ test('a later selected target moving out of reach does not cost another attack',
 
 test('a dagger prefers a viable adjacent melee target over an earlier distant thrown candidate', async () => {
   const dagger = library.add(caster.characterSheetId, 'item:dagger', { equip: true });
+  session.setWeaponDrawn(caster, true);
   gm.placedTokens.unshift({
     id: 'far-enemy',
     characterSheetId: library.create('Distant enemy'),
@@ -261,6 +262,7 @@ test('only committed attacks and spells start their corresponding creature visua
     }
   );
   const sword = library.add(caster.characterSheetId, 'item:longsword', { equip: true });
+  session.setWeaponDrawn(caster, true);
   const blade = await performPlayAction(context, `attack:${sword}`);
   expect([
     'combat-blade-cycle-a',
@@ -685,6 +687,7 @@ test('board target selection intercepts the entire left gesture but preserves ri
 
 test('the melee picker omits self and creatures beyond the selected attack reach', async () => {
   const owned = library.add(caster.characterSheetId, 'item:battleaxe', { equip: true });
+  session.setWeaponDrawn(caster, true);
   gm.placedTokens.push({
     ...target,
     id: 'out-of-reach',
@@ -751,6 +754,7 @@ test('a selected creature that leaves reach is removed instead of becoming a hid
 test('the panel range label and eligible targets follow the selected weapon mode', async () => {
   const owned = library.add(caster.characterSheetId, 'item:dagger');
   library.equip(caster.characterSheetId, owned, true);
+  session.setWeaponDrawn(caster, true);
   gm.placedTokens.push(
     { ...target, id: 'long-range', world: { x: 13.5, y: 0, z: 1.5 } },
     { ...target, id: 'beyond-range', world: { x: 14.5, y: 0, z: 1.5 } }

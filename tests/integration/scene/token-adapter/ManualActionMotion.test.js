@@ -135,7 +135,7 @@ test.each(['leaf', 'absent'])('a three-joint hand fits %s fingertip markers', as
   const pinky = hand.getObjectByName('mixamorigRightHandPinky1').position;
   const span = index.distanceTo(pinky);
   expect(visual.position.distanceTo(index.clone().lerp(pinky, 0.5))).toBeLessThan(span);
-  expect(f.data.weaponGripSocket.radius).toBeGreaterThan(span * 0.065);
+  expect(f.data.weaponGrips.get(hand.name).socket.radius).toBeGreaterThan(span * 0.065);
 });
 
 test('switching weapons preserves proportional size on an enlarged creature', async () => {

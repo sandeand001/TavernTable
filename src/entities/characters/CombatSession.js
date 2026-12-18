@@ -543,7 +543,15 @@ export default class CombatSession {
   }
 
   weaponTokens() {
-    return [...new Set([...this.getTokens(), ...this.restoredWeaponTokens, ...this.states.keys()])];
+    const tracked = this.tracker?.entries.map(({ token }) => token) ?? [];
+    return [
+      ...new Set([
+        ...this.getTokens(),
+        ...this.restoredWeaponTokens,
+        ...this.states.keys(),
+        ...tracked,
+      ]),
+    ];
   }
 
   weaponCarry(token, character = this._character(token)) {

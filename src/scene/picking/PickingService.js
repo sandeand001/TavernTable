@@ -640,6 +640,21 @@ export class PickingService {
         (tokenHit.overlaysBoard || tokenHit.distance <= closest.distance + epsilon)
       )
         return null;
+      // Native treads are hidden picking meshes, not rendered board surfaces.
+      const steps = ['HearthfoldNativeBuildingSurfaces', 'HearthfoldTownhouseStairSurfaces']
+        .map((name) => gm.threeSceneManager.scene.getObjectByName(name))
+        .filter(Boolean);
+      for (const hit of this._raycaster.intersectObjects(steps, false)) {
+        if (hit.distance >= closest.distance - epsilon) break;
+        const normal = this._extractWorldFaceNormal(hit);
+        if (
+          normal?.y > 0.9 ||
+          (normal &&
+            Math.abs(normal.y) < 0.45 &&
+            this._stairSurfaceFromRiser(hit.point, normal, gm.campaignMapId))
+        )
+          return null;
+      }
       return this._boardOccludes(three, closest.distance, epsilon) ? null : closest;
     } catch (error) {
       GameErrors.input(error, {

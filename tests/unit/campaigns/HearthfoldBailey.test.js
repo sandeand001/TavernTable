@@ -330,6 +330,8 @@ test('each lever belongs to the gate immediately outside it, regardless of place
   const controls = hearthfoldGateControls(
     {
       getMapSnapshot: () => reversed,
+      getMap: (id) => world.getMap(id),
+      getLogicalPassages: () => world.getLogicalPassages(),
       getConnections: (id) => world.getConnections(id),
     },
     layout.view.mapId
