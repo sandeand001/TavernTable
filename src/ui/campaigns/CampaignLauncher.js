@@ -196,7 +196,8 @@ export default class CampaignLauncher {
     this.root.addEventListener('click', (event) => {
       const button = event.target.closest('button');
       if (!button) return;
-      const id = button.closest('[data-campaign-id]')?.dataset.campaignId;
+      const campaignRow = button.closest('[data-campaign-id]');
+      const id = campaignRow?.dataset.campaignId;
       if (button.hasAttribute('data-open-campaign'))
         void this._perform(() => this._open(id), 'Opening the selected campaign...');
       if (button.hasAttribute('data-open-cloud-game'))
@@ -229,6 +230,9 @@ export default class CampaignLauncher {
         void this._perform(() => this._edit(id), 'Loading campaign settings...');
       if (button.hasAttribute('data-export-campaign'))
         void this._perform(() => this._export(id), 'Preparing campaign backup...');
+      if (button.hasAttribute('data-trash-campaign')) void this._changeTrash(campaignRow, 'trash');
+      if (button.hasAttribute('data-restore-campaign'))
+        void this._changeTrash(campaignRow, 'restore');
       if (button.hasAttribute('data-campaign-backups'))
         void new CampaignBackupPanel({
           workspace: this.workspace,
@@ -363,6 +367,7 @@ export default class CampaignLauncher {
     const cloud = this.workspace.store.storageInfo?.kind === 'cloud';
     const capabilities = this.workspace.store.capabilities;
     const portable = capabilities?.portability ?? capabilities?.backups !== false;
+    const includeTrash = capabilities?.campaignTrash === true;
     const row = (campaign, role = null) => {
       const profile = edition(campaign.ruleset);
       const sources = cloud
@@ -379,10 +384,11 @@ export default class CampaignLauncher {
           ${capabilities?.settings !== false && (!cloud || role === 'owner') ? '<button type="button" data-edit-campaign>Sources &amp; settings</button>' : ''}
           ${portable && (!cloud || role === 'owner') ? '<button type="button" data-export-campaign>Export</button>' : ''}
           ${capabilities?.backups !== false && this.workspace.store.listBackups && (!cloud || role === 'owner') ? '<button type="button" data-campaign-backups>JSON backups</button>' : ''}
+          ${includeTrash && role === 'owner' ? '<button type="button" data-trash-campaign>Delete campaign</button>' : ''}
         </div></article>`;
     };
     if (cloud) {
-      const directory = await this.workspace.store.listAccess();
+      const directory = await this.workspace.store.listAccess({ includeTrash });
       this.list.innerHTML = ['owned', 'joined']
         .map(
           (group) => `<section data-campaign-group="${group}">
@@ -394,6 +400,22 @@ export default class CampaignLauncher {
           </section>`
         )
         .join('');
+      if (includeTrash) {
+        const trashed = directory.trash.map(({ campaign, trash }) => {
+          const date = new Date(trash.restoreUntil);
+          return `<article data-campaign-id="${escape(campaign.id)}" data-trash-id="${escape(trash.id)}">
+            <h3>${escape(campaign.name)}</h3>
+            <p>Restore before <time datetime="${escape(trash.restoreUntil)}">${escape(date.toLocaleString())}</time></p>
+            <div class="campaign-row-actions"><button type="button" data-restore-campaign>Restore</button></div>
+          </article>`;
+        });
+        this.list.insertAdjacentHTML(
+          'beforeend',
+          `<section data-campaign-group="trash"><h3>Trash</h3>${
+            trashed.join('') || '<p class="campaign-empty">No campaigns in Trash.</p>'
+          }</section>`
+        );
+      }
     } else {
       this.list.innerHTML =
         (await this.workspace.list()).map((campaign) => row(campaign)).join('') ||
@@ -529,6 +551,40 @@ export default class CampaignLauncher {
     this.status.textContent = large
       ? 'Backup ready. Download the complete JSON file; large backups are not expanded in the preview.'
       : 'Backup ready. Download JSON or copy the text below.';
+  }
+
+  async _changeTrash(row, action) {
+    const { campaignId, trashId = null } = row.dataset;
+    const name = row.querySelector('h3').textContent;
+    const removing = action === 'trash';
+    if (
+      removing &&
+      !window.confirm(
+        `Move "${name}" to Trash? You can restore it for 30 days. This ends its live game and removes player access until restored.`
+      )
+    )
+      return;
+    const message = removing ? `Moved ${name} to Trash.` : `Restored ${name} to Owned campaigns.`;
+    const updated = await this._perform(
+      async () => {
+        await this.workspace.store.controlCampaignTrash(campaignId, action, trashId);
+        if (removing && this.settingsId === campaignId) {
+          this.settings.hidden = true;
+          this.settingsBase = null;
+          this.settingsId = null;
+        }
+        try {
+          await this._renderSaved();
+        } catch (error) {
+          throw new Error(`${message} The campaign list could not be refreshed: ${error.message}`, {
+            cause: error,
+          });
+        }
+        this.status.textContent = message;
+      },
+      removing ? 'Moving campaign to Trash...' : 'Restoring campaign...'
+    );
+    this.retry.hidden = updated;
   }
 
   _download() {

@@ -245,6 +245,134 @@ function invitation(name = 'Invited player', seatId = null) {
 }
 
 test(
+  'campaign Trash suspends access and restores the same campaign and backups without restarting play',
+  {
+    timeout: 60000,
+  },
+  async (t) => {
+    let now = Date.now();
+    const f = await fixture(t, { now: () => now, cleanup: true });
+    const owner = await f.account();
+    const player = await f.account();
+    const campaign = await f.create(owner.principal, 'Trash and restore');
+    const other = await f.create(owner.principal, 'Keep this campaign');
+    const seatId = await f.join(campaign.id, player.uid);
+    const saved = await f.store.backupNow(owner.principal, campaign.id, {
+      commandId: randomUUID(),
+    });
+    const before = await f.store.readCharacters(owner.principal, campaign.id);
+    const active = await f.store.controlLiveSession(owner.principal, campaign.id, {
+      commandId: randomUUID(),
+      action: 'start',
+      generation: 0,
+      sessionId: null,
+    });
+    const api = await cloudApi({ access: f.access, store: f.store });
+    t.after(() => api.close());
+    const ownerClient = f.client(owner, api);
+    const playerClient = f.client(player, api);
+    await assert.rejects(playerClient.controlCampaignTrash(campaign.id, 'trash'), {
+      code: 'campaign-not-found',
+    });
+    const receipt = await ownerClient.controlCampaignTrash(campaign.id, 'trash');
+    assert.equal(Date.parse(receipt.trash.restoreUntil) - now, 30 * 24 * 60 * 60 * 1000);
+    const directory = await ownerClient.listAccess({ includeTrash: true });
+    assert.deepEqual(directory.owned, [summary(other, 'owner')]);
+    assert.deepEqual(directory.trash, [
+      { campaign: summary(campaign, 'owner').campaign, trash: receipt.trash },
+    ]);
+    assert.deepEqual(await playerClient.listAccess({ includeTrash: true }), {
+      owned: [],
+      joined: [],
+      trash: [],
+    });
+    await assert.rejects(playerClient.getParticipantAccess(campaign.id), {
+      code: 'campaign-not-found',
+    });
+    await assert.rejects(
+      f.store.getLiveAccess(player.principal, campaign.id, {
+        sessionId: active.sessionId,
+      }),
+      { code: 'campaign-not-found' }
+    );
+    await assert.rejects(ownerClient.readCharacters(campaign.id), { code: 'campaign-not-found' });
+    await assert.rejects(
+      playerClient.controlCampaignTrash(campaign.id, 'restore', receipt.trash.id),
+      {
+        code: 'campaign-not-found',
+      }
+    );
+    now = Date.parse(receipt.trash.restoreUntil) - 1;
+    await ownerClient.controlCampaignTrash(campaign.id, 'restore', receipt.trash.id);
+    const reopened = f.createStore();
+    assert.deepEqual(await reopened.readCharacters(owner.principal, campaign.id), before);
+    assert.deepEqual(await reopened.listBackups(owner.principal, campaign.id), [saved]);
+    assert.equal((await reopened.getLiveSession(owner.principal, campaign.id)).state, 'paused');
+    assert.deepEqual((await playerClient.listAccess()).joined, [
+      summary(campaign, 'member', seatId),
+    ]);
+  }
+);
+
+test(
+  'campaign Trash expires at 30 days and bounded maintenance removes only the expired campaign',
+  {
+    timeout: 60000,
+  },
+  async (t) => {
+    const day = 24 * 60 * 60 * 1000;
+    let now = Date.now();
+    const f = await fixture(t, { now: () => now, cleanup: true });
+    const owner = await f.account();
+    const player = await f.account();
+    const campaign = await f.create(owner.principal, 'Expired trash');
+    const other = await f.create(owner.principal, 'Keep this backup');
+    await f.join(campaign.id, player.uid);
+    const retained = await f.store.backupNow(owner.principal, other.id, {
+      commandId: randomUUID(),
+    });
+    await f.store.backupNow(owner.principal, campaign.id, { commandId: randomUUID() });
+    const command = { commandId: randomUUID(), action: 'trash', trashId: null };
+    const moved = await f.store.controlCampaignTrash(owner.principal, campaign.id, command);
+    assert.deepEqual(
+      await f.createStore().controlCampaignTrash(owner.principal, campaign.id, command),
+      moved
+    );
+    now += 30 * day;
+    assert.deepEqual((await f.store.listAccess(owner.principal, { includeTrash: true })).trash, []);
+    const restore = {
+      commandId: randomUUID(),
+      action: 'restore',
+      trashId: moved.trash.id,
+    };
+    await assert.rejects(f.store.controlCampaignTrash(owner.principal, campaign.id, restore), {
+      code: 'campaign-trash-expired',
+    });
+    await f.store.maintainObjects(owner.principal, campaign.id);
+    now -= 1;
+    await assert.rejects(
+      f.createStore().controlCampaignTrash(owner.principal, campaign.id, restore),
+      {
+        code: 'campaign-trash-expired',
+      }
+    );
+    now += day + 1;
+    await f.store.maintainObjects(owner.principal, campaign.id);
+    assert.equal(
+      (await f.runtime.bucket.getFiles({ prefix: `campaigns/${campaign.id}/` }))[0].length,
+      0
+    );
+    now += 7 * day;
+    const reference = f.runtime.firestore.collection('campaigns').doc(campaign.id);
+    for (let attempt = 0; attempt < 12 && (await reference.get()).exists; attempt++)
+      await f.store.maintainObjects(owner.principal, campaign.id);
+    assert.equal((await reference.get()).exists, false);
+    assert.deepEqual((await f.store.listAccess(player.principal)).joined, []);
+    assert.deepEqual(await f.store.listBackups(owner.principal, other.id), [retained]);
+  }
+);
+
+test(
   'current participant access uses at most two metadata round trips without trusting stale seat hints or cached membership',
   { timeout: 30000 },
   async (t) => {

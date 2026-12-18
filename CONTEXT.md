@@ -545,6 +545,13 @@
   version-2 records require matching valid generations. Canonical character
   deletion revokes affected assignments in the same publication transaction.
   Player gameplay and live-stream/asset revocation remain gated for later work.
+- **Cloud campaign Trash**: only the current owner can trash or restore a
+  campaign. Trashing ends live play and fences both owner and member access at
+  the campaign head without discarding the saves, backups or seats. Restore
+  checks the Trash entry's identity and the server's 30-day deadline, then
+  returns the same paused campaign. The normal bounded cloud maintenance
+  retires expired data and confirms private storage retirement before releasing
+  account capacity. Starting cleanup durably prevents a late restore.
 - **Cloud emulator loop (implemented development tooling only)**: explicit
   `demo-taverntable` Auth/Firestore/Storage endpoints are loopback-only and
   conflicting SDK settings fail closed. Real SDK integration uses native Node

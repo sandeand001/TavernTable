@@ -237,6 +237,78 @@ test('a large cloud export omits only the text preview and still downloads the e
   }
 });
 
+test('only an owned campaign can be confirmed into Trash and restored from the refreshed menu', async () => {
+  const campaign = {
+    id: '11111111-1111-4111-8111-111111111111',
+    name: 'Owner campaign',
+    ruleset: '2014',
+    coreVersion: '5.1',
+  };
+  const joined = {
+    campaign: { ...campaign, id: '22222222-2222-4222-8222-222222222222', name: 'Joined game' },
+    role: 'member',
+  };
+  const trash = {
+    id: '33333333-3333-4333-8333-333333333333',
+    trashedAt: '2026-12-01T00:00:00.000Z',
+    restoreUntil: '2026-12-31T00:00:00.000Z',
+  };
+  let trashed = false;
+  const store = {
+    storageInfo: { kind: 'cloud' },
+    capabilities: { campaignTrash: true },
+    connection: { account: { identity: () => ({ email: 'owner@example.invalid' }) } },
+    listAccess: jest.fn(async () => ({
+      owned: trashed ? [] : [{ campaign, role: 'owner' }],
+      joined: [joined],
+      trash: trashed ? [{ campaign, trash }] : [],
+    })),
+    controlCampaignTrash: jest.fn(async (_id, action) => {
+      trashed = action === 'trash';
+    }),
+  };
+  const launcher = new CampaignLauncher({ workspace: { manifest: { packs: [] }, store } });
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+  const click = (action) => launcher.list.querySelector(`[data-${action}-campaign]`).click();
+  const group = (name) => launcher.list.querySelector(`[data-campaign-group="${name}"]`);
+  const settle = async () => {
+    for (let step = 0; step < 20 && launcher.busy; step++) await Promise.resolve();
+    expect(launcher.busy).toBe(false);
+  };
+  try {
+    launcher.choose();
+    await launcher.ready;
+    expect(group('joined').querySelector('[data-trash-campaign]')).toBeNull();
+    click('trash');
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(campaign.name));
+    expect(store.controlCampaignTrash).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    store.controlCampaignTrash.mockRejectedValueOnce(new Error('The campaign could not be moved'));
+    click('trash');
+    await settle();
+    expect(launcher.status.textContent).toBe('The campaign could not be moved');
+    expect(group('owned').textContent).toContain(campaign.name);
+
+    click('trash');
+    await settle();
+    expect(store.controlCampaignTrash).toHaveBeenLastCalledWith(campaign.id, 'trash', null);
+    expect(group('owned').textContent).not.toContain(campaign.name);
+    expect(group('trash').textContent).toContain(campaign.name);
+    expect(group('trash').querySelector('time').dateTime).toBe(trash.restoreUntil);
+
+    click('restore');
+    await settle();
+    expect(store.controlCampaignTrash).toHaveBeenLastCalledWith(campaign.id, 'restore', trash.id);
+    expect(group('owned').textContent).toContain(campaign.name);
+    expect(group('trash').textContent).not.toContain(campaign.name);
+    expect(group('joined').textContent).toContain(joined.campaign.name);
+  } finally {
+    launcher.destroy();
+    confirm.mockRestore();
+  }
+});
+
 test('startup requires an explicit campaign ruleset before opening a scoped, ready-to-play workspace', async () => {
   const workspace = await createTestWorkspace({
     fetch: fetchBundledResource,
@@ -353,8 +425,8 @@ test('the real cloud picker separates Owned and Joined access without opening a 
           error: 'PRIVATE POLICY DETAIL',
         }),
       };
-    const result = path.endsWith('/account/campaigns')
-      ? { owned: [owned], joined: removed ? [] : [joined] }
+    const result = path.endsWith('/account/campaigns/with-trash')
+      ? { owned: [owned], joined: removed ? [] : [joined], trash: [] }
       : path.endsWith('/participant-access')
         ? {
             version: 1,

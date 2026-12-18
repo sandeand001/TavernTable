@@ -423,6 +423,9 @@ const denialMessages = new Map([
   ['protected-key-not-found', 'The protected model key is unavailable.'],
   ['protected-key-invalid', 'The protected model key is invalid.'],
   ['campaign-not-found', 'This private campaign is not available to the signed-in account.'],
+  ['invalid-campaign-trash', 'Choose a campaign and its current Trash action.'],
+  ['campaign-trash-changed', 'Campaign Trash changed. Refresh the campaign list.'],
+  ['campaign-trash-expired', 'The 30-day restore window for this campaign has ended.'],
   ['stale-revision', 'Campaign data changed elsewhere. Reopen it before making another change.'],
   [
     'invalid-campaign-settings',

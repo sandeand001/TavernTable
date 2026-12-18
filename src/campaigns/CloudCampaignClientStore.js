@@ -9,6 +9,8 @@ import {
   isCloudUUID,
   isCloudDigest,
   isCloudCampaignAccess,
+  isCloudCampaignTrash,
+  isCloudCampaignTrashReceipt,
   isCloudInvitation,
   isCloudInvitationAcceptance,
   isCloudInvitationRevocation,
@@ -167,6 +169,7 @@ export default class CloudCampaignClientStore {
       settings: true,
       backups: true,
       backupRestore: true,
+      campaignTrash: true,
       portability: true,
       invitations: true,
       participantAccess: true,
@@ -353,6 +356,20 @@ export default class CloudCampaignClientStore {
     return this._write('remove', id, { seatId, accessGeneration });
   }
 
+  controlCampaignTrash(id, action, trashId = null) {
+    this._resource(id);
+    if (!(
+      (action === 'trash' && trashId === null) ||
+      (action === 'restore' && isCloudUUID(trashId))
+    ))
+      throw failure(
+        400,
+        'invalid-campaign-trash',
+        'Choose a campaign and its current Trash action.'
+      );
+    return this._write('trash', id, { action, trashId });
+  }
+
   assignCharacter(id, { seatId, characterId, assigned, accessGeneration } = {}) {
     this._identity();
     this._resource(id);
@@ -515,6 +532,15 @@ export default class CloudCampaignClientStore {
   }
 
   async _receipt(operation, result, input, id, commandId) {
+    if (operation === 'trash') {
+      if (
+        !isCloudCampaignTrashReceipt(result) ||
+        result.campaignId !== id ||
+        (input.action === 'trash' ? result.trash?.id !== commandId : result.trash !== null)
+      )
+        throw invalidResponse();
+      return copy(result);
+    }
     if (operation === 'assigned-characters') {
       if (
         !isCloudAssignedCharacterReceipt(result) ||
@@ -745,7 +771,7 @@ export default class CloudCampaignClientStore {
         ? { commandId, bytes: input.bytes.byteLength, sha256: input.sha256 }
         : operation === 'settings'
           ? { commandId, generation: input.generation, changes: input.changes }
-          : ['join', 'revoke', 'assign', 'remove', 'arrival'].includes(operation)
+          : ['join', 'revoke', 'assign', 'remove', 'arrival', 'trash'].includes(operation)
             ? { commandId, ...input }
             : operation === 'create' || operation === 'invitation'
               ? { commandId, options: input }
@@ -820,6 +846,7 @@ export default class CloudCampaignClientStore {
           ].includes(error.code);
         const freshAccessDenial =
           (item.operation === 'join' ||
+            item.operation === 'trash' ||
             metadataOperations.has(item.operation) ||
             (item.operation === 'import' && !item.importStarted)) &&
           item.error === null &&
@@ -848,6 +875,15 @@ export default class CloudCampaignClientStore {
           ['live-session-paused', 'live-session-changed', 'campaign-access-changed'].includes(
             error.code
           );
+        const freshTrashDenial =
+          item.operation === 'trash' &&
+          item.error === null &&
+          [
+            'campaign-not-found',
+            'invalid-campaign-trash',
+            'campaign-trash-changed',
+            'campaign-trash-expired',
+          ].includes(error.code);
         item.error = error;
         const terminal =
           item.operation === 'import'
@@ -866,6 +902,7 @@ export default class CloudCampaignClientStore {
               freshAccessDenial ||
               freshAssignedDenial ||
               freshLiveDenial ||
+              freshTrashDenial ||
               definitiveDenials.has(error.code) ||
               (metadataOperations.has(item.operation) && definitiveMetadataDenials.has(error.code));
         if (terminal) {
@@ -983,19 +1020,35 @@ export default class CloudCampaignClientStore {
     return copy(result);
   }
 
-  async listAccess() {
-    const result = await this._call('account/campaigns');
+  async listAccess({ includeTrash = false } = {}) {
+    const result = await this._call(
+      includeTrash ? 'account/campaigns/with-trash' : 'account/campaigns'
+    );
+    const groups = includeTrash ? ['owned', 'joined', 'trash'] : ['owned', 'joined'];
     if (
       !result ||
       typeof result !== 'object' ||
       Array.isArray(result) ||
-      Object.keys(result).length !== 2 ||
-      !['owned', 'joined'].every((key) => Array.isArray(result[key])) ||
+      Object.keys(result).length !== groups.length ||
+      !groups.every((key) => Array.isArray(result[key])) ||
       result.owned.some((entry) => !isCloudCampaignAccess(entry) || entry.role !== 'owner') ||
-      result.joined.some((entry) => !isCloudCampaignAccess(entry) || entry.role !== 'member')
+      result.joined.some((entry) => !isCloudCampaignAccess(entry) || entry.role !== 'member') ||
+      (includeTrash &&
+        result.trash.some(
+          (entry) =>
+            !entry ||
+            Object.keys(entry).length !== 2 ||
+            !isCloudCampaignTrash(entry.trash) ||
+            !isCloudCampaignAccess({
+              version: 1,
+              campaign: entry.campaign,
+              role: 'owner',
+              seatId: null,
+            })
+        ))
     )
       throw invalidResponse();
-    const ids = [...result.owned, ...result.joined].map((entry) => entry.campaign.id);
+    const ids = groups.flatMap((group) => result[group].map((entry) => entry.campaign.id));
     if (new Set(ids).size !== ids.length) throw invalidResponse();
     return copy(result);
   }
