@@ -50,17 +50,28 @@ export function weaponVisualForEntry(entry) {
   return null;
 }
 
-export function equippedWeaponEntry(character, catalog) {
+export function equippedWeaponItem(character, catalog) {
   if (!character || !catalog) return null;
   const weapons = character.equipment.filter(
     (item) => item.equipped && catalog.get(item.entryId)?.weapon
   );
-  const selected = weapons.find((item) => item.id === character.visualWeaponId) || weapons[0];
+  return weapons.find((item) => item.id === character.visualWeaponId) ?? weapons[0] ?? null;
+}
+
+export function equippedWeaponEntry(character, catalog) {
+  const selected = equippedWeaponItem(character, catalog);
   return selected ? catalog.get(selected.entryId) : null;
 }
 
 export function equippedWeaponVisual(character, catalog) {
   return weaponVisualForEntry(equippedWeaponEntry(character, catalog));
+}
+
+export function stowedWeaponMount(style) {
+  if (style === 'dagger') return 'hip';
+  return ONE_HANDED_BLADE_VISUALS.includes(style) || HEAVY_BLADE_VISUALS.includes(style)
+    ? 'back'
+    : null;
 }
 
 export function unarmedStrikeLimb(character, catalog) {
@@ -69,7 +80,7 @@ export function unarmedStrikeLimb(character, catalog) {
     : 'right';
 }
 
-export function combatStanceForCharacter(character, library) {
+export function combatStanceForCharacter(character, library, { weaponDrawn = true } = {}) {
   if (!character) return 'unarmed';
   if (
     character.hp.current === 0 ||
@@ -78,7 +89,7 @@ export function combatStanceForCharacter(character, library) {
     )
   )
     return null;
-  const weapon = equippedWeaponEntry(character, library.catalog)?.weapon;
+  const weapon = weaponDrawn ? equippedWeaponEntry(character, library.catalog)?.weapon : null;
   if (weapon?.range === 'ranged') return 'ranged';
   if (weapon?.properties.includes('two-handed')) return 'heavy';
   if (

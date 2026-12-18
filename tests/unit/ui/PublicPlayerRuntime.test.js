@@ -123,15 +123,23 @@ test('visible weapon appearances update and clear without exposing a foreign she
     .mockResolvedValue(true);
   try {
     state.publicScene.actors[1].weaponVisual = 'axe';
+    state.publicScene.actors[1].weaponDrawn = false;
     await runtime.update(state);
     const foreign = gameManager.placedTokens.find(({ id }) => id === 'visible-foreign');
     expect(foreign.publicWeaponVisual).toBe('axe');
     expect(foreign.characterSheetId).toBeFalsy();
-    expect(refresh).toHaveBeenCalledWith(foreign);
+    expect(foreign.publicWeaponDrawn).toBe(false);
+    expect(refresh).toHaveBeenCalledWith(foreign, null, { settle: true });
+    state.publicScene.actors[1].weaponDrawn = true;
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(foreign.publicWeaponDrawn).toBe(true);
     delete state.publicScene.actors[1].weaponVisual;
+    delete state.publicScene.actors[1].weaponDrawn;
     state.sceneRevision++;
     await runtime.update(state);
     expect(foreign.publicWeaponVisual).toBeNull();
+    expect(foreign.publicWeaponDrawn).toBeUndefined();
     state.publicScene.actors[1].weaponVisual = 'assets/private.glb';
     state.sceneRevision++;
     await expect(runtime.update(state)).rejects.toThrow();

@@ -1,4 +1,5 @@
 import { getTokenCharacterRecord } from '../../entities/creatures/TokenMovement.js';
+import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import {
   COMBAT_STANCES,
   getManualAction,
@@ -8,10 +9,18 @@ import { fitWeaponGrip, weaponHandleSection, fitWeaponHandleGeometry } from './W
 import { makeBow, releaseCombatProp } from './CombatProps.js';
 import { handGripFrame, setWorldRotation } from './LimbPose.js';
 import {
+  advanceWeaponCarry,
+  captureWeaponMount,
+  prepareWeaponCarryMotion,
+  seatCarriedWeapon,
+  stowedMount,
+} from './WeaponCarryMotion.js';
+import {
   equippedWeaponVisual,
   combatStanceForCharacter,
   HEAVY_BLADE_VISUALS,
   isWeaponVisual,
+  stowedWeaponMount,
   WEAPON_VISUALS,
 } from '../../config/WeaponVisualCatalog.js';
 
@@ -67,10 +76,11 @@ function _restoreWeaponGrip(token) {
   }
   const { weapon, bowWrist } = state ?? {};
   if (bowWrist?.applied) {
-    weapon.parent.quaternion.copy(bowWrist.source);
+    (state.handMount?.parent ?? weapon.parent).quaternion.copy(bowWrist.source);
     bowWrist.applied = false;
   }
-  if (weapon?.userData.gripRotation) weapon.quaternion.fromArray(weapon.userData.gripRotation);
+  if (weapon?.userData.gripRotation && state.drawn !== false && !state.blend)
+    weapon.quaternion.fromArray(weapon.userData.gripRotation);
 }
 
 async function _prepareHeavyEdge(token, key) {
@@ -186,7 +196,14 @@ export function applyBladeEdge(weapon, key, time, duration) {
 
 function _applyBowFacing(token) {
   const state = this._weaponVisuals?.get(token);
-  if (!state?.weapon || state.style !== 'bow' || state.mesh !== token.__threeMesh) return;
+  if (
+    !state?.weapon ||
+    state.style !== 'bow' ||
+    state.mesh !== token.__threeMesh ||
+    state.drawn === false ||
+    state.transition
+  )
+    return;
   const { three, weapon, mesh, bowHips, bowShoulder, bowWrist, grip } = state;
   const wrist = weapon.parent;
   const up = new three.Vector3(0, 1, 0);
@@ -222,6 +239,8 @@ function _applyBowFacing(token) {
 function _applyWeaponGrip(token) {
   const state = this._weaponVisuals?.get(token);
   if (!state?.weapon || state.mesh !== token.__threeMesh) return;
+  advanceWeaponCarry(state);
+  if (state.drawn === false) return;
   // Restore before every mixer evaluation: constant tracks may otherwise skip
   // writing their cached pose after an external finger override.
   for (const pose of state.grip?.pose || []) {
@@ -237,6 +256,143 @@ function _applyWeaponGrip(token) {
   const key = data?.current;
   if (state.weapon.userData.edgeRoll?.[key])
     applyBladeEdge(state.weapon, key, data.actions[key].time, data.clips[key]);
+}
+
+function desiredWeapon(adapter, token, character) {
+  if (Object.hasOwn(token, 'publicWeaponVisual'))
+    return { style: token.publicWeaponVisual, drawn: token.publicWeaponDrawn !== false };
+  const services = adapter.gameManager.characterServices;
+  const record = getTokenCharacterRecord(token, character);
+  const weapon = record && services?.combat?.weaponCarry?.(token, record);
+  return weapon
+    ? { style: weapon.style, drawn: !stowedWeaponMount(weapon.style) || weapon.drawn }
+    : { style: equippedWeaponVisual(record, services?.library?.catalog), drawn: true };
+}
+
+function installMounts(state, drawn) {
+  if (!stowedWeaponMount(state.style)) return;
+  state.handMount = captureWeaponMount(state.weapon);
+  state.stowedMount = stowedMount(state);
+  seatCarriedWeapon(state, drawn);
+}
+
+function notifyCarry(adapter, token) {
+  if (typeof window !== 'undefined')
+    window.dispatchEvent(
+      new CustomEvent('taverntable:weaponCarryChanged', {
+        detail: { gameManager: adapter.gameManager, token },
+      })
+    );
+}
+
+function weaponDrawnForPresentation(adapter, token) {
+  return !!adapter._weaponCarryHolds?.get(token.id) || desiredWeapon(adapter, token).drawn;
+}
+
+function canAnimateCarry(adapter, token) {
+  return (
+    token.__threeMesh?.visible !== false &&
+    !adapter._getManualAnimationState(token) &&
+    !adapter._combatContacts?.has(token) &&
+    adapter.getManualActionAvailability(token, 'action-draw-preview', { approved: true }).allowed
+  );
+}
+
+function syncTokenWeaponCarry(token) {
+  const state = this._weaponVisuals?.get(token);
+  if (!state?.weapon || !state.stowedMount || state.mesh !== token.__threeMesh) return;
+  const drawn = weaponDrawnForPresentation(this, token);
+  if (state.transition || state.drawn === drawn) return;
+  const manual = this._getManualAnimationState(token);
+  if (
+    (manual && !manual.furniturePlacement && !manual.coverPlacement) ||
+    this._combatContacts?.has(token) ||
+    this._tokenAnimationData.get(token)?.loadingManualAction
+  )
+    return;
+  if (
+    !canAnimateCarry(this, token) ||
+    state.style === 'dagger' ||
+    this._weaponCarryHolds?.has(token.id)
+  ) {
+    this._restoreWeaponGrip(token);
+    seatCarriedWeapon(state, drawn);
+    this._applyWeaponGrip(token);
+    notifyCarry(this, token);
+    return;
+  }
+  const transition = { drawn, action: null, transfer: null };
+  state.transition = transition;
+  notifyCarry(this, token);
+  transition.done = (async () => {
+    try {
+      const prepared = await prepareWeaponCarryMotion(this, token, state, drawn);
+      if (this._weaponVisuals.get(token) !== state || state.transition !== transition) return;
+      if (
+        !prepared ||
+        !canAnimateCarry(this, token) ||
+        weaponDrawnForPresentation(this, token) !== drawn
+      )
+        return;
+      transition.transfer = prepared.transfer;
+      transition.action = prepared.action;
+      await this._startPreparedTokenAction(token, prepared.command, prepared.key, {
+        waitForFinish: true,
+      });
+    } catch (error) {
+      if (this._weaponVisuals.get(token) !== state || state.transition !== transition) return;
+      GameErrors.rendering(error, {
+        component: 'Token3DAdapter',
+        operation: 'weaponCarry',
+        tokenId: token.id,
+      });
+    } finally {
+      if (this._weaponVisuals.get(token) === state && state.transition === transition) {
+        state.transition = null;
+        this._restoreWeaponGrip(token);
+        seatCarriedWeapon(state, weaponDrawnForPresentation(this, token));
+        this._applyWeaponGrip(token);
+        notifyCarry(this, token);
+      }
+    }
+  })();
+}
+
+function weaponCarryPending(token) {
+  const state = this._weaponVisuals?.get(token);
+  return !!(
+    stowedWeaponMount(state?.style) &&
+    (!state.weapon || state.transition || state.drawn !== weaponDrawnForPresentation(this, token))
+  );
+}
+
+function holdWeaponDrawn(ids) {
+  this._weaponCarryHolds ??= new Map();
+  const holds = this._weaponCarryHolds;
+  const wanted = new Set(ids);
+  for (const id of wanted) holds.set(id, (holds.get(id) ?? 0) + 1);
+  return () => {
+    for (const id of wanted) {
+      const count = holds.get(id);
+      if (count === 1) holds.delete(id);
+      else if (count > 1) holds.set(id, count - 1);
+    }
+  };
+}
+
+async function prepareAttackWeapon(token) {
+  const state = this._weaponVisuals?.get(token);
+  if (!state?.stowedMount) return;
+  if (state.transition?.drawn) await state.transition.done;
+  else if (state.transition) {
+    state.transition = null;
+    this._clearManualAnimationState(token);
+  }
+  if (this._weaponVisuals.get(token) !== state) return;
+  if (!state.drawn || state.blend) {
+    seatCarriedWeapon(state, true);
+    this._applyWeaponGrip(token);
+  }
 }
 
 async function _loadWeaponTemplate(path) {
@@ -256,7 +412,7 @@ async function _loadWeaponTemplate(path) {
   return this._weaponTemplates.get(path);
 }
 
-async function refreshTokenWeapon(token, character = null) {
+async function refreshTokenWeapon(token, character = null, { settle = false } = {}) {
   const mesh = token?.__threeMesh;
   if (!mesh?.userData?.__tt3DToken) return false;
   mesh.traverse((node) => {
@@ -270,20 +426,28 @@ async function refreshTokenWeapon(token, character = null) {
           getTokenCharacterRecord(token, character),
           this.gameManager.characterServices?.library
         );
-  const style = Object.hasOwn(token, 'publicWeaponVisual')
-    ? token.publicWeaponVisual
-    : equippedWeaponVisual(
-        getTokenCharacterRecord(token, character),
-        this.gameManager.characterServices?.library?.catalog
-      );
+  const { style, drawn } = desiredWeapon(this, token, character);
   if (style !== null && !isWeaponVisual(style))
     throw new Error('The equipped weapon appearance is invalid');
   this._weaponVisuals ||= new WeakMap();
   const previous = this._weaponVisuals.get(token);
-  if (previous?.mesh === mesh && previous.style === style) return previous.pending;
+  if (previous?.mesh === mesh && previous.style === style) {
+    const ready = await previous.pending;
+    if (settle && ready && previous.stowedMount && this._weaponVisuals.get(token) === previous) {
+      if (previous.transition) {
+        const action = previous.transition.action;
+        previous.transition = null;
+        if (action?.isRunning()) this._clearManualAnimationState(token);
+      }
+      this._restoreWeaponGrip(token);
+      seatCarriedWeapon(previous, weaponDrawnForPresentation(this, token));
+      this._applyWeaponGrip(token);
+    }
+    return ready;
+  }
   this._restoreWeaponGrip(token);
   if (previous) releaseCombatProp(previous.weapon);
-  const state = { mesh, style, weapon: null, pending: Promise.resolve(false) };
+  const state = { mesh, style, weapon: null, transition: null, pending: Promise.resolve(false) };
   this._weaponVisuals.set(token, state);
   if (!style) return false;
   state.pending = (async () => {
@@ -388,13 +552,18 @@ async function refreshTokenWeapon(token, character = null) {
     hand.add(weapon);
     state.grip = gripPose;
     state.weapon = weapon;
+    installMounts(state, drawn);
     this._applyWeaponGrip(token);
+    if (state.stowedMount) notifyCarry(this, token);
     return true;
   })();
   try {
     return await state.pending;
   } catch (error) {
-    if (this._weaponVisuals.get(token) === state) this._weaponVisuals.delete(token);
+    if (this._weaponVisuals.get(token) === state) {
+      this.releaseTokenWeapon(token);
+      if (stowedWeaponMount(state.style)) notifyCarry(this, token);
+    }
     throw error;
   }
 }
@@ -414,5 +583,9 @@ export function installWeaponVisualMethods(prototype) {
   prototype._applyWeaponGrip = _applyWeaponGrip;
   prototype._loadWeaponTemplate = _loadWeaponTemplate;
   prototype.refreshTokenWeapon = refreshTokenWeapon;
+  prototype.syncTokenWeaponCarry = syncTokenWeaponCarry;
+  prototype.weaponCarryPending = weaponCarryPending;
+  prototype.holdWeaponDrawn = holdWeaponDrawn;
+  prototype.prepareAttackWeapon = prepareAttackWeapon;
   prototype.releaseTokenWeapon = releaseTokenWeapon;
 }

@@ -5,6 +5,7 @@ import {
 } from '../../config/HumanoidActionCatalog.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { QUICK_HOP_RECOVERY } from './StationaryEvasion.js';
+import { usesCarriedWeaponVisual } from './WeaponCarryMotion.js';
 
 // Source-frame seam and impact pairs, ending before the next uncommitted swing.
 const AUTHORED = {
@@ -302,8 +303,16 @@ export async function playAttackVisuals(gameManager, entries, play) {
     await active.get(id);
     return entries.map(() => ({ completed: false, reason: 'duplicate-presentation' }));
   }
+  const armed = new Set(entries.filter(usesCarriedWeaponVisual).map(({ tokenId }) => tokenId));
+  const releaseWeapons = adapter?.holdWeaponDrawn?.(armed);
   const run = (async () => {
     const results = [];
+    if (adapter?.prepareAttackWeapon)
+      await Promise.all(
+        gameManager.placedTokens
+          .filter((token) => armed.has(token.id))
+          .map((token) => adapter.prepareAttackWeapon(token))
+      );
     for (const { actor, entries: group, prepared } of await planTimeline(gameManager, entries)) {
       let interrupted = false;
       try {
@@ -328,5 +337,6 @@ export async function playAttackVisuals(gameManager, entries, play) {
     return await run;
   } finally {
     if (id) active?.delete(id);
+    releaseWeapons?.();
   }
 }

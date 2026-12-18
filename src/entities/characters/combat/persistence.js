@@ -5,6 +5,7 @@ import { finitePoint, validateAreaGeometry } from '../../../rules/targeting/geom
 import { copyAttackResponse, copyCombatVisual } from './ActionVisuals.js';
 import { attackDamagePart, isAttackSeriesMarker, isConfirmedHit } from './AttackSeries.js';
 import { isManualBonusDamage } from './HitDamage.js';
+import { pruneWeaponCarry, restoreWeaponCarry, snapshotWeaponCarry } from './WeaponCarry.js';
 import { sameJsonValue } from '../../../utils/JsonValue.js';
 
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -31,7 +32,12 @@ const FLAGS = ['attackActionTaken', 'readied', 'actionSurgeUsed'];
 
 export function snapshotCombat(
   session,
-  { movementCosts = new Map(), movementSession = session } = {}
+  {
+    movementCosts = new Map(),
+    movementSession = session,
+    library = session.library,
+    weaponTokens = session.weaponTokens().filter(session.hasToken),
+  } = {}
 ) {
   const states = [];
   for (const [token, state] of session.states) {
@@ -53,7 +59,7 @@ export function snapshotCombat(
         .map((entry) => entry.sequence),
     });
   }
-  return clone({
+  const saved = {
     version: 1,
     active: session.active,
     turn: session.turn,
@@ -61,7 +67,10 @@ export function snapshotCombat(
     states,
     histories: [...session.histories].map(([characterId, entries]) => ({ characterId, entries })),
     effects: session.effects || [],
-  });
+    weaponCarry: snapshotWeaponCarry(session),
+  };
+  pruneWeaponCarry(saved, weaponTokens, library);
+  return clone(saved);
 }
 
 export function restoreCombat(data, tokens, library) {
@@ -78,9 +87,16 @@ export function restoreCombat(data, tokens, library) {
     (!data.active && data.activeTokenId !== null) ||
     Object.keys(data).some(
       (key) =>
-        !['version', 'active', 'turn', 'activeTokenId', 'states', 'histories', 'effects'].includes(
-          key
-        )
+        ![
+          'version',
+          'active',
+          'turn',
+          'activeTokenId',
+          'states',
+          'histories',
+          'effects',
+          'weaponCarry',
+        ].includes(key)
     )
   )
     fail();
@@ -278,6 +294,7 @@ export function restoreCombat(data, tokens, library) {
     states,
     histories,
     effects: restoreTargetingEffects(data.effects, data.turn, library, byId),
+    ...restoreWeaponCarry(data.weaponCarry, byId, data.active),
   };
 }
 

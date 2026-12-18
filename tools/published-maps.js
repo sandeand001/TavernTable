@@ -2,6 +2,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createHash } = require('node:crypto');
 const three = require('three');
+const { projectedWeapon } = require('../src/entities/characters/combat/WeaponCarry.js');
 
 const attributeBuffer = (attribute) =>
   Buffer.from(attribute.array.buffer, attribute.array.byteOffset, attribute.array.byteLength);
@@ -121,7 +122,7 @@ class PublishedMaps {
     sourceObstacles,
     library,
     sizeMultiplier,
-    combatActive = false
+    combat = { active: false }
   ) {
     const [
       { logicalPassageSight },
@@ -148,7 +149,7 @@ class PublishedMaps {
       { isCaveFormationModel },
       { openingHoldVisualClip },
       { isSightPlaceable },
-      { equippedWeaponVisual, combatStanceForCharacter },
+      { combatStanceForCharacter },
     ] = await Promise.all([
       import(
         pathToFileURL(path.join(this.root, 'src', 'campaigns', 'LogicalPassageSight.js')).href
@@ -237,9 +238,8 @@ class PublishedMaps {
                   time: 0,
                 };
               } else if (token.pose.kind === 'grip') hold = { clip: 'climbWall', time: 0 };
-              const weapon = token.characterId
-                ? equippedWeaponVisual(library.get(token.characterId), library.catalog)
-                : null;
+              const character = token.characterId ? library.get(token.characterId) : null;
+              const weapon = projectedWeapon(combat, token, character, library.catalog);
               return {
                 id: token.id,
                 name: token.name,
@@ -250,12 +250,9 @@ class PublishedMaps {
                 poseKind: token.pose.kind,
                 prone: conditionsFor(token, library).includes('prone'),
                 sizeMultiplier: sizeMultiplier(token),
-                ...(weapon ? { weaponVisual: weapon } : {}),
-                combatStance: combatActive
-                  ? combatStanceForCharacter(
-                      token.characterId ? library.get(token.characterId) : null,
-                      library
-                    )
+                ...weapon,
+                combatStance: combat.active
+                  ? combatStanceForCharacter(character, library, weapon)
                   : null,
                 ...(hold ? { hold } : {}),
               };
@@ -565,7 +562,7 @@ class PublishedMaps {
     const { sizeEffectMultiplier } = await import(
       pathToFileURL(path.join(this.root, 'src', 'rules', 'targeting', 'size.js')).href
     );
-    const { equippedWeaponVisual, combatStanceForCharacter } = await import(
+    const { combatStanceForCharacter } = await import(
       pathToFileURL(path.join(this.root, 'src', 'config', 'WeaponVisualCatalog.js')).href
     );
     if (presentationVersion !== null && presentationVersion !== 1)
@@ -744,7 +741,7 @@ class PublishedMaps {
       const projection = world.projectCreature(token.id, selected.id);
       const character = token.characterId ? library.get(token.characterId) : null;
       const sizeMultiplier = sizeEffectMultiplier(token, sizeEffects);
-      const weapon = character ? equippedWeaponVisual(character, library.catalog) : null;
+      const weapon = projectedWeapon(scene.combat, token, character, library.catalog);
       return {
         id: token.id,
         name: token.name,
@@ -766,8 +763,10 @@ class PublishedMaps {
           pose: JSON.parse(JSON.stringify(token.pose)),
         },
         portraitImage: character?.portraitImage || null,
-        ...(weapon ? { weaponVisual: weapon } : {}),
-        combatStance: scene.combat?.active ? combatStanceForCharacter(character, library) : null,
+        ...weapon,
+        combatStance: scene.combat?.active
+          ? combatStanceForCharacter(character, library, weapon)
+          : null,
         ...(sizeMultiplier !== 1 ? { sizeMultiplier } : {}),
         movement: { mode: token.movement.mode, type: token.movement.type },
         flags: {
@@ -790,7 +789,7 @@ class PublishedMaps {
             visibility.sightGeometry.obstacles,
             library,
             (token) => sizeEffectMultiplier(token, sizeEffects),
-            scene.combat?.active === true
+            scene.combat
           )
         : [];
     return {
@@ -827,6 +826,7 @@ class PublishedMaps {
           portraitImage: token.portraitImage,
           creatureSize: token.creatureSize,
           ...(token.weaponVisual ? { weaponVisual: token.weaponVisual } : {}),
+          ...(token.weaponDrawn === undefined ? {} : { weaponDrawn: token.weaponDrawn }),
           combatStance: token.combatStance,
           ...(token.sizeMultiplier !== undefined ? { sizeMultiplier: token.sizeMultiplier } : {}),
           movement: token.movement,

@@ -63,6 +63,10 @@ export function connectCharacterServices(gameManager, services) {
     library: services.library,
     getLocationId: (token) => gameManager.campaignWorld?.getLocationId(token.mapId) ?? null,
     hasToken: (token) => gameManager.placedTokens.includes(token),
+    getTokens: () => gameManager.placedTokens,
+    canHandleWeapon: (token) =>
+      !gameManager.token3DAdapter?.isWallAttached?.(token) &&
+      !gameManager.token3DAdapter?._getManualAnimationState?.(token)?.furniturePlacement,
     isMoving: (token) =>
       gameManager.campaignViewBusy ||
       !!gameManager.campaignMapFailure ||

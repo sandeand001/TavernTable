@@ -33,6 +33,13 @@ import {
 } from './combat/AttackSeries.js';
 import { hitDamageView, isManualBonusDamage } from './combat/HitDamage.js';
 import {
+  drawnWeapon,
+  shownWeapon,
+  syncWeaponEncounter,
+  weaponAttackBlockReason,
+  weaponCarryAvailability,
+} from './combat/WeaponCarry.js';
+import {
   cancelBladeDefenceFor,
   defensiveActions,
   defensiveChoices,
@@ -54,6 +61,8 @@ export default class CombatSession {
     isMoving = () => false,
     isSceneMoving = () => false,
     hasToken = () => true,
+    getTokens = () => [],
+    canHandleWeapon = () => true,
     getLocationId = () => null,
   }) {
     this.library = library;
@@ -61,11 +70,16 @@ export default class CombatSession {
     this.isSceneMoving = isSceneMoving;
     this.lastSceneMoving = false;
     this.hasToken = hasToken;
+    this.getTokens = getTokens;
+    this.canHandleWeapon = canHandleWeapon;
     this.getLocationId = getLocationId;
     this.active = false;
     this.activeToken = null;
     this.turn = 0;
     this.states = new Map();
+    this.drawnWeapons = new Map();
+    this.weaponCombatants = new Set();
+    this.restoredWeaponTokens = [];
     this.histories = new Map();
     this.rollScopes = new WeakSet();
     this.moves = new Map();
@@ -165,6 +179,7 @@ export default class CombatSession {
       throw new Error('Finish pending work before restoring combat');
     const restored = restoreCombat(data, tokens, this.library);
     Object.assign(this, restored);
+    this.restoredWeaponTokens = tokens;
     this._publish();
   }
 
@@ -232,6 +247,7 @@ export default class CombatSession {
     );
     const apply = (_, session = this) => {
       const result = advance(session);
+      syncWeaponEncounter(session, session.weaponTokens());
       advanceTargetingEffects(session, token, phase);
       return result;
     };
@@ -277,6 +293,50 @@ export default class CombatSession {
     this.states.clear();
     this._publish();
     return released;
+  }
+
+  weaponTokens() {
+    return [...new Set([...this.getTokens(), ...this.restoredWeaponTokens, ...this.states.keys()])];
+  }
+
+  weaponCarry(token, character = this._character(token)) {
+    const drawn = drawnWeapon(this, token, character);
+    return drawn ? { ...drawn, drawn: true } : shownWeapon(character, this.library.catalog);
+  }
+
+  weaponCarryAvailability(token, draw) {
+    return weaponCarryAvailability(
+      this,
+      token,
+      draw,
+      this._character(token),
+      queuedAttacks(this, token).length
+    );
+  }
+
+  setWeaponDrawn(token, draw) {
+    if (typeof draw !== 'boolean') throw new Error('Choose Draw weapon or Stow weapon');
+    const availability = this.weaponCarryAvailability(token, draw);
+    if (!availability.allowed)
+      throw Object.assign(new Error(availability.reason), { code: availability.code });
+    const weapon = this.weaponCarry(token);
+    this._state(token);
+    if (draw)
+      this.drawnWeapons.set(token.id, {
+        characterId: token.characterSheetId,
+        itemId: weapon.itemId,
+      });
+    else this.drawnWeapons.delete(token.id);
+    this._publish();
+  }
+
+  weaponAttackBlockReason(token, itemId, character = this._character(token)) {
+    return weaponAttackBlockReason(
+      character,
+      this.library.catalog,
+      itemId,
+      drawnWeapon(this, token, character)?.itemId
+    );
   }
 
   status(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
@@ -530,6 +590,9 @@ export default class CombatSession {
       (entry) => entry.id === actionId
     );
     if (!action) throw new Error('Unknown character action');
+    const carryReason = this.weaponAttackBlockReason(token, action.itemId, character);
+    if (carryReason)
+      throw Object.assign(new Error(carryReason), { code: 'weapon-not-drawn', status: 422 });
     this.targeting?.beginQuery();
     if (!this._available(token, action))
       throw new Error('That action is unavailable or its cost is spent');
@@ -980,6 +1043,8 @@ export default class CombatSession {
       const staged = Object.assign(Object.create(Object.getPrototypeOf(this)), this, {
         library: engine,
         states,
+        drawnWeapons: new Map(this.drawnWeapons),
+        weaponCombatants: new Set(this.weaponCombatants),
         histories,
         listeners: new Set(),
         scenePlacements,
@@ -1118,6 +1183,8 @@ export default class CombatSession {
       return false;
     const character = snapshot?.movementCharacter ?? this._characterFor(token, snapshot?.character);
     if (this.library.rules.cannotTakeActions(character) && action.defenceFor?.decision !== 'pass')
+      return false;
+    if (action.itemId && this.weaponAttackBlockReason(token, action.itemId, character))
       return false;
     if (action.targeting && this.targeting && !this.targeting.availability(token, action).allowed)
       return false;
@@ -1309,6 +1376,7 @@ export default class CombatSession {
   }
 
   forget(token, { preserveTargetEffects = false } = {}) {
+    this.drawnWeapons.delete(token.id);
     cancelBladeDefenceFor(this, token);
     this.actionRequests.cancel(token);
     this.persistenceRequests.cancel(token);
@@ -1504,6 +1572,7 @@ export default class CombatSession {
   }
 
   _publish() {
+    syncWeaponEncounter(this, this.weaponTokens());
     for (const listener of this.listeners) {
       try {
         listener();

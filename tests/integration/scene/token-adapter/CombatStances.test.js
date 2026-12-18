@@ -103,6 +103,84 @@ function crossesTorso(surfaces, from, to) {
   });
 }
 
+test.each([
+  ['knight', 'sword', true],
+  ['mutant', 'greataxe', true],
+  ['mannequin', 'dagger', false],
+])(
+  '%s carries its %s without duplicating or moving the sprite',
+  async (type, style, animated) => {
+    const f = await fixture(type);
+    const { adapter, token, mesh } = f;
+    adapter.releaseTokenWeapon(token);
+    token.publicWeaponVisual = style;
+    token.publicWeaponDrawn = false;
+    await adapter.refreshTokenWeapon(token);
+    const carry = adapter._weaponVisuals.get(token);
+    const prop = carry.weapon;
+    expect(prop.parent.name).toBe(style === 'dagger' ? 'mixamorigHips' : 'mixamorigSpine2');
+    const surfaces = torsoSurfaces(f.skins);
+    prop.traverse((part) => {
+      if (!part.isMesh) return;
+      part.geometry.computeBoundingBox();
+      const { min, max } = part.geometry.boundingBox;
+      if (max.y === min.y) return;
+      const x = (min.x + max.x) / 2;
+      const z = (min.z + max.z) / 2;
+      expect(
+        crossesTorso(
+          surfaces,
+          part.localToWorld(new Vector3(x, min.y, z)),
+          part.localToWorld(new Vector3(x, max.y, z))
+        )
+      ).toBe(false);
+    });
+    const origin = mesh.position.clone();
+    for (const drawn of [true, false]) {
+      token.publicWeaponDrawn = drawn;
+      adapter.syncTokenWeaponCarry(token);
+      const transition = carry.transition;
+      let transferSeen = false;
+      let last = prop.getWorldPosition(new Vector3());
+      for (let frame = 0; frame < 360 && carry.transition; frame++) {
+        if (!transition.action) await new Promise((resolve) => setTimeout(resolve, 0));
+        const before = carry.drawn;
+        stepHumanoid(f, 1 / 120);
+        const current = prop.getWorldPosition(new Vector3());
+        if (before !== carry.drawn && carry.transition) {
+          expect(current.distanceTo(last)).toBeLessThan(0.06);
+          transferSeen = true;
+        }
+        last = current;
+        await Promise.resolve();
+      }
+      expect(!!transition?.action).toBe(animated);
+      expect(transferSeen).toBe(animated);
+      expect(carry.transition).toBeNull();
+      expect(prop.parent.name).toBe(
+        drawn ? 'mixamorigRightHand' : style === 'dagger' ? 'mixamorigHips' : 'mixamorigSpine2'
+      );
+      expect(mesh.getObjectsByProperty('name', 'EquippedWeapon')).toEqual([prop]);
+      expect(mesh.position.distanceTo(origin)).toBeLessThan(1e-6);
+    }
+  },
+  25_000
+);
+
+test('a queued blade presentation holds the hand mount until the sequence releases it', async () => {
+  const { adapter, token, mesh } = await fixture('knight');
+  token.publicWeaponVisual = 'sword';
+  token.publicWeaponDrawn = true;
+  await adapter.refreshTokenWeapon(token);
+  const release = adapter.holdWeaponDrawn([token.id]);
+  token.publicWeaponDrawn = false;
+  adapter.syncTokenWeaponCarry(token);
+  expect(mesh.getObjectByName('EquippedWeapon').parent.name).toBe('mixamorigRightHand');
+  expect(adapter.weaponCarryPending(token)).toBe(false);
+  release();
+  expect(adapter.weaponCarryPending(token)).toBe(true);
+});
+
 test.each(['mannequin', 'mutant'])(
   '%s guards with the face of the shield forward and the hand behind its grip',
   async (type) => {

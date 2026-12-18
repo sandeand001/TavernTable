@@ -1146,6 +1146,117 @@ test('assigned player cards place through the host without showing unassigned ch
   }
 });
 
+test('all views show blades drawing and stowing while bows stay in hand', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(process.env.CI ? 360_000 : 150_000);
+  await openCampaign(page, 'Weapon carry acceptance');
+  const { playerInvite, peerInvite, tokenId, archerId } = await page.evaluate(async () => {
+    const gm = window.gameManager;
+    const library = gm.characterServices.library;
+    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+    const add = async (name, weapon, appearance, x) => {
+      const id = await library.create(name, { tokenAppearance: appearance });
+      await library.add(id, weapon, { equip: true });
+      const { token } = await placeSavedCharacter(gm, id, x, 12, { appearance });
+      const invite = await library.store.sessionCall('createInvite', [gm.campaign.id, { name }]);
+      await library.store.sessionCall('assignCharacter', [gm.campaign.id, invite.id, id, true]);
+      return { invite: invite.invite, tokenId: token.id };
+    };
+    const knight = await add('Carry Knight', 'item:longsword', 'knight', 12);
+    const archer = await add('Carry Archer', 'item:longbow', 'female-archer', 13);
+    await gm.sceneAutosave.flush();
+    return {
+      playerInvite: knight.invite,
+      peerInvite: archer.invite,
+      tokenId: knight.tokenId,
+      archerId: archer.tokenId,
+    };
+  });
+  const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
+  try {
+    const join = async (context, invite) => {
+      const viewer = await context.newPage();
+      await viewer.goto(`${url}/player.html#invite=${encodeURIComponent(invite)}`);
+      await viewer.waitForFunction(() => window.gameManager?.playerApplication);
+      return viewer;
+    };
+    const [player, peer] = await Promise.all([
+      join(contexts[0], playerInvite),
+      join(contexts[1], peerInvite),
+    ]);
+    const allMounted = async (bone, id = tokenId) => {
+      await Promise.all(
+        [page, player, peer].map((viewer) =>
+          viewer.waitForFunction(
+            ({ id, bone }) =>
+              window.gameManager?.placedTokens
+                .find((t) => t.id === id)
+                ?.__threeMesh?.getObjectByName('EquippedWeapon')?.parent?.name === bone,
+            { id, bone }
+          )
+        )
+      );
+    };
+    await Promise.all([allMounted('mixamorigSpine2'), allMounted('mixamorigLeftHand', archerId)]);
+    const archer = peer.locator('[data-player-character]').filter({ hasText: 'Carry Archer' });
+    await archer.locator(':scope > summary').click();
+    await archer.getByRole('button', { name: 'Open sheet' }).click();
+    const archerSheet = peer.getByRole('dialog', { name: 'Character sheets' });
+    await archerSheet.getByRole('button', { name: 'Combat', exact: true }).click();
+    const bow = archerSheet.getByRole('button', { name: 'Use Longbow', exact: true });
+    await expect(bow).toBeEnabled();
+    await expect(archerSheet.getByRole('button', { name: 'Draw weapon' })).toHaveCount(0);
+    const card = player.locator('[data-player-character]').filter({ hasText: 'Carry Knight' });
+    await card.locator(':scope > summary').click();
+    await card.getByRole('button', { name: 'Open sheet' }).click();
+    const sheet = player.getByRole('dialog', { name: 'Character sheets' });
+    const combatTab = sheet.getByRole('button', { name: 'Combat', exact: true });
+    const equipmentTab = sheet.getByRole('button', { name: 'Equipment', exact: true });
+    const equipmentAttack = sheet.getByRole('button', { name: 'Attack with Longsword' });
+    await equipmentTab.click();
+    await expect(equipmentAttack).toBeDisabled();
+    await expect(equipmentAttack).toHaveAttribute('title', /Draw Longsword/);
+    await combatTab.click();
+    const sword = sheet.getByRole('button', { name: 'Use Longsword', exact: true });
+    const draw = sheet.getByRole('button', { name: 'Draw weapon' });
+    const stow = sheet.getByRole('button', { name: 'Stow weapon' });
+    await expect(sword).toBeDisabled();
+    await draw.click();
+    await expect(sword).toBeEnabled();
+    await allMounted('mixamorigRightHand');
+    await equipmentTab.click();
+    await expect(equipmentAttack).toBeEnabled();
+    await combatTab.click();
+    await stow.click();
+    await expect(sword).toBeDisabled();
+    await allMounted('mixamorigSpine2');
+    await page.evaluate(async (id) => {
+      const gm = window.gameManager;
+      gm.characterServices.combat.startTurn(gm.placedTokens.find((token) => token.id === id));
+      await gm.sceneAutosave.flush();
+    }, tokenId);
+    await expect(sheet.getByText('Your turn', { exact: true })).toBeVisible();
+    await expect(sword).toBeEnabled();
+    await Promise.all([
+      allMounted('mixamorigRightHand'),
+      allMounted('mixamorigLeftHand', archerId),
+    ]);
+    await page.evaluate(async () => {
+      const gm = window.gameManager;
+      gm.characterServices.combat.endCombat();
+      await gm.sceneAutosave.flush();
+    });
+    await expect(sheet.getByText('No active turn', { exact: true })).toBeVisible();
+    await expect(sword).toBeDisabled();
+    await Promise.all([allMounted('mixamorigSpine2'), allMounted('mixamorigLeftHand', archerId)]);
+    await expect(bow).toBeEnabled();
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
 test('non-navigation menu controls share formatting with the character creation dialog', async ({
   page,
 }) => {

@@ -23,6 +23,12 @@ function desiredStance(adapter, token, data) {
     return null;
   if (Object.hasOwn(token, 'publicCombatStance')) return token.publicCombatStance;
   if (!adapter.gameManager.characterServices?.combat?.active) return null;
+  if (adapter._weaponVisuals?.get(token)?.drawn === false)
+    return combatStanceForCharacter(
+      getTokenCharacterRecord(token),
+      adapter.gameManager.characterServices?.library,
+      { weaponDrawn: false }
+    );
   if (!Object.hasOwn(data, 'combatStanceProfile'))
     data.combatStanceProfile = combatStanceForCharacter(
       getTokenCharacterRecord(token),
@@ -70,6 +76,7 @@ function _applyShieldGrip(token) {
 function syncCombatStances() {
   const pending = [];
   for (const [token, data] of this._tokenAnimationData) {
+    this.syncTokenWeaponCarry(token);
     const profile = desiredStance(this, token, data);
     if (profile !== null && !Object.hasOwn(COMBAT_STANCES, profile))
       throw new Error('The creature combat stance is invalid');

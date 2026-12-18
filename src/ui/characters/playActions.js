@@ -480,6 +480,10 @@ export async function finishAttackSeries(context, { end = null } = {}) {
         ? 'Turn ended.'
         : 'Attack sequence finished.';
   let released = false;
+  const releaseWeapons =
+    end === 'combat' && token && services.combat.status(token).queuedAttacks
+      ? gameManager.token3DAdapter?.holdWeaponDrawn?.(services.combat.drawnWeapons.keys())
+      : null;
   try {
     context.render();
     if (services.playerGameplay) {
@@ -502,7 +506,6 @@ export async function finishAttackSeries(context, { end = null } = {}) {
           ? services.combat.endCombat()
           : services.combat.finishAttackSeries(token));
       released = finished.length > 0;
-      await gameManager.sceneAutosave?.flush();
       const warnings = [];
       const bySequence = new Map(finished.map((entry) => [entry.sequence, entry]));
       const batch = finished.at(-1)?.sequence;
@@ -531,6 +534,7 @@ export async function finishAttackSeries(context, { end = null } = {}) {
         for (const entry of entries)
           adapter.recordSharedVisual(token, { ...entry, attackSeriesId: entry.commandId });
       }
+      await gameManager.sceneAutosave?.flush();
       await playAttackVisuals(gameManager, entries, async (entry, flow) => {
         const used = bySequence.get(entry.commandId);
         const warning = await presentCommittedCombatVisual(
@@ -559,6 +563,7 @@ export async function finishAttackSeries(context, { end = null } = {}) {
     if (stillOpen()) context.rollStatus.textContent = error.message;
     context._failure(error, 'finishAttackSeries');
   } finally {
+    releaseWeapons?.();
     context.attackSeriesPlaying = false;
     if (stillOpen()) {
       if (released && context.token === token) context.combatPopup?.show('damage');

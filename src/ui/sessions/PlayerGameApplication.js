@@ -405,6 +405,32 @@ export default class PlayerGameApplication {
       state.revision < this.sheets.library.revision
     )
       return { applied: false, reason: 'stale-snapshot' };
+    const finishingCombat =
+      this.state.gameplay.turn?.active &&
+      !state.gameplay.turn?.active &&
+      this.runtime.revision >= 0 &&
+      this.runtime.assetKey === state.publicScene.assetKey &&
+      state.publicScene.updates.some(
+        (entry) => entry.attackSeries && entry.sceneRevision > this.runtime.revision
+      );
+    const releaseWeapons = finishingCombat
+      ? this.gameManager.token3DAdapter.holdWeaponDrawn?.(
+          this.state.publicScene.actors.filter((actor) => actor.weaponDrawn).map(({ id }) => id)
+        )
+      : null;
+    let result;
+    try {
+      result = await this._applyAuthorizedState(state, version, presentation);
+      return result;
+    } finally {
+      if (releaseWeapons) {
+        if (result?.presentation) void result.presentation.then(releaseWeapons, releaseWeapons);
+        else releaseWeapons();
+      }
+    }
+  }
+
+  async _applyAuthorizedState(state, version, presentation) {
     const previous = this.state;
     this.state = state;
     this.sheets.refresh(state);
@@ -431,7 +457,9 @@ export default class PlayerGameApplication {
       this.traversalPopup = null;
     }
     if (this.observerId !== null && !this.traversalPopup)
-      this.traversalPopup = new CampaignTraversalPopup({ gameManager: this.gameManager }).attach();
+      this.traversalPopup = new CampaignTraversalPopup({
+        gameManager: this.gameManager,
+      }).attach();
     if (
       result.sharedMovements?.length ||
       result.sharedVisuals?.length ||

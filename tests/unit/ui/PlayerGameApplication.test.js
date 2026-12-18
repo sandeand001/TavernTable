@@ -1622,6 +1622,55 @@ test('a queued attack presents its dice first and a finished series waits for ea
   }
 });
 
+test('ending combat releases a visible weapon only after the final queued attack plays', async () => {
+  const { app, state, gameManager } = fixture();
+  const [actor] = state.publicScene.actors;
+  actor.weaponVisual = 'sword';
+  actor.weaponDrawn = true;
+  const next = copy(state);
+  next.sceneRevision++;
+  next.gameplay.turn = null;
+  next.publicScene.actors[0].weaponDrawn = false;
+  next.publicScene.updates.push({
+    commandId: 'final-queued-cut',
+    tokenId: actor.id,
+    kind: 'emote',
+    sceneRevision: next.sceneRevision,
+    charactersRevision: next.revision,
+    actionId: 'combat-blade-cycle-a',
+    animationKey: 'combatBladeCycleStep',
+    attackSeries: true,
+    placement: {
+      mapId: actor.mapId,
+      gridX: actor.gridX,
+      gridY: actor.gridY,
+      facingAngle: actor.facingAngle,
+      pose: actor.pose,
+    },
+  });
+  const adapter = gameManager.token3DAdapter;
+  const release = jest.fn();
+  const hold = jest.spyOn(adapter, 'holdWeaponDrawn').mockReturnValueOnce(release);
+  let recover;
+  const recovering = new Promise((resolve) => (recover = resolve));
+  const play = jest.spyOn(adapter, 'playApprovedVisual').mockReturnValue(recovering);
+  try {
+    await app.start();
+    const result = await app.showState(next);
+    expect(result.applied).toBe(true);
+    await waitFor(() => play.mock.calls.length > 0);
+    expect(hold).toHaveBeenNthCalledWith(1, [actor.id]);
+    expect(release).not.toHaveBeenCalled();
+    expect(gameManager.placedTokens[0].publicWeaponDrawn).toBe(false);
+    recover({ completed: true });
+    await result.presentation;
+    expect(release).toHaveBeenCalledTimes(1);
+  } finally {
+    recover({ completed: false });
+    await app.destroy();
+  }
+});
+
 test('a committed attack presents both its animation and authoritative roll, but not on retry', async () => {
   const { app, state, gameManager } = fixture();
   await app.start();

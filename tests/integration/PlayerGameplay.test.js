@@ -207,6 +207,7 @@ async function table(
     characterUpdates = {},
     spells = [],
     equipment = [],
+    weaponDrawn = false,
     activeTurn = true,
     placed = true,
     flightHeightFeet = null,
@@ -285,10 +286,9 @@ async function table(
       library: opened.library,
       hasToken: (token) => token === actor,
     });
-    if (activeTurn) {
-      await combat.startTurn(actor);
-      scene.combat = combat.snapshot();
-    }
+    if (weaponDrawn) combat.setWeaponDrawn(actor, true);
+    if (activeTurn) await combat.startTurn(actor);
+    if (activeTurn || weaponDrawn) scene.combat = combat.snapshot();
     if (!placed)
       scene.creatures = scene.creatures.filter((entry) => entry.characterId !== characterId);
     if (sceneTransform) scene = sceneTransform(scene, opened.library);
@@ -342,6 +342,7 @@ test.each(['2014', '2024'])(
       npcSpells: ['spell:shield'],
       characterUpdates: { abilities: { strength: 30 } },
       equipment: ['item:longsword'],
+      weaponDrawn: true,
     });
     const defenderProfile = await assignedParticipant(campaignId, npcCharacterId);
     const defender = defenderProfile.player;
@@ -491,6 +492,7 @@ test('committed blade variants reach player receipts once and survive duplicate 
     npcPosition: { gridX: 2, gridY: 1 },
     npcUpdates: { acBonus: -10 },
     equipment: ['item:longsword'],
+    weaponDrawn: true,
   });
   let state = (
     await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
@@ -567,6 +569,7 @@ test.each(['2014', '2024'])(
       npcPosition: { gridX: 2, gridY: 1 },
       npcUpdates: { abilities: { dexterity: 30 } },
       equipment: ['item:dagger'],
+      weaponDrawn: true,
     });
     let state = (
       await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
@@ -645,6 +648,7 @@ test('a committed dagger uses the stepping cycle on the authoritative player pat
     activeTurn: false,
     npcPosition: { gridX: 2, gridY: 1 },
     equipment: ['item:dagger'],
+    weaponDrawn: true,
   });
   const state = (
     await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
@@ -694,11 +698,18 @@ test.each([
       npcUpdates: { acBonus: -10 },
       characterUpdates: spell ? { classId: 'wizard', level: 5 } : {},
       equipment: spell ? [] : [entryId],
+      weaponDrawn: mode === 'thrown',
       spells: spell ? [entryId] : [],
     });
     const state = (
       await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
     ).body.result;
+    if (mode === 'ranged') {
+      const archer = state.publicScene.actors.find(({ id }) => id === 'token-1');
+      expect(archer.weaponVisual).toBe('bow');
+      expect(archer).not.toHaveProperty('weaponDrawn');
+      expect(state.gameplay.ownedTokens[0]).not.toHaveProperty('weaponCarry');
+    }
     const sheet = JSON.parse(
       state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
     );
@@ -738,6 +749,69 @@ test.each([
   },
   30000
 );
+
+test('the host authorizes only the drawn weapon and shares its placement without item ids', async () => {
+  const { campaignId, player, npcCharacterId, characterId } = await table('2014', {
+    equipment: ['item:longsword', 'item:longsword'],
+    activeTurn: false,
+    npcPosition: { gridX: 2, gridY: 1 },
+  });
+  const { player: peer } = await assignedParticipant(campaignId, npcCharacterId);
+  const read = async (viewer, tokenId) => {
+    const response = await viewer.request('playerState', [
+      { observerTokenId: tokenId, presentationVersion: 1 },
+    ]);
+    expect(response.status).toBe(200);
+    return response.body.result;
+  };
+  let state = await read(player, 'token-1');
+  const equipment = JSON.parse(
+    state.records.find(({ key }) => key === `taverntable.character.v1.${characterId}`).value
+  ).equipment;
+  const [first, second] = equipment;
+  const own = () => state.gameplay.ownedTokens.find(({ tokenId }) => tokenId === 'token-1');
+  const send = async (kind, payload, tokenId = 'token-1') =>
+    player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        observerTokenId: 'token-1',
+        tokenId,
+        kind,
+        payload,
+      },
+    ]);
+  expect(own().weaponCarry).toEqual({ itemId: first.id, drawn: false });
+  expect((await send('action.use', { actionId: `attack:${first.id}` })).body.code).toBe(
+    'weapon-not-drawn'
+  );
+  expect((await send('weapon.draw', {}, 'token-2')).status).toBe(403);
+  const draw = await send('weapon.draw', {});
+  expect(draw.status).toBe(200);
+  expect(() => validatePlayerCommandResult(draw.body.result)).not.toThrow();
+  state = draw.body.result.state;
+  expect(own().weaponCarry).toEqual({ itemId: first.id, drawn: true });
+  expect(own().availableActions.map(({ id }) => id)).toContain(`attack:${first.id}`);
+  expect((await send('action.use', { actionId: `attack:${second.id}` })).body.code).toBe(
+    'weapon-not-drawn'
+  );
+  const seen = await read(peer, 'token-2');
+  expect(seen.publicScene.actors.find(({ id }) => id === 'token-1')).toMatchObject({
+    owned: false,
+    characterId: null,
+    weaponVisual: 'sword',
+    weaponDrawn: true,
+  });
+  expect(JSON.stringify(seen)).not.toContain(first.id);
+  const stow = await send('weapon.stow', {});
+  expect(stow.status).toBe(200);
+  state = stow.body.result.state;
+  expect(own().weaponCarry).toEqual({ itemId: first.id, drawn: false });
+  expect((await read(player, 'token-1')).publicScene.actors[0].weaponDrawn).toBe(false);
+});
 
 test('a player releases their completed attack rolls in order and can roll only confirmed hit damage', async () => {
   const { campaignId, player } = await table('2024', {
@@ -854,6 +928,7 @@ test('a player releases their completed attack rolls in order and can roll only 
 test('a committed two-handed battleaxe use keeps its manual damage and heavy presentation', async () => {
   const { campaignId, player } = await table('2024', {
     equipment: ['item:battleaxe'],
+    weaponDrawn: true,
     activeTurn: false,
     npcPosition: { gridX: 2, gridY: 1 },
     npcUpdates: { acBonus: -10 },

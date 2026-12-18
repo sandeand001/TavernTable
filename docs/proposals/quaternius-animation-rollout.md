@@ -381,6 +381,22 @@ the empty-handed class fallback. Ending a turn keeps the guard; ending combat
 returns to relaxed idle. Movement, active actions, prone recovery, furniture
 and flight retain their existing handling.
 
+### Draw and stow
+
+The sheet's Draw/Stow buttons control the exact equipped weapon shown on
+the sprite, without changing inventory or turn budgets. The local and
+hosted command paths enforce the same readiness rule. Viewers receive
+the visible weapon style and whether it is drawn, not the underlying
+item ID. Reload restores the final mount without replaying the animation.
+
+Swords and axes use `Sword_Enter` and `Sword_Exit` when a sampled transfer
+fits the rig. Daggers use an instant hip transfer. An unsupported handoff
+uses the final mount without the motion. One prop transfers between mounts,
+and the finger override only applies while the weapon is held. A released
+attack sequence keeps the prop in hand until playback finishes. Bows stay
+in the left hand; pulling the bowstring remains part of the shot, not a
+separate weapon draw.
+
 The two new rig-only bundles contain six source motions:
 
 - `UAL1-CombatStances.glb`, 736,172 bytes: `Sword_Idle`, `PunchKick_Enter`,
@@ -396,8 +412,8 @@ holds the entry endpoint, and heavy guard holds the attack opening; neither
 plays an extra attack or claims an absent idle loop. The original attack GLB
 remains byte-identical. Reproduce/check with
 `node tools\animations\prepare-combat-stances.js [--check]`; matching manifests
-record fingerprints and timings. Authored draw/entry/exit sequences remain
-separate TODO work rather than being repeated before each strike.
+record fingerprints and timings. Draw and stow are distinct transitions,
+not repeated before each strike.
 
 Weapon attachment alone did not close the fingers. Equipped-hand presentation
 samples the authored `Sword_Idle` finger grip, retargeted to each actual

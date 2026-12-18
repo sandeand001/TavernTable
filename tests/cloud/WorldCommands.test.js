@@ -55,6 +55,7 @@ async function fixture(
     memberFetch = globalThis.fetch,
     cleanup = false,
     participantCacheFactory,
+    weapon = null,
   } = {}
 ) {
   const runtime = await createEmulatorRuntime();
@@ -157,6 +158,7 @@ async function fixture(
     catalog,
   });
   const hero = await library.create('Assigned observer');
+  if (weapon) await library.add(hero, weapon, { equip: true });
   const npc = await library.create('Visible guide');
   const raw = sceneState({ characterId: hero, name: 'Assigned observer' });
   raw.ruleset = ruleset;
@@ -2704,6 +2706,55 @@ test(
       code: 'cover-unavailable',
     });
     assert.deepEqual(await f.owner.client.readCharacters(f.campaign.id), unchanged);
+  }
+);
+
+test(
+  'hosted weapon readiness gates attacks and survives a new participant checkpoint',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t, { cleanup: true, weapon: 'item:longsword' });
+    const member = await f.openMember();
+    const checkpoint = (await member.next()).value.checkpoint;
+    const owned = checkpoint.state.gameplay.ownedTokens[0];
+    assert.equal(owned.weaponCarry.drawn, false);
+    const connection = f.track(
+      new CloudPlayerSessionConnection({
+        store: f.member.client,
+        campaignId: f.campaign.id,
+        access: f.grant.access,
+        sessionId: f.live.sessionId,
+      })
+    );
+    await connection.open({ observerTokenId: 'token-1', mapId: 'map-main' });
+    const base = playerMove(f, checkpoint).command;
+    await assert.rejects(
+      connection.call('playerCommand', [
+        f.campaign.id,
+        {
+          ...base,
+          kind: 'action.use',
+          payload: { actionId: `attack:${owned.weaponCarry.itemId}` },
+        },
+      ]),
+      { code: 'weapon-not-drawn', message: /Draw the weapon/ }
+    );
+    const result = await connection.call('playerCommand', [
+      f.campaign.id,
+      {
+        ...base,
+        commandId: randomUUID(),
+        kind: 'weapon.draw',
+        payload: {},
+      },
+    ]);
+    assert.equal(result.receipt.kind, 'weapon.draw');
+    assert.deepEqual(result.state.gameplay.ownedTokens[0].economy, owned.economy);
+    const rejoined = await f.openMember();
+    const state = (await rejoined.next()).value.checkpoint.state;
+    assert.equal(state.publicScene.actors.find(({ id }) => id === 'token-1').weaponDrawn, true);
+    assert.equal(state.gameplay.ownedTokens[0].weaponCarry.itemId, owned.weaponCarry.itemId);
+    assert.deepEqual(state.publicScene.updates, []);
   }
 );
 

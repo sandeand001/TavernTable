@@ -82,6 +82,11 @@ export function removeMapCreatures(scene, mapIds) {
     );
   scene.creatures = scene.creatures.filter((creature) => !removed.has(creature.id));
   scene.combat.states = scene.combat.states.filter((state) => !removed.has(state.tokenId));
+  if (scene.combat.weaponCarry) {
+    const carry = scene.combat.weaponCarry;
+    carry.combatants = carry.combatants.filter((id) => !removed.has(id));
+    carry.drawn = carry.drawn.filter(({ tokenId }) => !removed.has(tokenId));
+  }
   if (removed.has(scene.combat.activeTokenId)) scene.combat.activeTokenId = null;
   scene.combat.effects = (scene.combat.effects || []).flatMap((effect) => {
     if (

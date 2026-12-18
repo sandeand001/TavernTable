@@ -248,6 +248,10 @@ export default class PlayerInputController {
     return this.commands.send('attack.finish', token.id, {});
   }
 
+  setWeaponDrawn(token, drawn) {
+    return this.commands.send(drawn ? 'weapon.draw' : 'weapon.stow', token.id, {});
+  }
+
   rollAttackDamage(token, sequence, part, bonus = null) {
     return this.roll(token, { attackDamage: { sequence, ...(bonus ? { bonus } : { part }) } });
   }

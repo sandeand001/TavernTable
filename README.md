@@ -295,6 +295,14 @@ old marker viewer, fake NPC records or client-local gameplay.
   when the host changes turns. Existing trusted self HP, speed and resource
   edits remain available through assigned-record commits. These allowances are
   not anti-cheat.
+  **Draw weapon** and **Stow weapon** on a placed character's sheet do not
+  spend an action. They are available in free play and on that creature's
+  turn. A carried sword, axe or dagger must be drawn before using that
+  specific item's attacks, including opportunity attacks. Use **Weapon shown
+  on sprite** in Equipment to choose what to carry after stowing.
+  Bows stay in hand and don't require a separate draw.
+  Eligible combatants draw when the first turn starts, not during initiative,
+  and stow when combat ends after any final queued attacks finish playing.
   Ending combat enables assigned-player free movement without an active turn.
   Each free move uses the existing free-play allowance, not a spent combat budget.
 - Players reach DM arrival grants from their assigned roster. Actorless
@@ -1998,6 +2006,12 @@ header and read-only check/save buttons instead of editable ability boxes.
   End the current turn, select the next creature, and start its turn. There is
   no automatic initiative order. **End Combat / Free Play** removes turn
   enforcement without restoring persistent spell slots or limited uses.
+- Eligible combatants draw their carried weapons when turns begin, not
+  during initiative setup if the campaign uses a turn tracker. Ending combat
+  puts those weapons away after the last released attacks. In free play,
+  draw before attacking and stow when finished. Swords and axes ride on
+  the back; daggers ride at the hip. Bows stay in hand. Unarmed, spell and
+  unsupported weapon attacks keep their existing rules.
 - Actions, bonus actions, reactions and remaining attacks have separate budgets.
   **Action** choices are grouped into vertically stacked **Attacks**, **Spells**
   and **Other actions**. Spell attacks stay under Spells; weapon attacks,

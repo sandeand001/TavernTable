@@ -114,10 +114,33 @@ function mergeCombatSnapshots(base, local, remote, movedActorIds) {
     },
     'The shared combat turn changed concurrently'
   );
+  const carryRows = (snapshot) =>
+    new Map((snapshot.weaponCarry?.drawn ?? []).map((row) => [row.tokenId, row]));
+  const baseCarry = carryRows(base);
+  const localCarry = carryRows(local);
+  const remoteCarry = carryRows(remote);
+  const drawn = [...new Set([...baseCarry.keys(), ...localCarry.keys(), ...remoteCarry.keys()])]
+    .sort()
+    .flatMap((id) => {
+      const row = mergeThreeWay(
+        baseCarry.get(id),
+        localCarry.get(id),
+        remoteCarry.get(id),
+        `The drawn weapon changed concurrently for ${id}`
+      );
+      return row ? [row] : [];
+    });
+  const combatants = mergeThreeWay(
+    base.weaponCarry?.combatants ?? [],
+    local.weaponCarry?.combatants ?? [],
+    remote.weaponCarry?.combatants ?? [],
+    'The weapon carry combatants changed concurrently'
+  );
   return {
     ...global,
     states,
     histories: copyJson(remote.histories),
+    ...(drawn.length || combatants.length ? { weaponCarry: { combatants, drawn } } : {}),
   };
 }
 
