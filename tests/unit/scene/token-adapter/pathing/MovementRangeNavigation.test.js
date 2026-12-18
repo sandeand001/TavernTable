@@ -94,7 +94,8 @@ test('a cold-loaded move waits and uses the latest requested destination', async
   const latest = adapter.requestMoveToGrid(token, 3, 5);
   expect(latest).toBe(first);
   expect(token.world).toEqual({ x: 2.5, y: 0, z: 4.5 });
-  expect(adapter.isMovementInProgress(token)).toBe(false);
+  // A queued cold-loaded move already counts as movement, so no other action can interleave.
+  expect(adapter.isMovementInProgress(token)).toBe(true);
   adapter._tokenAnimationData.set(token, animation);
   release(token.__threeMesh);
   expect(await first).toBeTruthy();
