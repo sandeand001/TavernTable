@@ -486,6 +486,10 @@ export class PickingService {
       let closest = null;
       for (const connection of connections) {
         if (hiddenWindows.has(connection.id)) continue;
+        // A mapped window's facade lives in a separate coordinate space.
+        // Inside, only the local passage targets below represent that window.
+        const owner = connection.feature.mapId;
+        if (owner !== mapId && !world.sharesLocation(mapId, owner)) continue;
         for (const bounds of connectionFeatureBounds(world, connection, {
           mapId,
           geometry: gm.terrainEngine.geometry,

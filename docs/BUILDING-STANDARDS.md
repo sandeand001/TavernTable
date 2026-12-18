@@ -762,6 +762,57 @@ Cold-open the same disposable campaign. Loading scenery in a different order
 must not change the save revision, placement order or matching sight and
 cover data. Verify the character, focus, camera, movement and changed doors.
 
+### Honour Spire (Study 01)
+
+Use the `chateau` packet for checked original models, not its old room
+allocations. `generateSpireNativeCastleReview` builds only on an independent
+blank location. The dry gate road, porch, paired receiving doors, grand stair,
+raised Hall and throne share an axis. The guard operates the raised grate at
+the inside lever; the DM can override it. Walk the entire curtain at 4.2 m
+and use the gate flanks for the 6.2 m crossing. All six towers terminate
+under their cones. There is no roof exit or underground level.
+
+The 55 enclosed house maps use 1.5 times the plan dimensions, not enlarged
+objects, heights, steps or openings. Use both open returns of the guest
+gallery without extra doors. Recess the two original 4.2 m flights by
+0.2 m. The grand stair uses full-width, moss-free slabs in the pale marble
+of the receiving gallery columns. Match all 16 measured supports and show
+the same uninterrupted treads from the landing. Leave the weathered stone
+on the kitchen serving stair. Put the approaches 0.45 m beyond each end of the 8 m run so a
+30-foot move covers the flight in either direction. On a continuous spiral,
+begin the next ascent **after** the level landing wedge. From above, the
+descending treads should be visible and selectable only through the open
+well, and only when the lower map is visible to that player.
+Keep the entire Hall open at +8 m. Four eight-seat tables flank a clear
+3.52 m ceremonial aisle. Hang the lights over the tables from the trusses,
+and fit the three west and two rear high panes inside their stone reveals.
+
+All 29 controlled doors, including the two iron leaves, start shut and
+locked. Use the standard DM controls. Check public access **before** opening
+controlled doors on a disposable copy:
+
+- **Public:** porch, reception, grand stair, raised landing, paired Hall
+  doors, chapel and drawing room. Click the Vestry door from the chapel
+  aisle and return from the tower. Only the local panes represent the
+  windows here, not the separate court facade. The guest stair is controlled.
+- **Provision:** west delivery, hot kitchen, serving stair, buttery, Hall.
+  Clear dishes through the separate rear room and northwest spiral to the
+  scullery. The staff bunks sleep six; the watch bunks sleep eight.
+- **Household:** enter the northeast stair from the garden lobby or the
+  guarded passage behind the throne. Keep the royal bedchamber, dressing
+  room and study independent. The southeast stair serves the guest gallery.
+- **Crown:** use the rear watch entrance or the guarded passage. The
+  audience room, treasury and map room each have their own door off the
+  stair; none needs to be opened to reach the lookout.
+
+Run `npm run manual:design:browser -- --grep "Honour Spire"` with the
+private asset configuration. Verify the starting locks, player visibility,
+gate and door operation, both service routes, continuous patrol, exterior
+arrival views and cold reopening. At the garden door, unlock for an invited
+player, let them enter and return, then close and relock. Both clients must
+agree on the Scout's position at each threshold without interpolating
+between unrelated locations. Never persist the all-open route probe.
+
 ### Castle acceptance
 
 Before accepting a castle, trace the full public, service, archive, household

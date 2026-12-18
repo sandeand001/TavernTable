@@ -161,7 +161,7 @@ export async function loadAlderTurretDoorModels(three, cache) {
 export function fitAlderSingleDoor(three, parts, view, masonry) {
   const { style, pointFeet, angleRadians, widthFeet, heightFeet, open } = view;
   const { geometry: original, material } =
-    parts[style === 'arched' || style === 'cell' ? style : 'square'];
+    parts[style === 'iron' ? 'arched' : style === 'arched' || style === 'cell' ? style : 'square'];
   const thickness = alderDoorThickness(style);
   const { side, hinge } = alderDoorSwing(widthFeet, style);
   const arch = alderDoorArchPlanes(widthFeet, heightFeet, style);

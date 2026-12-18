@@ -13,6 +13,17 @@ export const ALDER_GRAND_DOOR_ARCH = Object.freeze([
   [0.9, 0.8],
   [1, 0.66],
 ]);
+export const ALDER_IRON_ARCH = Object.freeze([
+  [-1, 0.67],
+  [-0.9, 0.85],
+  [-0.72, 0.93],
+  [-0.44, 0.982],
+  [0, 1],
+  [0.44, 0.982],
+  [0.72, 0.93],
+  [0.9, 0.85],
+  [1, 0.67],
+]);
 export const ALDER_GRAND_DOOR_WALL = 'hearthfold-alder-grand-door-wall';
 export const ALDER_STOCK_CASEMENT = 'hearthfold-alder-open-stock-casement';
 export const ALDER_STOCK_CASEMENT_SLOTS = Object.freeze([
@@ -20,14 +31,23 @@ export const ALDER_STOCK_CASEMENT_SLOTS = Object.freeze([
   [-0.3, 0.3, 2.41, 2.65],
 ]);
 
-export function alderGrandDoorProfile(width, height) {
+function doorProfile(arch, width, height, sill) {
   return [
-    [-width / 2, 0],
-    [width / 2, 0],
-    ...ALDER_GRAND_DOOR_ARCH.slice()
+    [-width / 2, sill],
+    [width / 2, sill],
+    ...arch
+      .slice()
       .reverse()
-      .map(([x, y]) => [(x * width) / 2, y * height]),
+      .map(([x, y]) => [(x * width) / 2, sill + y * height]),
   ];
+}
+
+export function alderGrandDoorProfile(width, height) {
+  return doorProfile(ALDER_GRAND_DOOR_ARCH, width, height, 0);
+}
+
+export function alderIronDoorProfile(width, height, sill = 0) {
+  return doorProfile(ALDER_IRON_ARCH, width, height, sill);
 }
 
 export const ALDER_HALL_LANCET = Object.freeze({

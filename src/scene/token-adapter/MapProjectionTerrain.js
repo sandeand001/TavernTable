@@ -1,6 +1,8 @@
 import { TerrainVolumeMeshBuilder } from '../terrain/TerrainVolumeMeshBuilder.js';
 import { getMapTerrainAppearance } from '../terrain/TerrainMaterialFactory.js';
 import { createInteriorCutaway, mapTerrainTransform } from '../terrain/InteriorCutaway.js';
+import { lineOpenStairwell } from '../terrain/InteriorStairPreview.js';
+import { isSpireRoom } from '../../config/assets/HearthfoldCastleMaps.js';
 import {
   clipCell,
   clipCellToBounds,
@@ -51,7 +53,7 @@ import {
 const CONTEXT_RADIUS_FEET = 10;
 const EPSILON = 1e-6;
 
-function castleWellStairQuery(upper, lower, reference, stair, well) {
+function castleWellStairQuery(upper, lower, reference, stair, well, fullFlight) {
   const toLower = (point) => campaignToMapFeet(lower, mapFeetToCampaign(upper, point));
   const mouth = createConvexCell(
     volumeCell(well).faces.map(({ vertices }) => vertices.map(toLower))
@@ -64,7 +66,7 @@ function castleWellStairQuery(upper, lower, reference, stair, well) {
   if (!mouth || !treads.length)
     throw new Error('The castle stair preview needs its fitted well and treads');
   const floor = toLower(stair.ends[1].positionFeet).y;
-  const bottom = treads[Math.min(treads.length - 1, 3)].bounds.min.y;
+  const bottom = (fullFlight ? treads.at(-1) : treads[Math.min(treads.length - 1, 3)]).bounds.min.y;
   const planes = [
     ...mouth.planes.filter(({ normal }) => Math.abs(normal.y) < EPSILON),
     { normal: { x: 0, y: 1, z: 0 }, distance: floor },
@@ -763,12 +765,16 @@ export default class MapProjectionTerrain {
                 operation === 'subtract' &&
                 (hatch ? id === hatch.feature.volumeIds[0] : id.endsWith(':well:0'))
             );
-          if (well)
-            this._addInteriorMesh(
+          if (well) {
+            const fullFlight = !hatch && isSpireRoom(active.id);
+            const mesh = this._addInteriorMesh(
               map,
-              castleWellStairQuery(active, map, reference, incoming, well),
+              castleWellStairQuery(active, map, reference, incoming, well, fullFlight),
               `${map.id}:stairs`
             );
+            if (mesh && fullFlight)
+              lineOpenStairwell(mesh, well, active, incoming.ends[1].positionFeet.y, this.three);
+          }
           continue;
         }
         const bounds = reference
@@ -822,6 +828,7 @@ export default class MapProjectionTerrain {
     if (key !== map.id) mesh.renderOrder = -1;
     group.add(mesh);
     registry.set(key, mesh);
+    return mesh;
   }
 
   _interiorGeometry(map, query, clipFace = null, floorMask = null) {

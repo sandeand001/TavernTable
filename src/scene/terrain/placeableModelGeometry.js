@@ -72,6 +72,41 @@ function retainComponents(geometry, components, vertexIndex) {
   return geometry.toNonIndexed();
 }
 
+function dressStoneFlight(geometry, { depth, heights, recess }) {
+  const { components, vertexIndex } = connectedComponents(geometry);
+  // In the half-scale source only the backing and side courses span multiple
+  // steps. Repeat the intact, bevelled seventh slab instead of moss and split blocks.
+  const run = depth / 2;
+  const base = components.filter((c) => c.maxZ - c.minZ > 2 * run);
+  const slab = components.find((c) => Math.abs(c.minZ - run) < 1e-4 && c.maxX - c.minX > 1.99);
+  if (!base.length || !slab || !geometry.getAttribute('uv'))
+    throw new Error('The dressed stair needs its original stone backing, tread and palette');
+  // The split treads are fractionally wider. Fit the slab to their exact saved visibility bounds.
+  geometry.computeBoundingBox();
+  const { min, max } = geometry.boundingBox;
+  const sx = (max.x - min.x) / (slab.maxX - slab.minX);
+  const flight = retainComponents(geometry, [...base, ...heights.map(() => slab)], vertexIndex);
+  const { position, uv } = flight.attributes;
+  const count = 3 * slab.triangles.length;
+  let start = position.count - heights.length * count;
+  for (const [i, height] of heights.entries()) {
+    const top = (height + recess) / 2;
+    const back = (heights.length / 2 - i - 1) * run;
+    // Only the bottom step has no preceding tread to overhang.
+    const sy = i === 0 ? top / (slab.maxY - slab.minY) : 1;
+    const sz = i === 0 ? run / (slab.maxZ - slab.minZ) : 1;
+    for (let j = start; j < start + count; j++) {
+      position.setX(j, min.x + (position.getX(j) - slab.minX) * sx);
+      position.setY(j, top + (position.getY(j) - slab.maxY) * sy);
+      position.setZ(j, back + (position.getZ(j) - slab.minZ) * sz);
+    }
+    start += count;
+  }
+  // Keep the original shading gradient in the gallery columns' marble swatch.
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.4253, uv.getY(i) - 0.125);
+  return flight;
+}
+
 function retainGroundComponent(geometry) {
   const { components, vertexIndex } = connectedComponents(geometry);
   const area = ({ minX, maxX, minZ, maxZ }) => (maxX - minX) * (maxZ - minZ);
@@ -366,6 +401,11 @@ export function createPlaceableModelGeometry(three, root, modelKey = null) {
           const ground = retainGroundComponent(geometry);
           geometry.dispose();
           geometry = ground;
+        }
+        if (asset?.meshDressedStair) {
+          const dressed = dressStoneFlight(geometry, asset.meshDressedStair);
+          geometry.dispose();
+          geometry = dressed;
         }
         if (asset?.meshComponentBounds) {
           if (Array.isArray(child.material))

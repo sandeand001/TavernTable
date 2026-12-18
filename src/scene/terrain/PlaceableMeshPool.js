@@ -34,7 +34,9 @@ import {
   HEARTHFOLD_DECOR_KIT,
   HEARTHFOLD_DUNGEON_TORCH,
   HEARTHFOLD_INTERIOR_WINDOWS,
+  HEARTHFOLD_SPIRE,
 } from '../../config/assets/HearthfoldAssets.js';
+import { isSpireReceivingGallery } from '../../config/assets/HearthfoldCastleMaps.js';
 import { getPurePolyAsset } from '../../config/assets/PurePolyAssets.js';
 import { TERRAIN_PLACEABLES } from '../../config/terrain/TerrainPlaceables.js';
 import {
@@ -531,7 +533,15 @@ export class PlaceableMeshPool {
       return unavailable('Terrain placement was interrupted by a map change');
     }
     const rawVariant = placeable?.variantKey;
-    const modelKey = this._deriveKey(placeable);
+    // Earlier Spire saves used the serving flight in both rooms. Fit only the
+    // gallery's display model, leaving the saved placement and visibility keys intact.
+    const display =
+      placeable?.type === 'path' &&
+      isSpireReceivingGallery(gm.campaignMapId) &&
+      placeable.modelKey === HEARTHFOLD_SPIRE.grandStair.geometrySource
+        ? { ...placeable, modelKey: HEARTHFOLD_SPIRE.grandStair.id }
+        : placeable;
+    const modelKey = this._deriveKey(display);
     const key = appearance ? `${modelKey}|${appearance.key}` : modelKey;
     // Preserve original texture path separately for material creation
     try {
@@ -557,7 +567,7 @@ export class PlaceableMeshPool {
       key,
       three,
       placeable?.type || 'generic',
-      placeable,
+      display,
       appearance
     );
     if (signal?.aborted) return null;

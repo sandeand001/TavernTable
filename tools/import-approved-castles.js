@@ -101,7 +101,7 @@ function validateApprovedCastleAudit(audit) {
 }
 
 function architecturalOriginal(source) {
-  return /^(HF_Cas_(Tower_|Body_|Gate_|Drawbridge_|LeanTo_|Pillar_)|HF_Mod_Door_|HF_Int_Shell_|HF_Dun_(Wall_|Doorframe_|Door_|Grate_|Trapdoor_)|HF_Cmp_Siege_Ladder_)/.test(
+  return /^(HF_Cas_(Tower_|Body_|Gate_|Drawbridge_|LeanTo_|Pillar_)|HF_Mod_Door_|HF_Int_Shell_|HF_Dun_(Wall_|Doorframe_|Door_|Grate_|Trapdoor_|Stairs_)|HF_Cmp_Siege_Ladder_)/.test(
     source
   );
 }
@@ -410,21 +410,54 @@ async function importRevisedAlder(sourceDirectory, keyringFile, recipeFile) {
   };
 }
 
+// These originals belong to the fitted house, not the immutable concept packets.
+async function importHonourSpireOriginals(sourceDirectory, keyringFile) {
+  const { catalogue } = await privateInputs(sourceDirectory, keyringFile);
+  const selected = [
+    [
+      'HF_Dun_Stairs_Straight_01',
+      '491ff3fe9403d3acc3d03f5c8da18f5b1e05633c39ecc8bb51039fce1f305da1',
+    ],
+    [
+      'HF_Int_Wall_Oven_Bread_2m_01',
+      '82d7fa9f760123dcf88e6936b6433c6e67cb6c10707ebd92b9bdaef9b5413ced',
+    ],
+  ];
+  for (const [name, digest] of selected)
+    if (catalogue.find(({ asset }) => asset === name)?.sha256 !== digest)
+      throw new Error(`The reviewed Honour Spire original changed: ${name}`);
+  const originals = await selectOriginals(
+    selected.map(([name]) => name),
+    catalogue,
+    keyringFile,
+    {
+      exactPose: true,
+    }
+  );
+  await publishOriginals(originals);
+  return { newProtectedOriginals: originals.additions.length };
+}
+
 if (require.main === module) {
   const { values } = parseArgs({
     options: {
       'source-directory': { type: 'string' },
       'keyring-file': { type: 'string' },
       'alder-revision': { type: 'string' },
+      'honour-spire-originals': { type: 'boolean' },
     },
   });
-  (values['alder-revision']
-    ? importRevisedAlder(
-        values['source-directory'],
-        values['keyring-file'],
-        values['alder-revision']
-      )
-    : importApprovedCastles(values['source-directory'], values['keyring-file'])
+  if (values['honour-spire-originals'] && values['alder-revision'])
+    throw new Error('Import one castle revision at a time');
+  (values['honour-spire-originals']
+    ? importHonourSpireOriginals(values['source-directory'], values['keyring-file'])
+    : values['alder-revision']
+      ? importRevisedAlder(
+          values['source-directory'],
+          values['keyring-file'],
+          values['alder-revision']
+        )
+      : importApprovedCastles(values['source-directory'], values['keyring-file'])
   )
     .then((result) => console.log(json(result)))
     .catch((error) => {
