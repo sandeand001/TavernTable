@@ -42,17 +42,18 @@ export function isAttackSeriesMarker(value) {
   );
 }
 
-export function queuedAttacks(session, token) {
+export function turnAttacks(session, token) {
   if (!token || session.activeToken !== token) return [];
   return (session.histories.get(token.characterSheetId) || [])
     .filter(
       (entry) =>
-        entry.turn === session.turn &&
-        entry.attackSeries?.tokenId === token.id &&
-        !entry.attackSeries.releasedBy &&
-        !entry.undone
+        entry.turn === session.turn && entry.attackSeries?.tokenId === token.id && !entry.undone
     )
     .reverse();
+}
+
+export function queuedAttacks(session, token) {
+  return turnAttacks(session, token).filter(({ attackSeries }) => !attackSeries.releasedBy);
 }
 
 export function isConfirmedHit(entry) {

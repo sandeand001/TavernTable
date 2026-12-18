@@ -215,6 +215,10 @@ export function playerGameplayState(
           connectedObserver: !observerSight || observerSight.tokenId === actor.id,
         });
         const status = runtime.combat.status(actor);
+        const attackRolls = runtime.combat.attackRolls(
+          actor,
+          observerSight?.tokenIds ?? visibleIds
+        );
         const damage = runtime.combat.attackDamage(actor);
         const hitDamage = runtime.combat.hitDamage(actor);
         const movement = playerMovementBudget(runtime.combat, actor);
@@ -434,6 +438,7 @@ export function playerGameplayState(
           ),
           canUndo: status.canUndo,
           ...(status.queuedAttacks ? { queuedAttacks: status.queuedAttacks } : {}),
+          ...(attackRolls.length ? { attackRolls } : {}),
           ...(damage.length ? { attackDamage: damage } : {}),
           ...(hitDamage.length ? { hitDamage } : {}),
           armorClass: runtime.combat.effectiveArmorClass(actor),

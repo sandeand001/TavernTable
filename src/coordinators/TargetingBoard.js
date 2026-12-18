@@ -14,8 +14,13 @@ import {
   TARGET_CREATURE_SIZES,
 } from '../config/targeting/SpellProfiles.js';
 
-export function previewTargetingFacing(gameManager, actor, targets, point = null) {
-  const selected = targets.findLast(({ tokenId }) => tokenId !== actor.id);
+export function previewTargetingFacing(gameManager, actor, targets, point = null, attack = null) {
+  const other = ({ tokenId }) => tokenId !== actor.id;
+  const selected = attack
+    ? attack.targetId
+      ? { tokenId: attack.targetId }
+      : targets.find(other)
+    : targets.findLast(other);
   const target = selected
     ? gameManager.placedTokens.find(({ id }) => id === selected.tokenId)
     : null;

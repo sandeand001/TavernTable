@@ -3028,6 +3028,18 @@ and the Hearthfold cave cases in
         reaction per beat. Check dagger, handaxe, axe and war-pick contacts
         against their real striking surfaces; keep projectiles and casts
         independent.
+  - [x] **Restore weight transfer in the authored unarmed opening** -
+        Plant the knee's support foot, carry the source movement through
+        the cross and uppercut, and visibly recover without moving the
+        saved token. Use the compact version if the checked path is blocked.
+  - [x] **Strengthen confirmed unarmed hit reactions** - Add distinct
+        full-body recoil without moving the feet or changing misses. Use
+        a downward buckle for the knee and cross and a sharp head snap
+        for the uppercut so confirmed hits do not look like dodges.
+        Verified five recorded hits against the AC 0 Punching Dummy
+        and a separate mixed replay without changing the combat save.
+        Confirmed hits also open the free-hand guard in the first
+        recoil frame instead of leaving the forearms braced.
   - [ ] **Review melee bursts and the themed combat popout in the lab** -
         Try one, two and three strikes with the Light Sword and Greatsword
         Testers, including a confirmed hit followed by a dodge or block.
@@ -3035,11 +3047,61 @@ and the Hearthfold cave cases in
         and the separate occupied-hand kick links. Verify that **End Turn**
         releases resolved attacks, and that damage and manual extra effects
         stay in the separate window.
-  - [ ] **Animate transitions between queued targets** - Choreograph turns
-        between strikes against different
-        targets, keeping the recorded outcomes, measured contact, and saved
-        squares intact. Review additional authored combo beats and support
-        more matchups only where each individual contact can be verified.
+  - [x] **Fix playback for a committed touch hit** - Use the authored
+        casting hand and let the defender finish reacting before measuring
+        the next standalone contact. Replayed the original Shocking Grasp
+        hit twice without changing the original combat save.
+  - [x] **Plant the Shocking Grasp approach and recovery** - Use short
+        steps instead of sliding or stretching into one long stride.
+        The touch still lands at the authored frame and the caster
+        returns to the saved square without spending movement.
+  - [x] **Set up a multi-target combat lab** - Added **Multiple Targets** on
+        port 55172 with in-range AC 0 and AC 20 choices for light sword,
+        greatsword, battleaxe, unarmed, armed kick, bow, thrown handaxe and
+        spell tests. Verified the target choices and an A-A-B sequence.
+  - [x] **Play the second Greatsword target and link unarmed target turns** -
+        Let the heavy blade clear a dodge before turning back. For unarmed
+        bursts, recenter and plant a checked turn without dropping the combo.
+        Verify the saved A-B Greatsword and A-A-B-B-B Unarmed turns.
+  - [x] **Show each roll and release partial attack queues** - Keep the
+        attacker facing the first target while rolling. Show the turn's
+        attacks in order, including earlier batches. Show the total and
+        outcome, with a dice and modifier breakdown on hover or focus.
+        Focus the board for playback without closing the popout or
+        spending unused attacks.
+  - [x] **Coordinate the Light Sword `AAB` turn and sharpen linked blade hits** -
+        Play the two distinct authored cuts on A, then turn with the
+        authored swing into B instead of stacking a separate pivot.
+        Show stronger head and shoulder recoil just after confirmed
+        contact without moving the defender's feet or changing misses.
+  - [x] **Keep the last target facing and plant the sword ready loop** -
+        Recover to the saved square without turning back to A. Keep
+        saved placement unchanged; movement or rotation replaces the
+        visible facing. Anchor both toes without freezing the idle bounce.
+  - [x] **Start playback aimed at the first queued target** - Keep the
+        opener's heading when the roll preview ends, even if the previous
+        combo ended facing someone else. Use the pending queue rather
+        than the turn's earlier rolls to choose the opener.
+  - [x] **Use one planted pivot on the Light Sword target change** - Hold
+        one forefoot in place and bring the other foot around once. Keep
+        the knees tracking the feet and carry the landing into the checked
+        strike rather than alternating little steps during the turn.
+  - [x] **Carry the Light Sword `ABB` follow-through into the pivot** -
+        Use the same authored turn as `AAB` instead of pivoting in the
+        opposite direction. Keep both B cuts linked, and check the
+        rendered torso and blade through the turn and first strike on B
+        without changing hits, misses or saved facing.
+  - [x] **Coordinate target changes across melee styles** - Fit the body
+        turn, stance and striking path together for blades, heavy weapons,
+        unarmed strikes and armed kicks. Try another compatible cut before
+        breaking the link. Keep the reviewed Light Sword turns and the
+        recorded hit and dodge outcomes.
+  - [ ] **Review one-switch melee combos** - The renderer can now use
+        checked weapon and unarmed sequences across a single target change.
+        The [per-style recipe list](docs/proposals/quaternius-animation-rollout.md#one-target-change)
+        covers the ten patterns through five attacks. Recheck Light Sword
+        `AAB`, `AABB`, `ABBB` and the previously accepted `AAAAB`, Greatsword
+        `ABB` and `AAB`, and the wider unarmed pivot in **Multiple Targets**.
   - [ ] **Fit confirmed hits around a raised shield** - In Blades and
         Shields, the Light Sword Tester's body hits can pass through the
         target's guard prop even though the receipt and hit recoil are
@@ -3058,10 +3120,11 @@ and the Hearthfold cave cases in
         Keep the shield/ward visual review open. The one-handed presentation
         is interim only; weapon requirements and damage are unchanged, and
         an authored two-handed melee animation is still needed.
-  - [x] **Prevent equipped props stealing creature clicks** - Weapons,
-        shields and wards do not enlarge the pick area. Visible body hits
-        outrank the invisible selection assist. Verified a clear click on
-        the Greatsword Tester's boot through the battleaxe model.
+  - [x] **Require a direct visible creature pick** - GM and player map
+        clicks use the visible body, held gear, or overhead portrait.
+        No invisible selection cylinders, tile fallback, labels, rings,
+        or connected-room dots can select a creature. A foreground
+        weapon counts only where it actually covers the clicked surface.
   - [ ] **Shove animation (last attack-animation priority)** - Implemented
         as a grounded attempt with authored preparation and recovery in both
         editions, with the held-weapon guard preserved when armed. Review in

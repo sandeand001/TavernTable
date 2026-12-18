@@ -103,6 +103,30 @@ function crossesTorso(surfaces, from, to) {
   });
 }
 
+test('the sword ready stance keeps both toes planted through its breathing loop', async () => {
+  const f = await fixture();
+  f.token.publicCombatStance = 'melee';
+  await f.adapter.syncCombatStances();
+  for (let frame = 0; frame < 30; frame++) stepHumanoid(f, 1 / 60);
+  const joints = ['LeftToeBase', 'RightToeBase', 'Hips'].map((name) =>
+    f.mesh.getObjectByName(`mixamorig${name}`)
+  );
+  const pose = () => joints.map((joint) => joint.getWorldPosition(new Vector3()));
+  const start = pose();
+  const origin = { ...f.token.world };
+  const hips = [];
+  const frames = Math.ceil(f.data.clips[f.data.current] * 120);
+  for (let frame = 0; frame <= frames; frame++) {
+    stepHumanoid(f, 1 / 120);
+    const [left, right, hip] = pose();
+    expect(left.distanceTo(start[0])).toBeLessThan(0.001);
+    expect(right.distanceTo(start[1])).toBeLessThan(0.001);
+    hips.push(hip.y);
+  }
+  expect(Math.max(...hips) - Math.min(...hips)).toBeGreaterThan(0.01);
+  expect(f.token.world).toEqual(origin);
+});
+
 test.each(['mannequin', 'mutant'])(
   '%s guards with the face of the shield forward and the hand behind its grip',
   async (type) => {

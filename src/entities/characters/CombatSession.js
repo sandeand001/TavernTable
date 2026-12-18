@@ -30,6 +30,7 @@ import {
   newAttackSeriesMarker,
   queuedAttacks,
   releasedAttacks,
+  turnAttacks,
 } from './combat/AttackSeries.js';
 import { hitDamageView, isManualBonusDamage } from './combat/HitDamage.js';
 import {
@@ -362,6 +363,44 @@ export default class CombatSession {
 
   attackDamage(token) {
     return availableAttackDamage(this, token);
+  }
+
+  attackRolls(token, visibleTargets = null) {
+    const visible = (id) => !visibleTargets || visibleTargets.has(id);
+    return turnAttacks(this, token).map((entry) => {
+      const targets = entry.targetingSelection?.targets ?? [];
+      const first = targets[0];
+      const separate = entry.targetRolls?.length > 0;
+      const rolls = (
+        separate
+          ? entry.targetRolls
+          : [{ tokenId: first?.tokenId, text: entry.rollText, summary: entry.rollResult }]
+      ).map(({ tokenId, text, summary }) => {
+        const showTarget = separate
+          ? visible(tokenId)
+          : targets.every(({ tokenId }) => visible(tokenId));
+        const name =
+          targets.length > 1 &&
+          showTarget &&
+          targets.find((target) => target.tokenId === tokenId)?.name;
+        const breakdown = summary?.breakdown ?? (showTarget ? text : '');
+        return {
+          ...(summary ? { total: summary.total } : {}),
+          breakdown: (name && breakdown ? `${name}: ${breakdown}` : breakdown).slice(0, 10000),
+        };
+      });
+      const result = entry.defenceCancelled ? null : entry.visual?.resolution?.result;
+      return {
+        sequence: entry.sequence,
+        label: (targets.length === 1 && first.name && visible(first.tokenId)
+          ? `${entry.label} vs ${first.name}`
+          : entry.label
+        ).slice(0, 10000),
+        rolls,
+        ...(first && visible(first.tokenId) ? { targetId: first.tokenId } : {}),
+        ...(result ? { result } : {}),
+      };
+    });
   }
 
   hitDamage(token) {

@@ -73,10 +73,11 @@ function _restoreWeaponGrip(token) {
   if (weapon?.userData.gripRotation) weapon.quaternion.fromArray(weapon.userData.gripRotation);
 }
 
-async function _prepareHeavyEdge(token, key) {
+async function _prepareHeavyEdge(token, key, definition = null) {
   const state = this._weaponVisuals?.get(token);
-  const action = HEAVY_BLADE_ACTIONS.find(({ animation }) => key.startsWith(animation.key));
-  if (!action || !state?.weapon || !action.strike.weapons.includes(state.style)) return;
+  const action =
+    definition ?? HEAVY_BLADE_ACTIONS.find(({ animation }) => key.startsWith(animation.key));
+  if (!state?.weapon || !action?.strike.weapons?.includes(state.style)) return;
   const { weapon, three } = state;
   if (weapon.userData.edgeRoll?.[key]) return;
   const data = this._tokenAnimationData.get(token);
@@ -117,7 +118,7 @@ function prepareEdgeTrack(root, weapon, roots, clip, action, key, three) {
   const impact = action.strike.impactTime;
   const first = impact - 0.1;
   const blocked = key.includes('Blocked');
-  const last = blocked ? impact : action.strike.recoveryStart;
+  const last = blocked ? impact : (action.strike.recoveryStart ?? clip.duration);
   const steeringEnd = Math.min(last, impact + 0.15);
   const frames = Math.ceil((steeringEnd - first) * 90);
   const step = (steeringEnd - first) / frames;
@@ -180,7 +181,8 @@ export function applyBladeEdge(weapon, key, time, duration) {
   const index = Math.floor(frame);
   const angle =
     angles[index] + ((angles[index + 1] ?? angles[index]) - angles[index]) * (frame - index);
-  const gather = eased((phase - last) / Math.min(0.25, duration - last));
+  const recovery = Math.min(0.25, duration - last);
+  const gather = recovery > 0 ? eased((phase - last) / recovery) : 0;
   weapon.rotateY(angle * eased(phase / first) * (1 - gather));
 }
 
@@ -338,6 +340,7 @@ async function refreshTokenWeapon(token, character = null) {
     const weapon = new three.Group();
     weapon.name = 'EquippedWeapon';
     weapon.userData.__ttTokenDecoration = true;
+    weapon.userData.__ttTokenEquipment = true;
     weapon.userData.weaponVisual = style;
     weapon.position.copy(socket.position);
     weapon.quaternion.setFromRotationMatrix(

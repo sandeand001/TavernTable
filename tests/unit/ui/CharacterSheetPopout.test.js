@@ -220,6 +220,19 @@ describe('Character sheet pop-out windows', () => {
     };
     const targets = [scout, other];
     gameManager.placedTokens.push(other);
+    const adapter = gameManager.token3DAdapter;
+    const aimedAt = ({ world }) => -Math.atan2(world.z - hero.world.z, world.x - hero.world.x);
+    Object.assign(adapter, {
+      _movementStates: new WeakMap(),
+      _manualAnimationStates: new WeakMap(),
+      _getGlobalFacingRight: () => true,
+      getTokenViewPosition: (token) => token.world,
+      getTokenViewFacing: (_, angle) => angle,
+      isWallAttached: () => false,
+    });
+    hero.__threeMesh = { userData: { __tt3DToken: true }, rotation: { y: 0 } };
+    hero.facingAngle = aimedAt(other);
+    adapter.updateTokenOrientation(hero, { record: false });
     const root = document.createElement('section');
     root.setAttribute('aria-label', 'Choose targets');
     const targeting = {
@@ -248,17 +261,31 @@ describe('Character sheet pop-out windows', () => {
           })),
         };
       }),
-      finish: () => root.remove(),
+      finish: () => {
+        root.remove();
+        adapter.previewCombatFacing(hero);
+      },
       cancelFor: () => {},
     };
     combat.targeting = targeting;
     gameManager.characterServices.targeting = targeting;
-    const played = (gameManager.token3DAdapter.playTokenAction = jest.fn().mockResolvedValue(true));
+    const openingHeadings = [];
+    const played = (adapter.playTokenAction = jest.fn(async () => {
+      openingHeadings.push(hero.__threeMesh.rotation.y);
+      return true;
+    }));
+    const facingsDuringRoll = [];
     const dice = await import('../../../src/systems/dice/dice.js');
-    const rolled = jest.spyOn(dice, 'rollDiceExpression').mockResolvedValue({
-      cancelled: false,
-      text: '1d20+3 [9] = 12',
-      summary: { label: 'Attack', naturalD20: 9, total: 12, breakdown: '1d20+3 [9] = 12' },
+    const rolled = jest.spyOn(dice, 'rollDiceExpression').mockImplementation(async () => {
+      const naturalD20 = [9, 11, 5, 9][facingsDuringRoll.length];
+      const total = naturalD20 + 3;
+      const text = `1d20+3 [${naturalD20}] = ${total}`;
+      facingsDuringRoll.push(hero.__threeMesh.rotation.y);
+      return {
+        cancelled: false,
+        text,
+        summary: { label: 'Attack', naturalD20, total, breakdown: text },
+      };
     });
     combat.startTurn(hero);
     sheets.popOut();
@@ -276,6 +303,7 @@ describe('Character sheet pop-out windows', () => {
     expect(attackAppearance.style.getPropertyValue('--appearance-surface')).toBe('#e9dfc9');
     expect(rolled).toHaveBeenCalledTimes(1);
     expect(played).not.toHaveBeenCalled();
+    expect(hero.__threeMesh.rotation.y).toBe(aimedAt(scout));
     expect(control('End turn').disabled).toBe(true);
     const react = combat
       .availableActions(scout)
@@ -291,8 +319,36 @@ describe('Character sheet pop-out windows', () => {
     expect(combat.status(hero).attacksRemaining).toBe(1);
     expect(played).not.toHaveBeenCalled();
     expect(control('End turn').disabled).toBe(false);
-    control('End turn').click();
+    const rollRows = () => [
+      ...attackPopout.document.querySelectorAll('[aria-label="Attack rolls this turn"] li'),
+    ];
+    expect(
+      rollRows().map((row) => [...row.children].map((line) => line.textContent.trim()))
+    ).toEqual([
+      ['Unarmed strike vs Scout', '12', 'Miss'],
+      ['Unarmed strike vs Other target', '14', 'Hit'],
+      ['Unarmed strike vs Scout', '8', 'Miss'],
+    ]);
+    for (const [index, row] of rollRows().entries()) {
+      const [natural, final] = [
+        [9, 12],
+        [11, 14],
+        [5, 8],
+      ][index];
+      const total = row.querySelector(`[aria-label="Total ${final}"]`);
+      expect(total.tabIndex).toBe(0);
+      expect(total.title).toBe(`1d20+3 [${natural}] = ${final}`);
+      expect(total.getAttribute('aria-description')).toBe(total.title);
+    }
+    expect(attackPopout.document.querySelector('[role="status"]').textContent).toBe('');
+    expect(facingsDuringRoll).toEqual(Array(3).fill(aimedAt(scout)));
+    expect(hero.__threeMesh.rotation.y).toBe(aimedAt(scout));
+    window.focus.mockClear();
+    attackPopout.document.querySelector('[data-combat-window="finish"]').click();
     for (let frame = 0; frame < 20 && played.mock.calls.length < 3; frame++) await flush();
+    expect(window.focus).toHaveBeenCalledTimes(1);
+    expect(openingHeadings[0]).toBe(aimedAt(scout));
+    expect(attackPopout.close).not.toHaveBeenCalled();
     expect(rolled.mock.calls.map(([roll]) => roll.label)).toEqual([
       expect.stringContaining('vs Scout'),
       expect.stringContaining('vs Other target'),
@@ -304,10 +360,25 @@ describe('Character sheet pop-out windows', () => {
       { targetId: scout.id, result: 'miss' },
     ]);
     expect(combat.attackDamage(hero)).toHaveLength(1);
-    expect(combat.status(hero)).toMatchObject({ actions: 0, queuedAttacks: 0, isTurn: false });
+    expect(combat.status(hero)).toMatchObject({
+      actions: 0,
+      attacksRemaining: 1,
+      queuedAttacks: 0,
+      isTurn: true,
+    });
     expect(
       attackPopout.document.querySelector('[aria-label="Damage for confirmed hits"]')
     ).not.toBeNull();
+    targeting.choose.mockResolvedValueOnce({
+      mode: 'melee',
+      manual: false,
+      targets: [{ tokenId: other.id, count: 1, name: other.name }],
+    });
+    attack().click();
+    await flush();
+    expect(rollRows()).toHaveLength(4);
+    expect(rollRows().at(-1).textContent).toMatch(/vs Other target/);
+    expect(facingsDuringRoll.at(-1)).toBe(aimedAt(other));
     appearance.setAttribute('data-menu-mode', 'dark');
     appearance.style.removeProperty('--appearance-surface');
     appearance.style.setProperty('--menu-bg', '#28241b');

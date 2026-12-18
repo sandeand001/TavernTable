@@ -787,6 +787,16 @@ test('a player releases their completed attack rolls in order and can roll only 
     });
     expect(owned().attackDamage).toBeUndefined();
     rolled.push(receipt);
+    expect(owned().attackRolls).toEqual(
+      rolled.map(({ sequence, roll, visual }) =>
+        expect.objectContaining({
+          sequence,
+          rolls: [{ total: roll.summary.total, breakdown: roll.summary.breakdown }],
+          targetId: 'token-2',
+          result: visual.resolution.result,
+        })
+      )
+    );
   }
   const finish = command('turn.end', {});
   const response = await player.request('playerCommand', [campaignId, finish]);
@@ -803,6 +813,7 @@ test('a player releases their completed attack rolls in order and can roll only 
   ).toEqual(rolled.map(({ sequence }) => sequence));
   expect(state.gameplay.turn.tokenId).toBeNull();
   expect(owned().queuedAttacks).toBeUndefined();
+  expect(owned().attackRolls).toBeUndefined();
   const hits = rolled.filter((receipt) => receipt.visual.resolution.result === 'hit');
   expect((owned().attackDamage ?? []).map(({ sequence }) => sequence)).toEqual(
     hits.map(({ sequence }) => sequence)

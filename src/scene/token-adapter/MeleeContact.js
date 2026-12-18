@@ -12,6 +12,8 @@ import {
 import {
   allowsActiveEvasion,
   captureBonePose,
+  prepareBladeRecoil,
+  prepareUnarmedRecoil,
   restoreBonePose,
   stationaryEvasionOptions,
 } from './StationaryEvasion.js';
@@ -30,8 +32,11 @@ import {
 import { applyBladeEdge } from './WeaponVisuals.js';
 import {
   attackStepPhase,
+  authoredAttackTravel,
   plantAttackHandoff,
   plantAttackStep,
+  plantAuthoredKnee,
+  prepareAttackPivot,
   stepAnkles,
 } from './PlantedAttackStep.js';
 
@@ -61,38 +66,265 @@ function alignmentWeight(plan, time) {
 
 function alignmentYaw(plan, yaw, time, elapsed) {
   const weight = alignmentWeight(plan, time);
-  // Aim the whole heavy clip before it starts; its own hips and shoulders turn through the cut.
-  return plan.prepareYaw !== undefined && time <= plan.recoveryStart
-    ? yaw * smooth(elapsed / plan.prepareDuration)
-    : yaw * weight;
+  if (plan.authoredTurn && time <= plan.impactTime) {
+    const { entry, windup } = plan.authoredTurn;
+    const turn = authoredTurnAngle(plan, yaw);
+    const progress = elapsed / (plan.prepareDuration + plan.impactTime);
+    const authored =
+      elapsed < plan.prepareDuration
+        ? sampleTurn(entry, elapsed / plan.prepareDuration)
+        : entry.at(-1) + sampleTurn(windup, time / plan.impactTime);
+    return turn * smooth(progress) - authored;
+  }
+  // Turn during the opening blend, before exposing the authored strike arc.
+  if (plan.prepareYaw !== undefined && time <= plan.recoveryStart)
+    return yaw * smooth(elapsed / plan.prepareDuration);
+  if (time <= plan.recoveryStart) return yaw * weight;
+  if (plan.exit) return yaw + normalizedAngle(plan.exit.yaw - plan.yaw - yaw) * (1 - weight);
+  if (!plan.combo && Math.abs(plan.prepareYaw ?? 0) > Math.PI / 2) {
+    // On a wide turn, let the blade clear the defender before turning back to the saved facing.
+    const progress = (time - plan.recoveryStart) / (plan.duration - plan.recoveryStart);
+    const facing = yaw + normalizedAngle(plan.prepareYaw - yaw) * smooth(progress);
+    return facing * (1 - smooth((progress - 0.75) / 0.25));
+  }
+  return yaw * weight;
+}
+
+function measureTurn(bones, pose, steps, three) {
+  const forward = new three.Vector3();
+  const rotation = new three.Quaternion();
+  const previous = [];
+  let turn = 0;
+  return Array.from({ length: steps + 1 }, (_, index) => {
+    pose(index / steps);
+    for (const [at, bone] of bones.entries()) {
+      forward.set(0, 0, 1).applyQuaternion(bone.getWorldQuaternion(rotation));
+      const heading = Math.atan2(forward.x, forward.z);
+      if (index) turn += normalizedAngle(heading - previous[at]) / bones.length;
+      previous[at] = heading;
+    }
+    return turn;
+  });
+}
+
+function sampleTurn(values, progress) {
+  const at = Math.min(1, Math.max(0, progress)) * (values.length - 1);
+  const index = Math.floor(at);
+  return values[index] + ((values[index + 1] ?? values[index]) - values[index]) * (at - index);
 }
 
 function returningFromStrike(plan, time) {
   return plan.exit && time > plan.recoveryStart;
 }
 
-function poseHandoff(plan, preview, origin, rotation, opening, three) {
+function sampleCombatOffset(plan, time, elapsed, point, view = false) {
+  const weight = alignmentWeight(plan, time);
+  const offset = view ? plan.offset : plan.worldOffset;
+  point.copy(offset).multiplyScalar(weight);
+  if (returningFromStrike(plan, time)) {
+    point.addScaledVector(view ? plan.exit.offset : plan.exit.worldOffset, 1 - weight);
+  }
+  const handoff = plan.handoff;
+  if (handoff?.pivot && time <= plan.alignmentEnd) {
+    const shift = handoff.pivot.offsetAt(elapsed / plan.prepareDuration, handoff.offset);
+    if (view && handoff.viewBasis) shift.applyMatrix3(handoff.viewBasis);
+    point.addScaledVector(shift, 1 - weight);
+  }
+  if (plan.travel) {
+    const travel = plan.travel.at(time, weight, plan.travelDelta);
+    if (view && plan.travelToLocal) travel.applyMatrix3(plan.travelToLocal);
+    point.add(travel);
+  }
+  return point;
+}
+
+function checkedAttackTravel(plan, clearance) {
+  if (!plan.travel && !plan.handoff?.pivot) return true;
+  const { radius, height, origin, reach, three } = plan.clearance;
+  const total = plan.prepareDuration + (plan.travel ? plan.duration : plan.alignmentEnd);
+  const count = Math.ceil(total * 60);
+  const times = [
+    plan.prepareDuration + plan.impactTime,
+    ...Array.from({ length: count + 1 }, (_, index) => (total * index) / count),
+  ].sort((a, b) => a - b);
+  const sample = new three.Vector3();
+  const previous = origin.clone();
+  const next = origin.clone();
+  const delta = new three.Vector3();
+  for (const elapsed of times) {
+    const time = Math.max(0, elapsed - plan.prepareDuration);
+    next.copy(origin).add(sampleCombatOffset(plan, time, elapsed, sample));
+    if (
+      next.distanceTo(plan.combo.anchor.world) > reach + 1e-6 ||
+      !clearance(plan.attacker, previous, delta.subVectors(next, previous), radius, height)
+    )
+      return false;
+    previous.copy(next);
+  }
+  return true;
+}
+
+function poseAttackFeet(root, plan, time, elapsed) {
+  return (
+    plantAttackHandoff(root, plan, elapsed) ??
+    plantAuthoredKnee(root, plan, time) ??
+    plantAttackStep(root, plan, time)
+  );
+}
+
+function authoredTurnAngle(plan, yaw) {
+  const { total, swing } = plan.authoredTurn;
+  const shortest = normalizedAngle(yaw + total);
+  // Near a half-turn, use the other arc if it follows the strike instead of opposing it.
+  return Math.abs(shortest) > Math.PI - 0.5 && swing && Math.sign(shortest) !== swing
+    ? shortest + swing * Math.PI * 2
+    : shortest;
+}
+
+function measureHandoff(root, cutting, three) {
+  const hips = root.getObjectByName('mixamorigHips');
+  const chest = root.getObjectByName('mixamorigSpine2');
+  const point = new three.Vector3();
+  const forward = new three.Vector3();
+  const center = new three.Vector3();
+  const quaternion = new three.Quaternion();
+  const facing = (joint) => {
+    forward.set(0, 0, 1).applyQuaternion(joint.getWorldQuaternion(quaternion));
+    return Math.atan2(forward.x, forward.z);
+  };
+  return (time, phase) => {
+    root.updateMatrixWorld(true);
+    center.set(0, 0, 0);
+    if (cutting.length) {
+      for (const vertex of cutting) center.add(strikingPosition(vertex, point));
+      center.divideScalar(cutting.length).sub(hips.getWorldPosition(point));
+    }
+    return {
+      time,
+      phase,
+      hips: facing(hips),
+      chest: facing(chest),
+      edge: Math.atan2(center.x, center.z),
+      reach: Math.hypot(center.x, center.z),
+    };
+  };
+}
+
+function followsAttackTurn(plan) {
+  const motion = plan.authoredTurn?.motion;
+  if (!motion) return true;
+  const direction = Math.sign(authoredTurnAngle(plan, plan.yawDelta));
+  const sampleHeading = ({ time, phase }) =>
+    alignmentYaw(plan, plan.yawDelta, time, plan.prepareDuration * phase + time);
+  let hips = 0;
+  let hipBack = 0;
+  let chest = 0;
+  let chestBack = 0;
+  let edge = 0;
+  let edgeBack = 0;
+  let before = motion[0];
+  let previousYaw = sampleHeading(before);
+  for (const sample of motion.slice(1)) {
+    const yaw = sampleHeading(sample);
+    const delta = (part) => normalizedAngle(sample[part] - before[part] + yaw - previousYaw);
+    const lower = delta('hips') * direction;
+    hips += lower;
+    hipBack += Math.max(0, -lower);
+    const upper = delta('chest') * direction;
+    chest += upper;
+    chestBack += Math.max(0, -upper);
+    if (Math.min(sample.reach, before.reach) >= plan.clearance.tile * 0.1) {
+      const cut = delta('edge') * direction;
+      edge += cut;
+      edgeBack += Math.max(0, -cut);
+    }
+    before = sample;
+    previousYaw = yaw;
+  }
+  // Allow the chamber and weight shift, but not a second turn or a cut back across the turn.
+  return (
+    chestBack < Math.PI / 3 &&
+    Math.min(hips, chest) > -Math.PI / 7 &&
+    hips + 2 * hipBack < (5 * Math.PI) / 4 &&
+    chest + 2 * chestBack < (4 * Math.PI) / 3 &&
+    edge > -Math.PI / 8 &&
+    edgeBack < Math.PI / 2 &&
+    edge + 2 * edgeBack < (3 * Math.PI) / 2
+  );
+}
+
+function blendAttackOpening(root, plan, progress, opening) {
+  if (plan.poseOpening) plan.poseOpening(root, progress);
+  else restoreBonePose(root, plan.combo.frame.pose, opening ?? captureBonePose(root), progress);
+}
+
+function poseHandoff(plan, preview, origin, rotation, opening, tile, three) {
   const { frame, family } = plan.combo;
   const elapsed = plan.prepareDuration;
-  const tile = plan.footwork?.tile;
   const axis = new three.Vector3(0, 1, 0);
-  const yaw = new three.Quaternion().setFromAxisAngle(
-    axis,
-    alignmentYaw(plan, plan.yawDelta, 0, elapsed)
-  );
+  const angle = alignmentYaw(plan, plan.yawDelta, 0, elapsed);
+  const yaw = new three.Quaternion().setFromAxisAngle(axis, angle);
+  const planted = plan.combo.lightSwordTurn;
   preview.position.copy(origin);
   preview.quaternion.copy(rotation);
   restoreBonePose(preview, frame.pose);
-  const before = stepAnkles(preview, three);
+  const before = stepAnkles(preview, three, planted);
   preview.quaternion.premultiply(yaw);
   restoreBonePose(preview, opening);
-  const after = stepAnkles(preview, three);
+  const after = stepAnkles(preview, three, planted);
+  const bodyTurn = angle + (plan.authoredTurn?.entry.at(-1) ?? 0);
+  if (planted) {
+    const parent = plan.mesh.parent;
+    plan.handoff = {
+      pivot: prepareAttackPivot(before, after, origin, plan.worldOffset, tile, three, bodyTurn),
+      offset: new three.Vector3(),
+      viewBasis: parent
+        ? new three.Matrix3().setFromMatrix4(parent.matrixWorld.clone().invert())
+        : null,
+      tile,
+      three,
+    };
+    return true;
+  }
+  let stages = [before.map((foot, index) => [foot, after[index]])];
+  const footHeading = ([left, right]) =>
+    Math.atan2(right.point.x - left.point.x, right.point.z - left.point.z);
+  const shortest = normalizedAngle(footHeading(after) - footHeading(before));
+  const opposed =
+    plan.combo.turnFrom &&
+    Math.abs(bodyTurn) > Math.PI / 7 &&
+    Math.abs(shortest) > Math.PI / 4 &&
+    Math.sign(shortest) !== Math.sign(bodyTurn);
+  if (opposed && Math.abs(shortest) <= (2 * Math.PI) / 3) return false;
+  const stanceAngle = opposed ? shortest + Math.sign(bodyTurn) * 2 * Math.PI : shortest;
+  if (plan.combo.turnFrom && Math.abs(stanceAngle) > Math.PI / 2) {
+    const inverse = new three.Quaternion().setFromAxisAngle(axis, -stanceAngle);
+    const halfway = new three.Quaternion().setFromAxisAngle(axis, stanceAngle / 2);
+    // Step around the pivot rather than exchanging the two feet across its center.
+    const middle = before.map((foot, index) => ({
+      point: foot.point
+        .clone()
+        .sub(origin)
+        .lerp(after[index].point.clone().sub(origin).applyQuaternion(inverse), 0.5)
+        .applyQuaternion(halfway)
+        .add(origin),
+      rotation: foot.rotation
+        .clone()
+        .slerp(after[index].rotation.clone().premultiply(inverse), 0.5)
+        .premultiply(halfway),
+    }));
+    stages = [
+      before.map((foot, index) => [foot, middle[index]]),
+      middle.map((foot, index) => [foot, after[index]]),
+    ];
+  }
   plan.handoff = {
-    targets: before.map((foot, index) => [foot, after[index]]),
+    stages,
     three,
     tile,
     rightFirst: family === 'unarmed' && ['right-foot', 'right-knee'].includes(frame.limb),
   };
+  return true;
 }
 
 function handoffClearsSkin(plan, preview, origin, rotation, opening, body, tile, three) {
@@ -100,11 +332,13 @@ function handoffClearsSkin(plan, preview, origin, rotation, opening, body, tile,
   const weapon = preview.getObjectByName('EquippedWeapon');
   const axis = new three.Vector3(0, 1, 0);
   const turn = new three.Quaternion();
-  const steps = Math.ceil(plan.prepareDuration * 30);
-  preview.position.copy(origin);
+  const duration = plan.prepareDuration;
+  const steps = Math.ceil(duration * 30);
+  const offset = new three.Vector3();
   const sample = (progress) => {
-    const elapsed = plan.prepareDuration * progress;
-    restoreBonePose(preview, plan.combo.frame.pose, opening, progress);
+    const elapsed = duration * progress;
+    blendAttackOpening(preview, plan, progress, opening);
+    preview.position.copy(origin).add(sampleCombatOffset(plan, 0, elapsed, offset));
     preview.quaternion
       .copy(rotation)
       .premultiply(turn.setFromAxisAngle(axis, alignmentYaw(plan, plan.yawDelta, 0, elapsed)));
@@ -117,9 +351,15 @@ function handoffClearsSkin(plan, preview, origin, rotation, opening, body, tile,
       restore?.();
     }
   };
+  return checkedStaticSweep(sample, body, 0, steps, three);
+}
+
+function checkedStaticSweep(sample, body, margin, steps, three) {
+  const clears = (after, before = null) =>
+    sweepClearsSkin(after, before, body, body, margin, three);
   const clear = (from, before, to, after, depth = 0) => {
-    if (sweepClearsSkin(after, before, body, body, 0, three)) return true;
-    if (!sweepClearsSkin(after, null, body, null, 0, three) || depth === 6) return false;
+    if (clears(after, before)) return true;
+    if (!clears(after) || depth === 6) return false;
     const midpoint = (from + to) / 2;
     const middle = sample(midpoint);
     return (
@@ -128,13 +368,62 @@ function handoffClearsSkin(plan, preview, origin, rotation, opening, body, tile,
     );
   };
   let before = sample(0);
-  if (!sweepClearsSkin(before, null, body, null, 0, three)) return false;
+  if (!clears(before)) return false;
   for (let frame = 1; frame <= steps; frame++) {
     const after = sample(frame / steps);
     if (!clear((frame - 1) / steps, before, frame / steps, after)) return false;
     before = after;
   }
   return true;
+}
+
+function strikeClearsBystander(
+  adapter,
+  plan,
+  preview,
+  origin,
+  rotation,
+  opening,
+  body,
+  tile,
+  three
+) {
+  const volume = strikeVolume(preview, plan.contact, tile, three);
+  const mixer = new three.AnimationMixer(preview);
+  const clip = adapter._tokenAnimationData.get(plan.attacker).actions[plan.key].getClip();
+  const action = mixer.clipAction(clip).setLoop(three.LoopOnce, 1);
+  action.clampWhenFinished = true;
+  const weapon = preview.getObjectByName('EquippedWeapon');
+  const axis = new three.Vector3(0, 1, 0);
+  const turn = new three.Quaternion();
+  const offset = new three.Vector3();
+  const total = plan.prepareDuration + plan.duration;
+  const sample = (progress) => {
+    const elapsed = total * progress;
+    const time = Math.max(0, elapsed - plan.prepareDuration);
+    action.reset().play();
+    mixer.setTime(time);
+    if (opening && elapsed < plan.prepareDuration)
+      blendAttackOpening(preview, plan, elapsed / plan.prepareDuration, opening);
+    neutralizePreviewRoots(adapter, plan.attacker, preview);
+    applyBladeEdge(weapon, plan.key, time, plan.duration);
+    preview.position.copy(origin).add(sampleCombatOffset(plan, time, elapsed, offset));
+    preview.quaternion
+      .copy(rotation)
+      .premultiply(turn.setFromAxisAngle(axis, alignmentYaw(plan, plan.yawDelta, time, elapsed)));
+    preview.updateMatrixWorld(true);
+    const restore = poseAttackFeet(preview, plan, time, elapsed);
+    try {
+      return volume();
+    } finally {
+      restore?.();
+    }
+  };
+  try {
+    return checkedStaticSweep(sample, body, tile * 0.02, Math.ceil(total * 30), three);
+  } finally {
+    mixer.uncacheRoot(preview);
+  }
 }
 
 function neutralizePreviewRoots(adapter, token, model) {
@@ -722,10 +1011,10 @@ export async function verifyStationaryEvasion(
   const origin = plan.combo?.frame.world ?? plan.mesh.getWorldPosition(new three.Vector3());
   const facing = preview.quaternion.clone();
   const yaw = new three.Quaternion();
-  const worldOffset = plan.worldOffset;
   const tile = adapter.gameManager.spatial.tileWorldSize;
   const frames = Math.ceil(totalDuration * 30);
   const weapon = preview.getObjectByName('EquippedWeapon');
+  const offsetSample = new three.Vector3();
   let radius = 0;
   let height = 0;
   const stationary = new three.Vector3();
@@ -746,19 +1035,12 @@ export async function verifyStationaryEvasion(
     const time = Math.max(0, elapsed - plan.prepareDuration);
     attackerAction.reset().play();
     attackerMixer.setTime(time);
-    if (plan.combo?.frame.pose && elapsed < plan.prepareDuration) {
-      const start = captureBonePose(preview);
-      restoreBonePose(preview, plan.combo.frame.pose, start, elapsed / plan.prepareDuration);
-    }
+    if (plan.combo?.frame.pose && elapsed < plan.prepareDuration)
+      blendAttackOpening(preview, plan, elapsed / plan.prepareDuration);
     neutralizePreviewRoots(adapter, plan.attacker, preview);
     applyBladeEdge(weapon, plan.key, time, plan.duration);
-    const weight = alignmentWeight(plan, time);
-    let turn = alignmentYaw(plan, plan.yawDelta, time, elapsed);
-    preview.position.copy(origin).addScaledVector(worldOffset, weight);
-    if (returningFromStrike(plan, time)) {
-      preview.position.addScaledVector(plan.exit.world.clone().sub(origin), 1 - weight);
-      turn += normalizedAngle(plan.exit.yaw - plan.yaw) * (1 - weight);
-    }
+    const turn = alignmentYaw(plan, plan.yawDelta, time, elapsed);
+    preview.position.copy(origin).add(sampleCombatOffset(plan, time, elapsed, offsetSample));
     preview.quaternion
       .copy(facing)
       .premultiply(yaw.setFromAxisAngle(new three.Vector3(0, 1, 0), turn));
@@ -791,8 +1073,7 @@ export async function verifyStationaryEvasion(
       )
     );
     height = Math.max(height, skin.bounds.max.y - plan.contact.origin.y);
-    const restoreAttackStep =
-      plantAttackHandoff(preview, plan, elapsed) ?? plantAttackStep(preview, plan, time);
+    const restoreAttackStep = poseAttackFeet(preview, plan, time, elapsed);
     let strike;
     try {
       strike = sampleStrike(time);
@@ -980,6 +1261,7 @@ function lungeClearance(adapter, mapId, three, retained = null) {
 
 function stillCurrent(adapter, plan) {
   const gm = adapter.gameManager;
+  const other = plan.combo?.otherDefender;
   return (
     (plan.detached ||
       (adapter._combatContacts?.get(plan.attacker) === plan &&
@@ -992,6 +1274,18 @@ function stillCurrent(adapter, plan) {
     plan.targetMesh.visible &&
     samePoint(plan.attacker.world, plan.attackerWorld) &&
     samePoint(plan.target.world, plan.contact.origin) &&
+    (!other ||
+      (gm.placedTokens.includes(other.token) &&
+        other.token.__threeMesh === other.mesh &&
+        other.mesh.visible &&
+        !getTokenConditions(other.token).some((condition) =>
+          ['prone', 'unconscious', 'petrified', 'paralyzed'].includes(condition)
+        ) &&
+        samePoint(other.token.world, other.world) &&
+        samePoint(other.mesh.scale, other.scale) &&
+        (other.token.facingAngle ?? 0) === other.facing &&
+        other.token.mapId === other.mapId &&
+        !other.token.flightActive)) &&
     (plan.attacker.facingAngle ?? 0) === plan.attackerFacing &&
     (plan.target.facingAngle ?? 0) === plan.contact.facingAngle &&
     !plan.attacker.flightActive &&
@@ -1045,7 +1339,7 @@ function prepareHitReaction(adapter, plan, reaction, three) {
   plan.reaction = {
     ...reaction,
     animation: { ...reaction.animation, key: reactionKey },
-    playback: { ...reaction.playback, fadeIn: 0.04, fadeOut: 0.16 },
+    playback: { ...reaction.playback, fadeIn: 0.04, fadeOut: 0.16, waitForFadeOut: true },
   };
 }
 
@@ -1077,8 +1371,20 @@ async function prepareChainReaction(adapter, plan, three) {
   const { animation } = getManualAction(`action-${kind}-hit-preview`);
   await adapter._ensureTokenAnimation(target, animation);
   const clip = targetData.actions[animation.key].getClip();
-  const duration = Math.min(plan.duration - plan.impactTime, combo.family === 'heavy' ? 0.42 : 0.3);
-  if (duration < 0.17) throw new Error('The next strike leaves no readable hit reaction');
+  const unarmed = combo.family === 'unarmed';
+  const duration = Math.min(
+    plan.duration - plan.impactTime,
+    combo.family === 'heavy' ? 0.42 : unarmed ? 0.36 : 0.3
+  );
+  if (duration < 0.17)
+    throw Object.assign(new Error('The next strike leaves no readable hit reaction'), {
+      code: 'unreachable-melee-contact',
+    });
+  const showAfter = 1 / 30;
+  const tile = adapter.gameManager.spatial.tileWorldSize;
+  const recoil = unarmed
+    ? prepareUnarmedRecoil(plan, tile, three)
+    : prepareBladeRecoil(plan, kind, tile, three);
   const tracks = clip.tracks.flatMap((track) => {
     const match = /^(mixamorig(?:Spine\d?|Neck|Head))\.quaternion$/.exec(track.name);
     if (!match) return [];
@@ -1095,7 +1401,7 @@ async function prepareChainReaction(adapter, plan, three) {
   const delta = new three.Quaternion();
   const neutral = new three.Quaternion();
   return {
-    duration,
+    showAfter,
     restore(root) {
       restoreBonePose(root, combo.targetPose);
     },
@@ -1110,6 +1416,7 @@ async function prepareChainReaction(adapter, plan, three) {
         delta.fromArray(sample.evaluate(Math.min(1, progress / 0.8) * clip.duration));
         bone.quaternion.multiply(delta.premultiply(inverse).slerp(neutral, 1 - weight));
       }
+      recoil(root, smooth(seconds / showAfter) * (1 - smooth((progress - 0.62) / 0.38)));
     },
   };
 }
@@ -1122,6 +1429,18 @@ function freezeDefender(plan) {
   if (plan.detached) return;
   plan.targetData.mixer.timeScale = 0;
   plan.frozen = true;
+}
+
+function retainRecoveryFacing(plan, origin) {
+  if (!plan.recoveryFacing) return;
+  const { yaw } = plan.recoveryFacing;
+  plan.exit = {
+    yaw,
+    world: origin,
+    position: plan.position,
+    offset: origin.clone().set(0, 0, 0),
+    worldOffset: origin.clone().set(0, 0, 0),
+  };
 }
 
 async function prepareProjectile(
@@ -1192,6 +1511,7 @@ async function prepareProjectile(
     preview.quaternion.copy(rotation);
   }
   freezeDefender(plan);
+  retainRecoveryFacing(plan, origin);
   plan.offset = new three.Vector3();
   plan.worldOffset = new three.Vector3();
   plan.yawDelta = yawDelta;
@@ -1341,7 +1661,14 @@ async function prepareProjectile(
   }
 }
 
-async function _prepareCombatContact(token, definition, key, requested, flow = null) {
+async function _prepareCombatContact(
+  token,
+  definition,
+  key,
+  requested,
+  flow = null,
+  stayFacing = flow?.stayFacing
+) {
   const committedContact =
     requested.result === 'miss' ? copyCombatDefence(requested) : copyCombatContact(requested);
   const committedDefinition = flow?.committedDefinition ?? definition;
@@ -1361,7 +1688,9 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
             ? { profile: definition.strike.evasion }
             : {}),
         }
-      : committedContact;
+      : definition.strike.presentationLimb
+        ? { ...committedContact, limb: definition.strike.presentationLimb }
+        : committedContact;
   const target = this.gameManager.placedTokens.find((entry) => entry.id === contact.targetId);
   if (
     !target ||
@@ -1392,7 +1721,12 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
     committedContact,
     attackerWorld: { ...token.world },
     attackerFacing: token.facingAngle ?? 0,
-    entryFacing: flow?.frame.facing ?? this._combatAimFacings?.get(token) ?? token.facingAngle ?? 0,
+    entryFacing:
+      flow?.frame.facing ??
+      this._combatAimFacings?.get(token) ??
+      this._getCombatRecoveryFacing(token)?.heading ??
+      token.facingAngle ??
+      0,
     combo: flow,
     detached: !!flow,
     mesh: token.__threeMesh,
@@ -1407,7 +1741,10 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
     alignmentStart: definition.strike.alignmentStart ?? 0,
     alignmentEnd: definition.strike.alignmentEnd ?? definition.strike.impactTime,
     recoveryStart: flow?.gatherForDefence
-      ? Math.max(definition.strike.impactTime + 0.15, data.clips[key] - 0.18)
+      ? Math.max(
+          definition.strike.impactTime + (flow.authored ? 0.05 : 0.15),
+          data.clips[key] - 0.18
+        )
       : (definition.strike.recoveryStart ?? definition.strike.impactTime + 0.05),
     reverseStep: definition.strike.reverseStep === true,
     prepareDuration: definition.playback.prepareDuration ?? 0,
@@ -1419,6 +1756,12 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
     }),
     finish: () => finish(),
   };
+  if (stayFacing) {
+    const from = this.getTokenViewPosition(token);
+    const to = this.getTokenViewPosition(target);
+    const heading = Math.atan2(to.z - from.z, to.x - from.x);
+    plan.recoveryFacing = { heading, yaw: (plan.mesh.userData.__ttBaseYaw ?? 0) - heading };
+  }
   if (!plan.detached) ownContact(this, plan);
   try {
     await target.__threeMeshPromise;
@@ -1474,7 +1817,7 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
     const preparedWeapon = weapon?.clone(true);
     if (preparedWeapon) model.getObjectByName('mixamorigRightHand').add(preparedWeapon);
     const heavy = HEAVY_BLADE_ACTIONS.some(({ id }) => id === definition.id);
-    if (heavy && plan.prepareDuration > 0) {
+    if ((heavy || flow?.turnFrom) && plan.prepareDuration > 0) {
       const { x, z } = plan.attackerWorld;
       const dx = contact.origin.x - x;
       const dz = contact.origin.z - z;
@@ -1493,6 +1836,24 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
     }
     applyBladeEdge(preparedWeapon, key, plan.impactTime, plan.duration);
     preview.updateMatrixWorld(true);
+    if (flow?.authoredTravel) {
+      const hip = model.getObjectByName('mixamorigHips');
+      const parent = token.__threeMesh.parent;
+      plan.travel = authoredAttackTravel(
+        hip,
+        action,
+        plan.alignmentEnd,
+        flow.authoredTravel,
+        plan.duration,
+        three
+      );
+      plan.travelDelta = new three.Vector3();
+      if (parent)
+        plan.travelToLocal = new three.Matrix3().setFromMatrix4(
+          parent.matrixWorld.clone().invert()
+        );
+      if (contact.limb === 'right-knee') plan.alignmentStart = 0;
+    }
     const ownBody = bodySize(preview, three);
     const clearanceHeight = Math.max(
       ownBody.top,
@@ -1507,11 +1868,46 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
     direction.normalize();
     const side = new three.Vector3(-direction.z, 0, direction.x);
     const body = sampleSkin(targetSample, three);
+    const bystander = flow?.otherDefender
+      ? sampleSkin(flow.otherDefender.targetSample, three)
+      : null;
     const ray = new three.Ray();
     const sampleStrike =
       contact.result === 'miss' ? strikeVolume(preview, contact, tile, three) : null;
     const cutting = strikingVertices(preview, contact, three, tile);
     const positions = cutting.map((point) => strikingPosition(point, new three.Vector3()));
+    let swingTurn = 0;
+    if (flow?.turnFrom && !flow.carryAuthoredTurn) {
+      const hips = model.getObjectByName('mixamorigHips');
+      const center = new three.Vector3();
+      const impact = positions
+        .reduce((sum, point) => sum.add(point), new three.Vector3())
+        .divideScalar(positions.length);
+      impact.sub(hips.getWorldPosition(center));
+      action.reset().play();
+      mixer.setTime(Math.max(0, plan.impactTime - 1 / 60));
+      neutralizePreviewRoots(this, token, preview);
+      applyBladeEdge(preparedWeapon, key, action.time, plan.duration);
+      preview.updateMatrixWorld(true);
+      const before = new three.Vector3();
+      const point = new three.Vector3();
+      for (const vertex of cutting) before.add(strikingPosition(vertex, point));
+      before.divideScalar(cutting.length);
+      before.sub(hips.getWorldPosition(center));
+      const swing = normalizedAngle(
+        Math.atan2(impact.x, impact.z) - Math.atan2(before.x, before.z)
+      );
+      if (
+        Math.abs(swing) > 0.1 &&
+        Math.min(Math.hypot(impact.x, impact.z), Math.hypot(before.x, before.z)) > tile * 0.1
+      )
+        swingTurn = Math.sign(swing);
+      action.reset().play();
+      mixer.setTime(plan.impactTime);
+      neutralizePreviewRoots(this, token, preview);
+      applyBladeEdge(preparedWeapon, key, plan.impactTime, plan.duration);
+      preview.updateMatrixWorld(true);
+    }
     plan.strikeHeight =
       positions.reduce((sum, point) => sum + origin.y + point.y, 0) / positions.length;
     const impactPose = captureBonePose(preview);
@@ -1529,10 +1925,22 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
       for (const vertex of cutting) incomingCenter.add(strikingPosition(vertex, point));
       incomingCenter.divideScalar(cutting.length);
     }
+    if (flow?.returnToCenter)
+      plan.recoveryStart = Math.min(plan.recoveryStart, plan.impactTime + 0.075);
+    if (flow?.carryAuthoredTurn) plan.alignmentStart = 0;
     const stepped = definition.animation.stepApproach;
     const light =
       flow?.authored === 'light' || LIGHT_SWORD_ACTIONS.some(({ id }) => id === definition.id);
-    if (stepped || light || flow?.authored === 'unarmed') {
+    const steps = definition.strike.plantedSteps;
+    if (
+      stepped ||
+      steps ||
+      light ||
+      flow?.returnToCenter ||
+      flow?.turnFrom ||
+      flow?.gatherForDefence ||
+      flow?.authored === 'unarmed'
+    ) {
       const at = (time) => {
         action.reset().play();
         mixer.setTime(time);
@@ -1545,11 +1953,13 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
         three,
         origin,
         tile,
+        steps: steps ?? 1,
         start: at(plan.alignmentStart),
         approach: at(plan.alignmentEnd),
         retreat: at(plan.recoveryStart),
         end: at(plan.duration),
       };
+      if (plan.travel && contact.limb === 'right-knee') plan.footwork.knee = { landsAt: 8 / 30 };
     }
     let opening;
     if (flow?.frame.pose && plan.prepareDuration > 0) {
@@ -1557,6 +1967,53 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
       mixer.setTime(0);
       neutralizePreviewRoots(this, token, preview);
       opening = captureBonePose(preview);
+      if (flow.turnFrom && !flow.carryAuthoredTurn) {
+        const from = flow.frame.pose;
+        const to = opening;
+        // Use the fitted pose blend in both the sweep checks and the mixer.
+        plan.poseOpening = (root, progress) => restoreBonePose(root, from, to, smooth(progress));
+      }
+      if (flow.turnFrom) {
+        const joints = [
+          preview.getObjectByName('mixamorigHips'),
+          ...(flow.carryAuthoredTurn ? [] : [preview.getObjectByName('mixamorigSpine2')]),
+        ];
+        const motion = flow.carryAuthoredTurn ? null : [];
+        const sample = motion && measureHandoff(preview, contact.weapon ? cutting : [], three);
+        const entry = measureTurn(
+          joints,
+          (progress) => {
+            blendAttackOpening(preview, plan, progress, opening);
+            if (sample) {
+              applyBladeEdge(preparedWeapon, key, 0, plan.duration);
+              motion.push(sample(0, progress));
+            }
+          },
+          16,
+          three
+        );
+        const windup = measureTurn(
+          joints,
+          (progress) => {
+            action.reset().play();
+            mixer.setTime(progress * plan.impactTime);
+            neutralizePreviewRoots(this, token, preview);
+            if (sample && progress) {
+              applyBladeEdge(preparedWeapon, key, action.time, plan.duration);
+              motion.push(sample(action.time, 1));
+            }
+          },
+          Math.ceil(plan.impactTime * 120),
+          three
+        );
+        plan.authoredTurn = {
+          entry,
+          windup,
+          total: entry.at(-1) + windup.at(-1),
+          swing: contact.limb ? flow.frame.exitDirection || swingTurn : swingTurn,
+          motion,
+        };
+      }
     }
     mixer.stopAllAction();
     mixer.uncacheRoot(preview);
@@ -1597,12 +2054,24 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
       ['greatsword', 'greataxe'].includes(contact.weapon) &&
       contact.result === 'miss' &&
       !block;
+    const pickMiss = !block && contact.result === 'miss' && contact.weapon === 'pick';
     const broadWhiff = broadMiss && contact.profile === 'whiff';
     const sword = contact.weapon === 'greatsword';
     const broadGap = sword ? (broadWhiff ? 0.25 : 0.22) : broadWhiff ? 0.28 : 0.23;
-    const missGap = tile * (broadMiss ? broadGap : heavy ? 0.15 : 0.11);
+    const missGap = tile * (broadMiss ? broadGap : heavy || pickMiss ? 0.15 : 0.11);
     // The knee and uppercut fight from a closer planted stance than a fully extended strike.
     const reachLimit = tile * (flow?.authored === 'unarmed' ? 0.7 : 0.6);
+    if (flow) {
+      plan.clearance = {
+        radius: ownBody.radius,
+        height: clearanceHeight,
+        origin,
+        three,
+        tile,
+        retained,
+        reach: reachLimit,
+      };
+    }
     const lateralOptions = block
       ? samplePlate
         ? [0, -0.55, 0.55, -0.82, 0.82]
@@ -1612,7 +2081,7 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
           ? [-2.8, 2.8, -2, 2, -1.4, 1.4, 0]
           : [-2, 2, -1.4, 1.4, 0]
         : contact.result === 'miss'
-          ? broadMiss
+          ? broadMiss || pickMiss
             ? [-2.4, 2.4, -1.4, 1.4, 0, -0.7, 0.7]
             : [-1.4, 1.4, 0, -0.7, 0.7]
           : [0, -0.7, 0.7];
@@ -1665,8 +2134,9 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
           lateral,
           offset,
           hitPoint: from.clone().addScaledVector(toward, approach),
-          yaw:
-            plan.prepareYaw === undefined
+          yaw: plan.authoredTurn
+            ? yaw
+            : plan.prepareYaw === undefined
               ? yaw
               : plan.prepareYaw + normalizedAngle(yaw - plan.prepareYaw),
           score:
@@ -1710,6 +2180,7 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
         ? await stationaryEvasionOptions(this, plan, definition, three)
         : [null];
     const failures = new Set();
+    const bystanderSweeps = new Map();
     let accepted = false;
     for (const defence of options) {
       if (!stillCurrent(this, plan))
@@ -1781,25 +2252,38 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
         .slice(0, samplePlate || broadMiss ? lateralOptions.length : 3)) {
         preview.position.set(0, 0, 0);
         preview.quaternion.copy(rotation);
+        restoreBonePose(preview, impactPose);
         const end = origin.clone().add(best.offset);
         const parent = token.__threeMesh.parent;
         plan.offset = parent
           ? parent.worldToLocal(end).sub(parent.worldToLocal(origin.clone()))
           : best.offset;
         plan.yawDelta = best.yaw;
+        if (plan.authoredTurn) {
+          const turn = authoredTurnAngle(plan, best.yaw);
+          // Use the source turn and the fitted placement as one motion, not two successive spins.
+          plan.yawDelta = turn - plan.authoredTurn.total;
+        }
         plan.worldOffset = best.offset;
         plan.hitPoint = best.hitPoint;
         if (flow) {
           const strikeWorld = origin.clone().add(plan.worldOffset);
           const strikeYaw = plan.yaw + plan.yawDelta;
-          if (flow.gatherForDefence) {
+          if (flow.returnToCenter) {
+            plan.exit = { ...flow.anchor, yaw: strikeYaw };
+          } else if (flow.gatherForDefence) {
             const gather = 0.3;
             plan.exit = {
               position: plan.position.clone().add(plan.offset).lerp(flow.anchor.position, gather),
               world: strikeWorld.clone().lerp(flow.anchor.world, gather),
-              yaw: strikeYaw + normalizedAngle(flow.anchor.yaw - strikeYaw) * gather,
+              yaw: flow.otherDefender
+                ? strikeYaw
+                : strikeYaw + normalizedAngle(flow.anchor.yaw - strikeYaw) * gather,
             };
-          } else if (!flow.keepReach) plan.exit = flow.anchor;
+          } else if (!flow.keepReach)
+            plan.exit = plan.recoveryFacing
+              ? { ...flow.anchor, yaw: plan.recoveryFacing.yaw }
+              : flow.anchor;
           if (
             plan.exit &&
             !clearance(
@@ -1811,8 +2295,58 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
             )
           )
             continue;
+          if (plan.exit)
+            plan.exit = {
+              ...plan.exit,
+              offset: plan.exit.position.clone().sub(plan.position),
+              worldOffset: plan.exit.world.clone().sub(origin),
+            };
+        } else retainRecoveryFacing(plan, origin);
+        if (defence) plan.prepareDuration = defence.preparation;
+        if (!followsAttackTurn(plan)) {
+          failures.add('The follow-up strike turns back across the target change');
+          continue;
         }
-        if (opening && plan.footwork) poseHandoff(plan, preview, origin, rotation, opening, three);
+        if (plan.authoredTurn)
+          plan.approachYaw = alignmentYaw(plan, plan.yawDelta, 0, plan.prepareDuration);
+        if (
+          opening &&
+          (plan.footwork || flow.bridge) &&
+          !poseHandoff(plan, preview, origin, rotation, opening, tile, three)
+        ) {
+          failures.add('The follow-up stance crosses back against the target change');
+          continue;
+        }
+        if (!checkedAttackTravel(plan, clearance)) {
+          failures.add('The attack weight transfer needs more supported space');
+          continue;
+        }
+        preview.position.set(0, 0, 0);
+        preview.quaternion.copy(rotation);
+        if (bystander) {
+          const checked = bystanderSweeps.get(best) ?? new Map();
+          if (!checked.has(plan.prepareDuration)) {
+            checked.set(
+              plan.prepareDuration,
+              strikeClearsBystander(
+                this,
+                plan,
+                preview,
+                origin,
+                rotation,
+                opening,
+                bystander,
+                tile,
+                three
+              )
+            );
+            bystanderSweeps.set(best, checked);
+          }
+          if (!checked.get(plan.prepareDuration)) {
+            failures.add('The strike does not clear the other target');
+            continue;
+          }
+        }
         preview.position.set(0, 0, 0);
         preview.quaternion.copy(rotation);
         if (defence) {
@@ -1844,14 +2378,17 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
           { code: 'unverified-stationary-evasion' }
         );
       throw Object.assign(
-        new Error('There is no clear supported lunge that reaches the target body'),
+        new Error(
+          failures.size
+            ? `There is no clear supported lunge: ${[...failures].join('; ')}`
+            : 'There is no clear supported lunge that reaches the target body'
+        ),
         {
           code: 'unreachable-melee-contact',
         }
       );
     }
     if (flow) {
-      plan.clearance = { radius: ownBody.radius, height: clearanceHeight, origin, three, retained };
       if (flow.keepReach) {
         const endMixer = new three.AnimationMixer(preview);
         const endAction = endMixer
@@ -1859,19 +2396,52 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
           .setLoop(three.LoopOnce, 1);
         endAction.clampWhenFinished = true;
         endAction.play();
+        let exitDirection = 0;
+        if (flow.returnToCenter && contact.limb) {
+          const end = Math.min(plan.duration, plan.impactTime + 2 / 30);
+          const change = measureTurn(
+            [preview.getObjectByName('mixamorigHips'), preview.getObjectByName('mixamorigSpine2')],
+            (phase) => {
+              endAction.reset().play();
+              endMixer.setTime(plan.impactTime + (end - plan.impactTime) * phase);
+            },
+            4,
+            three
+          ).at(-1);
+          if (Math.abs(change) > 0.12) exitDirection = Math.sign(change);
+        }
         endMixer.setTime(plan.duration);
         neutralizePreviewRoots(this, token, preview);
         const yaw = plan.exit?.yaw ?? plan.yaw + plan.yawDelta;
         const angle = normalizedAngle(yaw - plan.yaw);
         const turn = new three.Quaternion().setFromAxisAngle(new three.Vector3(0, 1, 0), angle);
-        const world = plan.exit?.world ?? origin.clone().add(plan.worldOffset);
+        const world = origin
+          .clone()
+          .add(
+            sampleCombatOffset(
+              plan,
+              plan.duration,
+              plan.prepareDuration + plan.duration,
+              new three.Vector3()
+            )
+          );
         const heading = rotation.clone().premultiply(turn);
         preview.position.copy(world);
         preview.quaternion.copy(heading);
         preview.updateMatrixWorld(true);
         const { radius, top } = bodySize(preview, three);
         plan.nextFrame = {
-          position: plan.exit?.position ?? plan.position.clone().add(plan.offset),
+          position: plan.position
+            .clone()
+            .add(
+              sampleCombatOffset(
+                plan,
+                plan.duration,
+                plan.prepareDuration + plan.duration,
+                new three.Vector3(),
+                true
+              )
+            ),
           world,
           rotation: heading,
           scale,
@@ -1880,6 +2450,7 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
           pose: captureBonePose(preview),
           body: { radius, top },
           limb: contact.limb,
+          exitDirection,
         };
         endMixer.uncacheRoot(preview);
       }
@@ -1893,13 +2464,8 @@ async function _prepareCombatContact(token, definition, key, requested, flow = n
       const { radius, height } = plan.defenderClearance;
       if (
         !stillCurrent(this, plan) ||
-        !currentClearance(
-          token,
-          plan.attackerWorld,
-          plan.worldOffset,
-          ownBody.radius,
-          clearanceHeight
-        ) ||
+        !currentClearance(token, origin, plan.worldOffset, ownBody.radius, clearanceHeight) ||
+        !checkedAttackTravel(plan, currentClearance) ||
         !currentClearance(target, contact.origin, new three.Vector3(), radius, height)
       )
         throw new Error('The melee space changed during stationary evasion preparation');
@@ -1936,6 +2502,15 @@ function _activateCombatContact(plan) {
   const clear = lungeClearance(this, plan.contact.mapId, three, retained);
   if (
     !clear(plan.attacker, origin, plan.worldOffset, radius, height) ||
+    (plan.exit &&
+      !clear(
+        plan.attacker,
+        origin.clone().add(plan.worldOffset),
+        plan.exit.worldOffset.clone().sub(plan.worldOffset),
+        radius,
+        height
+      )) ||
+    !checkedAttackTravel(plan, clear) ||
     (plan.defenderClearance &&
       !clear(
         plan.target,
@@ -1968,6 +2543,8 @@ function _releaseCombatContact(plan) {
   try {
     if (plan.frozen) (plan.defence ?? plan.hitResponse)?.restore(plan.targetMesh);
     if (plan.attacker.__threeMesh === plan.mesh && !plan.keepComboPlacement) {
+      if (plan.keepRecoveryFacing)
+        this._rememberCombatFacing(plan.attacker, plan.recoveryFacing.heading);
       this._positionMesh(plan.mesh, plan.attacker);
       this._applyOrientationImmediate(plan.attacker, plan.attacker.facingAngle ?? 0);
     }
@@ -2000,7 +2577,7 @@ function _advanceCombatContact(token, manual) {
   const data = this._tokenAnimationData.get(token);
   const action = data.actions[plan.key];
   const { delivery } = plan;
-  const recoilAt = plan.hitResponse && plan.impactTime + plan.hitResponse.duration * 0.45;
+  const recoilAt = plan.hitResponse && plan.impactTime + plan.hitResponse.showAfter;
   const nextBeat =
     delivery && !delivery.released
       ? delivery.releaseTime
@@ -2021,16 +2598,13 @@ function _advanceCombatContact(token, manual) {
     }
   }
   const time = action.time;
+  if (!plan.frameOffset) plan.frameOffset = plan.mesh.position.clone();
   const elapsed = manual.preparation?.elapsed ?? plan.prepareDuration + time;
-  const weight = alignmentWeight(plan, time);
-  plan.mesh.position.copy(plan.position).addScaledVector(plan.offset, weight);
+  plan.mesh.position
+    .copy(plan.position)
+    .add(sampleCombatOffset(plan, time, elapsed, plan.frameOffset, true));
   plan.mesh.rotation.y = plan.yaw + alignmentYaw(plan, plan.yawDelta, time, elapsed);
-  if (returningFromStrike(plan, time)) {
-    plan.mesh.position.addScaledVector(plan.exit.position.clone().sub(plan.position), 1 - weight);
-    plan.mesh.rotation.y += normalizedAngle(plan.exit.yaw - plan.yaw) * (1 - weight);
-  }
-  plan.restoreAttackStep =
-    plantAttackHandoff(plan.mesh, plan, elapsed) ?? plantAttackStep(plan.mesh, plan, time);
+  plan.restoreAttackStep = poseAttackFeet(plan.mesh, plan, time, elapsed);
   this._applyBowFacing(token);
   plan.mesh.updateMatrixWorld(true);
   if (delivery?.endTime !== undefined && time >= delivery.endTime) {

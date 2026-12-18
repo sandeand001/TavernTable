@@ -230,6 +230,55 @@ describe('InteractionManager.getGridCoordinatesFromClick', () => {
     }
   );
 
+  test('an off-model click on an occupied tile preserves the ground hit without picking its creature', async () => {
+    const token = { id: 'nearby-creature', gridX: 2, gridY: 3, world: { x: 2.5, y: 0, z: 3.5 } };
+    const pickGroundSync = jest.fn(() => ({
+      world: { x: 2.15, y: 0, z: 3.15 },
+      grid: { gx: 2, gy: 3 },
+      token: null,
+    }));
+    const findExistingTokenAt = jest.fn(() => token);
+    const manager = new InteractionManager({
+      is3DModeActive: () => true,
+      pickingService: { pickGroundSync },
+      tokenManager: { findExistingTokenAt },
+    });
+    const click = {
+      clientX: 20,
+      clientY: 30,
+      preventDefault: jest.fn(),
+      stopPropagation: jest.fn(),
+    };
+
+    expect(await manager._resolvePointerTarget(click)).toEqual({ gridX: 2, gridY: 3, token: null });
+    expect(manager._tryCaptureRadialTrigger(click)).toBe(false);
+    expect(findExistingTokenAt).not.toHaveBeenCalled();
+
+    pickGroundSync.mockReturnValue({ grid: { gx: 2, gy: 3 }, token });
+    expect((await manager._resolvePointerTarget(click)).token).toBe(token);
+    expect(manager._tryCaptureRadialTrigger(click)).toBe(true);
+  });
+
+  test('pointer removal requires a visible hit even on an occupied tile', async () => {
+    const token = { id: 'creature' };
+    const gm = {
+      is3DModeActive: () => true,
+      selectedTokenType: 'remove',
+      pickingService: { pickGroundSync: jest.fn(() => ({ grid: { gx: 2, gy: 3 } })) },
+      handleTokenInteraction: jest.fn(),
+      removeToken: jest.fn(),
+    };
+    const manager = new InteractionManager(gm);
+    const click = { button: 0, clientX: 20, clientY: 30 };
+    await manager.handleLeftClick(click);
+    expect(gm.handleTokenInteraction).not.toHaveBeenCalled();
+    expect(gm.removeToken).not.toHaveBeenCalled();
+
+    gm.pickingService.pickGroundSync.mockReturnValue({ token });
+    await manager.handleLeftClick(click);
+    expect(gm.removeToken).toHaveBeenCalledWith(token);
+  });
+
   test('clicking empty 3D background keeps selection and does not request movement', async () => {
     const token = { id: 'selected' };
     const adapter = {

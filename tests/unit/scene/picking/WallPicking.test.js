@@ -76,26 +76,30 @@ describe('Actual terrain-face wall picking', () => {
       new three.MeshBasicMaterial()
     );
     body.position.y = 0.45;
-    mesh.add(body);
+    const invisible = new three.Mesh(
+      new three.CylinderGeometry(0.46, 0.46, 2.3),
+      new three.MeshBasicMaterial({ transparent: true, opacity: 0 })
+    );
+    invisible.position.y = 1.15;
+    mesh.add(body, invisible);
     scene.add(mesh);
     const token = { id: 'hanging', __threeMesh: mesh };
     gm.placedTokens.push(token);
     const adapter = new Token3DAdapter(gm);
     gm.token3DAdapter = adapter;
-    adapter._attachSelectionCollider(mesh, three);
     camera.position.y = 5.2;
     camera.lookAt(1, 5.2, 0.5);
     camera.updateMatrixWorld(true);
     scene.updateMatrixWorld(true);
     const ray = new three.Raycaster();
     ray.setFromCamera(new three.Vector2(0, 0), camera);
-    expect(adapter.pickTokenByRay(ray).token).toBe(token);
+    expect(adapter.pickTokenByRay(ray)).toBeNull();
     const hit = picking.pickGroundSync(100, 100);
     expect(hit.surface.point.y).toBeCloseTo(5.2);
     expect(hit.token).toBeNull();
   });
 
-  test('an equipped prop and a nearby collider cannot steal a click on another creature', () => {
+  test('only visible held gear, not a decoration, can win a click in front of another creature', () => {
     const adapter = new Token3DAdapter(gm);
     const creature = (id, x, z) => {
       const mesh = new three.Group();
@@ -109,7 +113,6 @@ describe('Actual terrain-face wall picking', () => {
       scene.add(mesh);
       const token = { id, __threeMesh: mesh };
       gm.placedTokens.push(token);
-      adapter._attachSelectionCollider(mesh, three);
       return token;
     };
     const swordsman = creature('swordsman', 0, 0);
@@ -122,14 +125,70 @@ describe('Actual terrain-face wall picking', () => {
     scene.updateMatrixWorld(true);
 
     const ray = new three.Raycaster(new three.Vector3(0, 0.13, 3), new three.Vector3(0, 0, -1));
-    expect(adapter.pickTokenByRay(ray, { precise: true })?.token.id).toBe(swordsman.id);
+    expect(adapter.pickTokenByRay(ray)?.token.id).toBe(swordsman.id);
+    axe.userData.__ttTokenEquipment = true;
+    expect(adapter.pickTokenByRay(ray)?.token.id).toBe(axeBearer.id);
+    axe.visible = false;
     expect(adapter.pickTokenByRay(ray)?.token.id).toBe(swordsman.id);
     ray.ray.origin.x = 0.11;
-    expect(adapter.pickTokenByRay(ray, { precise: true })).toBeNull();
-    expect(adapter.pickTokenByRay(ray)?.token.id).toBe(axeBearer.id);
+    expect(adapter.pickTokenByRay(ray)).toBeNull();
   });
 
-  test('connected-room target picking selects only an authorized visible marker', () => {
+  test('clicking through a transparent cutout picks the visible creature behind it', () => {
+    const map = new three.DataTexture(new Uint8Array([255, 255, 255, 0, 255, 255, 255, 255]), 2, 1);
+    const front = new three.Mesh(
+      new three.PlaneGeometry(1, 1),
+      new three.MeshBasicMaterial({ map, alphaTest: 0.5 })
+    );
+    front.position.z = 1;
+    const rear = new three.Mesh(new three.PlaneGeometry(1, 1), new three.MeshBasicMaterial());
+    scene.add(front, rear);
+    gm.placedTokens.push(
+      { id: 'foreground', __threeMesh: front },
+      { id: 'rear', __threeMesh: rear }
+    );
+    const adapter = new Token3DAdapter(gm);
+    const ray = new three.Raycaster(new three.Vector3(-0.25, 0, 3), new three.Vector3(0, 0, -1));
+    try {
+      expect(adapter.pickTokenByRay(ray)?.token.id).toBe('rear');
+      ray.ray.origin.x = 0.25;
+      expect(adapter.pickTokenByRay(ray)?.token.id).toBe('foreground');
+    } finally {
+      map.dispose();
+    }
+  });
+
+  test('solid map scenery blocks a creature pick without turning the click into a ground miss', () => {
+    const body = new three.Mesh(
+      new three.BoxGeometry(0.2, 0.8, 0.2),
+      new three.MeshBasicMaterial()
+    );
+    body.position.set(0.5, 4, 0.5);
+    const scenery = new three.Mesh(
+      new three.BoxGeometry(0.12, 0.8, 0.3),
+      new three.MeshBasicMaterial()
+    );
+    scenery.name = 'Placeables:foreground';
+    scenery.position.set(0, 4, 0.5);
+    scene.add(body, scenery);
+    scene.updateMatrixWorld(true);
+    const token = { id: 'behind-scenery', __threeMesh: body };
+    gm.placedTokens.push(token);
+    gm.token3DAdapter = new Token3DAdapter(gm);
+    expect(picking.pickGroundSync(100, 100)).toMatchObject({
+      token: null,
+      surface: { kind: 'wall' },
+    });
+    scenery.material.transparent = true;
+    scenery.material.opacity = 0.3;
+    expect(picking.pickGroundSync(100, 100).token).toBe(token);
+    scenery.material.transparent = false;
+    scenery.material.opacity = 1;
+    scenery.visible = false;
+    expect(picking.pickGroundSync(100, 100).token).toBe(token);
+  });
+
+  test('a connected-room marker alone is not a map target', () => {
     const group = new three.Group();
     const marker = new three.Mesh(
       new three.CylinderGeometry(0.25, 0.25, 0.2, 12),
@@ -141,7 +200,7 @@ describe('Actual terrain-face wall picking', () => {
     scene.add(group);
     gm.publicPlayerPresentation = { logicalGlimpses: group };
     scene.updateMatrixWorld(true);
-    expect(picking.pickLogicalTargetSync(100, 100)).toBe('visible-target');
+    expect(picking.pickLogicalTargetSync(100, 100)).toBeNull();
     expect(picking.pickGroundSync(100, 100).surface.kind).toBe('wall');
     group.visible = false;
     expect(picking.pickLogicalTargetSync(100, 100)).toBeNull();
@@ -172,6 +231,16 @@ describe('Actual terrain-face wall picking', () => {
     body.position.x = 0.5;
     scene.updateMatrixWorld(true);
     model.visible = false;
+    expect(picking.pickLogicalTargetSync(100, 100)).toBeNull();
+    model.visible = true;
+    body.position.x = 1.5;
+    const invisible = new three.Mesh(
+      new three.BoxGeometry(0.5, 0.8, 0.5),
+      new three.MeshBasicMaterial({ transparent: true, opacity: 0 })
+    );
+    invisible.position.set(0.5, 4, 0.5);
+    model.add(invisible);
+    scene.updateMatrixWorld(true);
     expect(picking.pickLogicalTargetSync(100, 100)).toBeNull();
   });
 
@@ -246,7 +315,7 @@ describe('Actual terrain-face wall picking', () => {
     expect(picking.pickAreaGroundSync(100, 100)).toBeNull();
   });
 
-  test('animated model setup discards stale skin bounds before precise picking without rebuilding them on every click', async () => {
+  test('animated model picking follows the current pose, not the initial skin bounds', async () => {
     const geometry = new three.BoxGeometry(40, 180, 40);
     geometry.translate(0, 90, 0);
     const vertices = geometry.attributes.position.count;
@@ -289,17 +358,19 @@ describe('Actual terrain-face wall picking', () => {
       body.boundingSphere = new three.Sphere(new three.Vector3(0, 0.5, 0), 0.53);
     });
     expect(await adapter._create3DToken(token, scene, { path: 'fixture.fbx' })).not.toBeNull();
-    const computeSphere = jest.spyOn(body, 'computeBoundingSphere');
     camera.position.y = 0.45;
     camera.lookAt(1, 0.45, 0.5);
     camera.updateMatrixWorld(true);
     scene.updateMatrixWorld(true);
     const ray = new three.Raycaster();
     ray.setFromCamera(new three.Vector2(0, 0), camera);
-    expect(adapter.pickTokenByRay(ray, { precise: true })?.token.id).toBe(token.id);
+    expect(adapter.pickTokenByRay(ray)?.token.id).toBe(token.id);
     expect(picking.pickGroundSync(100, 100).token?.id).toBe(token.id);
-    expect(adapter.pickTokenByRay(ray, { precise: true })?.token.id).toBe(token.id);
-    expect(computeSphere).toHaveBeenCalledTimes(1);
+
+    hips.position.y = 400;
+    expect(adapter.pickTokenByRay(ray)).toBeNull();
+    ray.ray.origin.y += 2;
+    expect(adapter.pickTokenByRay(ray)?.token.id).toBe(token.id);
   });
 
   test('production heightfield walls resolve the high side even when triangle winding faces inward', () => {

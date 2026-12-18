@@ -89,6 +89,11 @@ test('the assigned player selects repeated targets once and submits separate ord
     });
     await app.start();
     const token = gameManager.placedTokens.find(({ id }) => id === 'token-1');
+    const target = gameManager.placedTokens.find(({ id }) => id === 'token-2');
+    app.input.ownedToken(token).attackRolls = [
+      { sequence: 'previous-roll', label: 'Unarmed strike', targetId: 'token-3', result: 'hit' },
+    ];
+    const previewFacing = jest.spyOn(gameManager.token3DAdapter, 'previewCombatFacing');
     const picker = app.input.targeting;
     const send = jest.spyOn(app.input.commands, 'send').mockResolvedValue({
       outcome: 'applied',
@@ -110,6 +115,7 @@ test('the assigned player selects repeated targets once and submits separate ord
     expect(app.state.publicScene.actors.some(({ id }) => id === 'token-3')).toBe(true);
     expect(picker.root.querySelector('[data-target-token="token-3"]')).toBeNull();
     picker.root.querySelector('[data-target-token="token-2"]').click();
+    expect(previewFacing).toHaveBeenLastCalledWith(token, target, null);
     picker.root.querySelector('[data-target-token="token-2"]').click();
     expect(send).not.toHaveBeenCalled();
     picker.root.querySelector('[data-target-action="confirm"]').click();
@@ -222,7 +228,7 @@ test('the native player area picker converts an authorized map-local destination
   }
 }, 30000);
 
-test('a player can select a host-visible connected-room target without receiving its map', async () => {
+test('a player can choose a marker-only connected-room target from the list but not the map', async () => {
   const table = await createPlayerAuthorityTable({
     characterUpdates: { classId: 'wizard', level: 5 },
     spells: ['spell:fly'],
@@ -254,8 +260,8 @@ test('a player can select a host-visible connected-room target without receiving
     document.body.append(canvas);
     gameManager.threeSceneManager.canvas = canvas;
     gameManager.pickingService = {
-      pickLogicalTargetSync: jest.fn(() => 'connected-target'),
-      pickGroundSync: jest.fn(),
+      pickLogicalTargetSync: jest.fn(() => null),
+      pickGroundSync: jest.fn(() => ({ grid: { gx: 5, gy: 1 }, world: { x: 5.5, y: 0, z: 1.5 } })),
     };
     const own = gameManager.placedTokens.find(({ id }) => id === 'token-1');
     const action = state.gameplay.ownedTokens[0].availableActions.find(
@@ -284,9 +290,11 @@ test('a player can select a host-visible connected-room target without receiving
     });
     canvas.dispatchEvent(mouseDown);
     expect(mouseDown.defaultPrevented).toBe(true);
+    expect(picker.active.targets).toEqual([]);
+    document.querySelector('[data-target-token="connected-target"]').click();
     document.querySelector('[data-target-action="confirm"]').click();
     expect((await choosing).targeting.targets).toEqual([{ tokenId: 'connected-target', count: 1 }]);
-    expect(gameManager.pickingService.pickGroundSync).not.toHaveBeenCalled();
+    expect(gameManager.pickingService.pickGroundSync).toHaveBeenCalledTimes(1);
     expect(gameManager.placedTokens.some(({ id }) => id === 'connected-target')).toBe(false);
     state.publicScene.glimpses = [];
     const cancelled = picker.choose(own, action, { slotLevel: 3 });

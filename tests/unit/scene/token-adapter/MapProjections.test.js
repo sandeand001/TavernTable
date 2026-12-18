@@ -657,12 +657,12 @@ test('picking a projection resolves to the original creature without changing vi
     await adapter.syncMapProjections();
     gm.threeSceneManager.scene.updateMatrixWorld(true);
     const ray = new three.Raycaster(new three.Vector3(3.5, 0, 10), new three.Vector3(0, 0, -1));
-    expect(adapter.pickTokenByRay(ray, { precise: true })?.token).toBe(window);
+    expect(adapter.pickTokenByRay(ray)?.token).toBe(window);
     expect(gm.campaignMapId).toBe('map-main');
     expect(gm.campaignView.focusTokenId).toBe('token-1');
     window.conditions = ['invisible'];
     await adapter.syncMapProjections();
-    expect(adapter.pickTokenByRay(ray, { precise: true })).toBeNull();
+    expect(adapter.pickTokenByRay(ray)).toBeNull();
     expect(gm.placedTokens).toHaveLength(3);
   } finally {
     for (const token of [...gm.placedTokens]) adapter.onTokenRemoved(token);
@@ -687,7 +687,12 @@ test('a projected creature outside the viewed board never reports its foreign lo
   try {
     await adapter.syncMapProjections();
     gm.threeSceneManager.scene.updateMatrixWorld(true);
-    const pick = new PickingService({ gameManager: gm }).pickGroundSync(440, 400);
+    const picker = new PickingService({ gameManager: gm });
+    // At ground level the foreground slab occludes the model.
+    expect(picker.pickGroundSync(440, 400)).toBeNull();
+    camera.position.y = 0.2;
+    camera.updateMatrixWorld(true);
+    const pick = picker.pickGroundSync(440, 400);
     expect(pick.token).toBe(window);
     expect(pick.grid).toBeNull();
     expect(window.gridX).toBe(1);

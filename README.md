@@ -223,7 +223,9 @@ Restart the local host after changing server code or bundled resource manifests.
   follow the host identity or individual invitation, not browser storage.
   Character-sheet popouts follow live colors and feature changes. Monochrome is
   the provisional default for new accounts, pending visual review.
-- Click a creature to select it and open its radial menu; right-click also works.
+- Click directly on a creature's visible body, held gear, or overhead portrait
+  to select it. Right-click the same surfaces to open its radial menu. An
+  empty part of its tile, a selection ring, or a label does not select it.
   Menus retain emotes, offer visual-only **Actions**, and open an in-app
   tabbed character sheet. Other planned commands share a
   disabled placeholder.
@@ -2102,7 +2104,9 @@ larger; their edition-specific contest/save and outcomes remain manual.
   and Medium; these are not inferred from their appearance. Matching non-neutral
   sides are allies, opposite sides are enemies. Healing profiles prefer allies
   without forbidding otherwise legal healing of enemies.
-- **Select targets:** click a token or its panel button. Repeated-target spells
+- **Select targets:** click the creature's visible model, held gear, or overhead
+  portrait, or use its panel button. If a connected-room creature is shown only
+  as a dot, use the panel button. Repeated-target spells
   let each click allocate another projectile, with a minus button to remove one.
   Allocate all Magic Missile darts, Scorching Ray rays or Eldritch Blast beams
   before confirming. Each attack projectile rolls separately; damage rolls and
@@ -2179,7 +2183,7 @@ larger; their edition-specific contest/save and outcomes remain manual.
   grants remain intact. Undo restores a replaced concentration grant or area.
 - **Creature size:** Enlarge/Reduce offers **Enlarge (double size)** and
   **Reduce (half size)** in either edition. Confirmation resizes only the selected
-  creature's model, selection collider and overhead token, including player views.
+  creature's model and overhead token, including player views.
   Walking/running animation cadence follows the visible stride length: larger
   creatures take slower cycles and smaller creatures faster cycles at the same
   world speed and movement cost, including remote player playback.

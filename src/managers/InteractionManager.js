@@ -152,7 +152,6 @@ export class InteractionManager {
     this._globalMouseUpListening = false;
     this._boundGlobalMouseMove = this._handleGlobalMouseMove.bind(this);
     this._boundGlobalMouseUp = this._handleGlobalMouseUp.bind(this);
-    this._pointerScratch = { x: 0, y: 0 };
     this._pendingRadialContext = null;
     this._radialDragThresholdSq = 81; // ~9px of pointer travel cancels radial capture
     this._radialProjectVector = null;
@@ -517,11 +516,7 @@ export class InteractionManager {
           const tokenEntry = safeTarget.token || null;
 
           if (isRemoveMode) {
-            if (tokenEntry) {
-              gm.removeToken(tokenEntry);
-            } else if (gridX != null && gridY != null) {
-              gm.handleTokenInteraction(gridX, gridY);
-            }
+            if (tokenEntry) gm.removeToken(tokenEntry);
             return;
           }
 

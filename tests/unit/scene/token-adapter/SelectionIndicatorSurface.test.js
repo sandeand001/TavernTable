@@ -266,7 +266,7 @@ describe('Selection ring support-surface alignment', () => {
     expect(ringPose(token).center.distanceTo(before)).toBeLessThan(1e-6);
   });
 
-  test('centers a wall ring behind visible body geometry, not the logical tile or invisible collider', async () => {
+  test('centers a wall ring behind visible body geometry, not the logical tile or invisible helper', async () => {
     const { adapter, token, mesh, plane, normal } = fixture();
     const body = new three.Mesh(
       new three.BoxGeometry(0.4, 0.8, 0.2),
@@ -280,7 +280,6 @@ describe('Selection ring support-surface alignment', () => {
     );
     collider.position.y = 5;
     mesh.add(collider);
-    mesh.userData.__ttSelectionCollider = collider;
     await adapter._showSelectionIndicator(token);
     mesh.updateWorldMatrix(true, true);
     const center = new three.Box3().setFromObject(body, true).getCenter(new three.Vector3());

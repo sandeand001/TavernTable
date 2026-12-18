@@ -64,7 +64,7 @@ export default class PlayerTargetingController {
       window.addEventListener(type, this.pointer, true);
   }
 
-  choose(token, action, choice = {}, mount = null, attackLimit = 0) {
+  choose(token, action, choice = {}, mount = null, attackLimit = 0, attackFacing = null) {
     if (this.destroyed) throw new Error('The target selector is closed');
     if (this.active) throw new Error('Finish choosing targets for the current action');
     const state = this.getState();
@@ -99,6 +99,7 @@ export default class PlayerTargetingController {
         action,
         profile,
         attackLimit: attackLimit > 1 ? attackLimit : 0,
+        attackFacing: attackFacing ?? (attackLimit > 1 ? {} : null),
         mode: profile.modes?.[0]?.id ?? null,
         choice: JSON.parse(JSON.stringify(choice)),
         targets:
@@ -365,7 +366,8 @@ export default class PlayerTargetingController {
           event.clientY,
           canvas
         );
-        if (!picked?.token) throw new Error('Choose a visible creature on the map');
+        if (!picked?.token)
+          throw new Error('Click a visible creature directly or choose it from the target list');
         this.toggle(picked.token.id);
       }
     } catch (error) {
@@ -394,7 +396,13 @@ export default class PlayerTargetingController {
           z: origin.z + active.direction.z,
         }
       : active.origin;
-    previewTargetingFacing(gm, active.token, active.targets, active.placed ? aimPoint : null);
+    previewTargetingFacing(
+      gm,
+      active.token,
+      active.targets,
+      active.placed ? aimPoint : null,
+      active.attackFacing
+    );
     const range =
       (active.attackLimit && active.profile.modes?.find(({ id }) => id === active.mode)?.long) ||
       active.profile.rangeFeet;

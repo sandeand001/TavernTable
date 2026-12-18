@@ -215,15 +215,15 @@ export default class TargetingController {
     return this.overlayLoading;
   }
 
-  async choose(token, ticket, mount = null, attackLimit = 0) {
+  async choose(token, ticket, mount = null, attackLimit = 0, attackFacing = null) {
     if (!this.selectionRequests.has(token) && !this.active && !this.selectionRequest)
-      return this._chooseNow(token, ticket, mount, attackLimit);
+      return this._chooseNow(token, ticket, mount, attackLimit, attackFacing);
     return this.selectionRequests.enqueue(token, () =>
-      this._chooseNow(token, ticket, mount, attackLimit)
+      this._chooseNow(token, ticket, mount, attackLimit, attackFacing)
     );
   }
 
-  async _chooseNow(token, ticket, mount, attackLimit) {
+  async _chooseNow(token, ticket, mount, attackLimit, attackFacing) {
     if (this.active || (this.selectionRequest && !this.selectionRequest.cancelled))
       throw new Error('Finish selecting targets for the current action');
     const request = { token, ticket, cancelled: false };
@@ -251,6 +251,7 @@ export default class TargetingController {
           action: ticket.action,
           profile,
           attackLimit: attackLimit > 1 ? attackLimit : 0,
+          attackFacing: attackFacing ?? (attackLimit > 1 ? {} : null),
           resolve,
           error: '',
           locked: false,
@@ -853,7 +854,8 @@ export default class TargetingController {
       gm,
       state.token,
       state.selection.targets,
-      state.selection.placed ? (state.selection.aim ?? state.selection.origin) : null
+      state.selection.placed ? (state.selection.aim ?? state.selection.origin) : null,
+      state.attackFacing
     );
     this.overlay.update(board, actor, state?.profile, state?.selection, effects);
   }

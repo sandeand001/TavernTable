@@ -3341,6 +3341,23 @@ body.right-sidebar-collapsed #game-container {
   display: grid;
 }
 
+.combat-rolls {
+  max-block-size: 15rem;
+  overflow: auto;
+  padding-inline-start: 1.75rem;
+}
+
+.combat-rolls li + li {
+  margin-block-start: 0.5rem;
+}
+
+.combat-rolls .roll-total:focus-visible::after {
+  content: attr(aria-description) / '';
+  display: block;
+  white-space: pre-line;
+  font-weight: normal;
+}
+
 .targeting-cast-level {
   margin: 0.75rem 0;
 }

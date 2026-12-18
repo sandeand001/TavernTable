@@ -4,6 +4,7 @@ import {
   LIGHT_SWORD_ACTIONS,
 } from '../../config/HumanoidActionCatalog.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
+import { samePlacement } from './SavedPlacements.js';
 import { QUICK_HOP_RECOVERY } from './StationaryEvasion.js';
 
 // Source-frame seam and impact pairs, ending before the next uncommitted swing.
@@ -51,14 +52,62 @@ const AUTHORED = {
 };
 
 const CADENCE = {
-  light: { gather: 0.14, followThrough: 0.2 },
-  regular: { gather: 0.18, followThrough: 0.23 },
-  heavy: { gather: 0.25, followThrough: 0.32 },
-  unarmed: { gather: 0.16, followThrough: 0.26 },
+  light: { gather: 0.14, followThrough: 0.2, turnLead: 1.5 },
+  regular: { gather: 0.18, followThrough: 0.23, turnLead: 1.5 },
+  heavy: { gather: 0.25, followThrough: 0.32, turnLead: 2 },
+  unarmed: { gather: 0.16, followThrough: 0.26, turnLead: 4 },
+};
+const LIGHT_TURN_PAIR = {
+  sourceBeats: [1, 2, 0],
+  turnLead: 0.5,
+  turnEnd: 43,
+  finishLead: 4,
+};
+const TARGET_TURN_BLEND = 0.4;
+const MAX_SWITCH_BURST = 5;
+const RETRYABLE_LINK_ERRORS = new Set([
+  'unreachable-melee-contact',
+  'unverified-stationary-evasion',
+]);
+const SWITCH_FIT_BUDGET = 24;
+const PARTITION_FIT_BUDGET = 3;
+const FULL_WINDOW_FIT_BUDGET = 15;
+const bladeActions = (actions) => actions.map(({ id }) => id);
+const LIGHT_VARIANTS = bladeActions(LIGHT_SWORD_ACTIONS);
+const HEAVY_VARIANTS = bladeActions(HEAVY_BLADE_ACTIONS);
+const COMPACT_VARIANTS = [
+  'combat-blade-cycle-a',
+  'combat-blade-cycle-b',
+  'combat-blade-b',
+  'combat-blade-c',
+];
+
+const WEAPON_COMBOS = {
+  sword: ['regular', 'light'],
+  axe: ['regular', 'light'],
+  pick: ['regular', 'light'],
+  dagger: ['light'],
+  handaxe: ['light'],
 };
 
+const pinFor = (entry) => entry.contact ?? entry.defence;
+
+export function standaloneMissAlternatives(actionId, pin) {
+  if (!pin || pin.projectile || ['shield', 'ward'].includes(pin.profile)) return [];
+  const family = style({ actionId, defence: pin });
+  const pool =
+    family === 'heavy'
+      ? HEAVY_VARIANTS
+      : family === 'light' || family === 'regular'
+        ? pin.weapon === 'sword'
+          ? [...LIGHT_VARIANTS, ...COMPACT_VARIANTS]
+          : COMPACT_VARIANTS
+        : [];
+  return pool.filter((candidate) => candidate !== actionId);
+}
+
 function style(entry) {
-  const pair = entry.contact ?? entry.defence;
+  const pair = pinFor(entry);
   const action = getManualAction(entry.actionId);
   if (!pair || pair.projectile || ['shield', 'ward'].includes(pair.profile) || !action?.strike)
     return null;
@@ -69,48 +118,95 @@ function style(entry) {
 }
 
 function canLink(first, second) {
-  const a = first.contact ?? first.defence;
-  const b = second?.contact ?? second?.defence;
+  const a = pinFor(first);
+  const b = pinFor(second);
   const family = style(first);
-  const following = second && style(second);
+  const following = style(second);
   return !!(
     family &&
-    second?.combo &&
+    second.combo &&
     first.combo?.batch === second.combo.batch &&
     first.combo.index + 1 === second.combo.index &&
     first.tokenId === second.tokenId &&
     (family === following ||
       (['light', 'regular'].includes(family) && ['light', 'regular'].includes(following))) &&
-    a.targetId === b.targetId &&
     a.weapon === b.weapon
   );
 }
 
-export function chainStrike(definition, duration, { family, index, size, authored, miss }) {
+export function chainStrike(
+  definition,
+  duration,
+  {
+    family,
+    index,
+    size,
+    authored,
+    sourceIndex,
+    miss,
+    turn,
+    lightTurnPair,
+    nextTurn,
+    gatherForDefence,
+    compactRecovery,
+    compactTurn,
+    holdForTurn,
+    gather,
+    bridge,
+  }
+) {
   const last = index === size - 1;
-  const { gather, followThrough } = CADENCE[family];
+  const { gather: ready, followThrough } = CADENCE[family];
+  const turnLead =
+    authored === 'light' && sourceIndex === 2
+      ? LIGHT_TURN_PAIR.turnLead
+      : CADENCE[authored ?? family].turnLead;
+  const unarmed = authored === 'unarmed';
   const strike = definition.strike;
   const playback = definition.playback;
-  if (authored && AUTHORED[authored].frames[index]) {
+  if (authored && AUTHORED[authored].frames[sourceIndex]) {
     const sequence = AUTHORED[authored];
-    const [end, marker, limb, evasion] = sequence.frames[index];
+    const [end, marker, limb, evasion] = sequence.frames[sourceIndex];
+    const windup = (sequence.frames[sourceIndex - 1]?.[0] ?? 0) / 30;
+    const pivotCut = turn && authored === 'light' && sourceIndex === 2;
+    let entryLead = compactTurn ? turnLead : pivotCut ? 7.5 : null;
+    let exitFrame = last ? (sequence.recovery ?? end) : end;
+    let settle =
+      !last && gather && (nextTurn || gatherForDefence) ? (authored === 'heavy' ? 0.24 : 0.16) : 0;
+    if (lightTurnPair) {
+      settle = turn ? 0.16 : 0;
+      if (turn) {
+        // The pivot supplies the wind-up. Hold the short follow-through for B's response.
+        entryLead = LIGHT_TURN_PAIR.turnLead;
+        exitFrame = LIGHT_TURN_PAIR.turnEnd;
+      } else if (last) entryLead = LIGHT_TURN_PAIR.finishLead;
+    }
     const cut = {
-      from: (sequence.frames[index - 1]?.[0] ?? 0) / 30,
-      to: (last ? (sequence.recovery ?? end) : end) / 30,
+      from: entryLead === null ? windup : Math.max(windup, (marker - entryLead) / 30),
+      to: exitFrame / 30,
       impact: marker / 30,
-      settle: last ? sequence.settle : 0,
+      settle: last ? sequence.settle : settle,
+      ...(settle && (gatherForDefence || lightTurnPair || holdForTurn) ? { hold: true } : {}),
     };
     const source = getManualAction(sequence.action).animation;
     const impactTime = cut.impact - cut.from;
     const heavy = authored === 'heavy';
-    const unarmed = authored === 'unarmed';
-    const fade = index === 0 ? (heavy ? gather : 0.14) : 0;
-    const suffix = last && authored !== 'regular' ? 'End' : '';
+    const fade = turn
+      ? TARGET_TURN_BLEND + (gather ? 0.12 : 0)
+      : index === 0 || sourceIndex === 0 || bridge
+        ? heavy
+          ? ready
+          : 0.14
+        : 0;
+    const suffix =
+      authored === 'regular' && sourceIndex === 1 ? (last ? '' : 'Link') : last ? 'End' : '';
+    const repeat = index === sourceIndex ? '' : `Beat${index}`;
+    const turnPair = lightTurnPair && (turn || last) ? 'TurnPair' : '';
     return {
       ...definition,
       animation: {
         ...source,
-        key: `combat${sequence.name}ComboCut${index}${suffix}`,
+        key: `combat${sequence.name}ComboCut${sourceIndex}${suffix}${repeat}${compactTurn ? 'Turn' : pivotCut ? 'Pivot' : ''}${turnPair}${settle ? (cut.hold ? 'Clear' : 'Gather') : ''}`,
         comboCut: cut,
         ...(heavy || unarmed ? { comboStance: authored } : {}),
       },
@@ -126,39 +222,47 @@ export function chainStrike(definition, duration, { family, index, size, authore
       },
       playback: {
         ...playback,
-        prepareDuration: authored === 'regular' ? 0 : fade,
+        prepareDuration: authored === 'regular' && !turn && index === 0 ? 0 : fade,
         fadeIn: fade,
-        fadeOut: last ? sequence.settle : fade,
-        immediate: index !== 0,
+        // The compact finish must leave the preceding pose before contact.
+        fadeOut: last && !lightTurnPair && !compactTurn ? sequence.settle : fade,
+        immediate: !fade && index !== 0,
       },
     };
   }
 
   const step = definition.animation.stepApproach;
-  const from = step && index > 0 ? step.end : 0;
+  const trimHeavyEntry = turn && !step && (strike.entryDuration ?? 0) > 0;
+  const windup = index > 0 ? (step?.end ?? (turn ? strike.entryDuration : 0) ?? 0) : 0;
+  const from = compactTurn ? Math.max(windup, strike.impactTime - turnLead / 30) : windup;
+  const approach = Math.max(0, (strike.alignmentStart ?? 0) - from);
   const recovery = strike.recoveryStart ?? (step ? duration - step.end : strike.impactTime + 0.08);
   const tail = strike.limb === 'right-foot' ? Math.max(followThrough, 0.36) : followThrough;
-  const compact = authored === 'unarmed' && !last;
+  const compact = compactRecovery && !last;
   const end = compact
     ? strike.impactTime + (miss ? Math.max(tail, QUICK_HOP_RECOVERY) : tail)
     : last || miss
       ? duration
       : Math.max(recovery, strike.impactTime + tail);
   const to = Math.min(duration, end);
-  const blend = index === 0 ? (playback.prepareDuration ?? playback.fadeIn) : gather;
+  const blend = turn
+    ? TARGET_TURN_BLEND
+    : index === 0
+      ? (playback.prepareDuration ?? playback.fadeIn)
+      : ready;
   return {
     ...definition,
     animation: {
       ...definition.animation,
-      key: `${definition.animation.key}Chain${index}${last ? 'End' : miss ? 'Miss' : ''}`,
+      key: `${definition.animation.key}Chain${index}${last ? 'End' : miss ? 'Miss' : ''}${compact ? 'Compact' : ''}${compactTurn ? 'Pivot' : trimHeavyEntry ? 'Turn' : ''}`,
       chainCut: { from, to },
     },
     strike: {
       ...strike,
       impactTime: strike.impactTime - from,
-      alignmentStart: from ? 0 : strike.alignmentStart,
+      alignmentStart: from ? approach : strike.alignmentStart,
       alignmentEnd: from
-        ? Math.min(strike.impactTime - from, gather)
+        ? Math.min(strike.impactTime - from, Math.max(ready, approach + 0.09))
         : (strike.alignmentEnd ?? strike.impactTime),
       recoveryStart: Math.min(recovery, to) - from,
       reverseStep: false,
@@ -167,7 +271,7 @@ export function chainStrike(definition, duration, { family, index, size, authore
   };
 }
 
-export function sliceAttackClip(clip, { from, to, settle = 0 }, three, ready, guardTime = 0) {
+export function sliceAttackClip(clip, { from, to, settle = 0, hold }, three, ready, guardTime = 0) {
   if (!(from >= 0 && to > from && to <= clip.duration + 1e-5))
     throw new Error('The attack segment is outside its source motion');
   const duration = to - from;
@@ -185,7 +289,9 @@ export function sliceAttackClip(clip, { from, to, settle = 0 }, three, ready, gu
   const tracks = clip.tracks.map((track) => {
     const source = track.createInterpolant();
     const terminal = Array.from(source.evaluate(to));
-    const guard = stances.get(track.name)?.createInterpolant().evaluate(guardTime) ?? terminal;
+    const guard = hold
+      ? terminal
+      : (stances.get(track.name)?.createInterpolant().evaluate(guardTime) ?? terminal);
     const values = times.flatMap((time) => {
       if (time <= duration) return Array.from(source.evaluate(from + time));
       const t = (time - duration) / settle;
@@ -218,49 +324,201 @@ function canUseUnarmedCombo(actor, entries) {
   );
 }
 
-async function prepareBurst(adapter, actor, entries) {
+async function prepareBurst(
+  adapter,
+  actor,
+  entries,
+  { budget = null, attempts = Infinity, stayFacing = false } = {}
+) {
   const families = entries.map(style);
-  const weapon = (entries[0].contact ?? entries[0].defence)?.weapon;
+  const weapon = pinFor(entries[0]).weapon;
+  const switchAt = targetSwitch(entries);
+  const changingTarget = switchAt > 0;
   const regularPair =
     entries.length === 2 &&
     entries.every(({ contact }, index) => contact && families[index] === 'regular');
+  const bladeCombos = WEAPON_COMBOS[weapon] ?? [];
   const authoredOptions = canUseUnarmedCombo(actor, entries)
     ? ['unarmed']
-    : families.every((family) => family === 'heavy')
+    : families[0] === 'heavy'
       ? ['heavy']
-      : ['sword', 'axe', 'pick'].includes(weapon)
-        ? regularPair
-          ? ['regular', 'light']
-          : ['light']
-        : ['dagger', 'handaxe'].includes(weapon)
-          ? ['light']
-          : [];
-  for (const authored of entries.length > 3 ? authoredOptions : [...authoredOptions, null]) {
-    try {
-      return await adapter._prepareAttackBurst(actor, entries, { families, authored });
-    } catch (error) {
-      if (!['unreachable-melee-contact', 'unverified-stationary-evasion'].includes(error.code))
-        GameErrors.rendering(error, {
-          component: 'AttackCombination',
-          operation: 'prepareBurst',
-          tokenId: actor.id,
-        });
+      : bladeCombos.filter(
+          (name) =>
+            name !== 'regular' ||
+            regularPair ||
+            (changingTarget && entries.every(({ contact }) => contact))
+        );
+  if (!regularPair && authoredOptions[0] === 'regular') authoredOptions.reverse();
+  for (const authored of [...authoredOptions, null]) {
+    const count = authored ? AUTHORED[authored].frames.length : 0;
+    const inOrder = entries.map((_, index) =>
+      !count ? null : authored === 'unarmed' ? index : index % count
+    );
+    let candidates = [{ sourceBeats: inOrder, gather: false }];
+    if (changingTarget && count && authored !== 'unarmed') {
+      const reopen = (cut) =>
+        inOrder.map((beat, index) => (index >= switchAt ? (index - switchAt + cut) % count : beat));
+      const following = entries.length - switchAt;
+      const chase =
+        authored === 'light' && switchAt === 1 && following >= 3 && !!entries[switchAt].defence;
+      const heavyWhiff = authored === 'heavy' && pinFor(entries[switchAt]).profile === 'whiff';
+      const lightPairThenTurn = authored === 'light' && switchAt === 2 && following === 1;
+      const lightPairOnNewTarget = authored === 'light' && switchAt === 1 && following === 2;
+      const alternateOpening = inOrder.map((beat) => (beat + 1) % count);
+      let preferred = inOrder;
+      // Reuse the second-to-third cut turn from AAB, then link into the first cut on B.
+      if (lightPairOnNewTarget) preferred = LIGHT_TURN_PAIR.sourceBeats;
+      else if (authored === 'light' && switchAt === 1 && following === 1)
+        preferred = alternateOpening;
+      else if (chase) preferred = reopen(2);
+      else if (
+        (authored === 'light' && !lightPairThenTurn && switchAt <= 2 && following <= 2) ||
+        (authored === 'heavy' && following === 1 && switchAt === 2)
+      )
+        preferred = reopen(1);
+      else if (authored === 'heavy' && switchAt === 1 && following > 1)
+        // A short second cut links the wide miss without repeating the full turning wind-up.
+        preferred = heavyWhiff && following === 2 ? [0, 1, 1] : reopen(0);
+      const sourceOptions = [
+        preferred,
+        inOrder,
+        reopen(0),
+        reopen(1),
+        reopen(2),
+        alternateOpening,
+      ].filter(
+        (order, index, orders) =>
+          orders.findIndex((other) => other.every((beat, at) => beat === order[at])) === index
+      );
+      candidates = sourceOptions.flatMap((sourceBeats) => {
+        const lightTurnPair = lightPairOnNewTarget && sourceBeats === preferred;
+        const gatherFirst =
+          lightTurnPair ||
+          (chase && sourceBeats === preferred) ||
+          (lightPairThenTurn && entries[switchAt].defence && sourceBeats === inOrder) ||
+          (heavyWhiff && sourceBeats[switchAt] === 0);
+        return (gatherFirst ? [true, false] : [false, true]).map((gather) => ({
+          sourceBeats,
+          gather,
+          lightTurnPair,
+        }));
+      });
+    }
+    for (const authoredTravel of authored === 'unarmed' && !changingTarget
+      ? [true, false]
+      : [false]) {
+      for (const { sourceBeats, gather, lightTurnPair } of candidates) {
+        if (budget) {
+          if (budget.remaining === 0 || attempts === 0) return null;
+          budget.remaining--;
+          attempts--;
+        }
+        try {
+          return await adapter._prepareAttackBurst(actor, entries, {
+            families,
+            authored,
+            authoredTravel,
+            sourceBeats,
+            gather,
+            lightTurnPair,
+            stayFacing,
+          });
+        } catch (error) {
+          if (!RETRYABLE_LINK_ERRORS.has(error.code)) {
+            GameErrors.rendering(error, {
+              component: 'AttackCombination',
+              operation: 'prepareBurst',
+              tokenId: actor.id,
+            });
+            return null;
+          }
+        }
+      }
     }
   }
   return null;
 }
 
-async function planTimeline(gameManager, entries) {
+function targetSwitch(entries) {
+  const first = pinFor(entries[0])?.targetId;
+  return entries.findIndex((entry) => pinFor(entry)?.targetId !== first);
+}
+
+async function planTargetWindow(adapter, actor, entries, endings) {
+  const candidates = new Map();
+  const budget = { remaining: SWITCH_FIT_BUDGET };
+  // Preserve the switch when two equally short partitions both fit.
+  const solve = async (start) => {
+    if (start === entries.length) return { groups: [], count: 0, bridgesTarget: false };
+    if (candidates.has(start)) return candidates.get(start);
+    let best;
+    for (let end = entries.length; end > start; end--) {
+      const group = entries.slice(start, end);
+      const plan =
+        group.length > 1 && !group.some(({ commandId }) => adapter._playedVisuals?.has(commandId))
+          ? await prepareBurst(adapter, actor, group, {
+              budget,
+              attempts:
+                group.length === entries.length ? FULL_WINDOW_FIT_BUDGET : PARTITION_FIT_BUDGET,
+              stayFacing: endings.has(group.at(-1)),
+            })
+          : null;
+      if (group.length > 1 && !plan) continue;
+      const after = await solve(end);
+      const option = {
+        groups: [{ actor, entries: group, prepared: plan }, ...after.groups],
+        count: 1 + after.count,
+        bridgesTarget: targetSwitch(group) > 0 || after.bridgesTarget,
+      };
+      if (
+        !best ||
+        option.count < best.count ||
+        (option.count === best.count && option.bridgesTarget && !best.bridgesTarget)
+      )
+        best = option;
+      if (best.count === 1 || (best.count === 2 && best.bridgesTarget)) break;
+    }
+    candidates.set(start, best);
+    return best;
+  };
+  return (await solve(0)).groups;
+}
+
+async function planTimeline(gameManager, entries, endings) {
   const { token3DAdapter: adapter, placedTokens } = gameManager;
   const timeline = [];
   for (let start = 0; start < entries.length;) {
     let end = start + 1;
-    while (end < entries.length && canLink(entries[end - 1], entries[end])) end++;
+    let switchAt = -1;
+    while (end < entries.length && canLink(entries[end - 1], entries[end])) {
+      if (pinFor(entries[end - 1]).targetId !== pinFor(entries[end]).targetId) {
+        if (switchAt !== -1) break;
+        switchAt = end;
+      }
+      end++;
+    }
     const actor = placedTokens.find(({ id }) => id === entries[start].tokenId);
+    if (switchAt !== -1 && actor && adapter?._prepareAttackBurst) {
+      const windowStart = Math.max(start, switchAt - MAX_SWITCH_BURST + 1);
+      const windowEnd = Math.min(end, windowStart + MAX_SWITCH_BURST);
+      if (start === windowStart) {
+        timeline.push(
+          ...(await planTargetWindow(
+            adapter,
+            actor,
+            entries.slice(windowStart, windowEnd),
+            endings
+          ))
+        );
+        start = windowEnd;
+        continue;
+      }
+      end = windowStart;
+    }
     while (start < end) {
       const remaining = end - start;
       const standard = remaining === 4 ? 2 : Math.min(3, remaining);
-      const extended = Math.min(5, remaining);
+      const extended = Math.min(MAX_SWITCH_BURST, remaining);
       let size =
         actor && extended > 3 && canUseUnarmedCombo(actor, entries.slice(start, start + extended))
           ? extended
@@ -270,7 +528,9 @@ async function planTimeline(gameManager, entries) {
         while (size > 1) {
           const group = entries.slice(start, start + size);
           if (group.some(({ commandId }) => adapter._playedVisuals?.has(commandId))) break;
-          const plan = await prepareBurst(adapter, actor, group);
+          const plan = await prepareBurst(adapter, actor, group, {
+            stayFacing: endings.has(group.at(-1)),
+          });
           if (plan) {
             prepared = plan;
             break;
@@ -289,6 +549,35 @@ async function planTimeline(gameManager, entries) {
   return timeline;
 }
 
+function faceAttackOpeners(gameManager, entries) {
+  const { token3DAdapter: adapter, placedTokens } = gameManager;
+  if (!adapter?.retainCombatFacing) return;
+  const faced = new Set();
+  for (const entry of entries) {
+    if (!entry.combo || faced.has(entry.tokenId) || adapter._playedVisuals?.has(entry.commandId))
+      continue;
+    const actor = placedTokens.find(({ id }) => id === entry.tokenId);
+    const targetId = (entry.contact ?? entry.defence ?? entry.resolution)?.targetId;
+    const target = targetId && placedTokens.find(({ id }) => id === targetId);
+    if (!actor || !target || actor === target) continue;
+    if (
+      entry.placement &&
+      !samePlacement({ ...actor, mapId: actor.mapId ?? 'map-main' }, entry.placement)
+    )
+      continue;
+    if (
+      gameManager.campaignWorld &&
+      !gameManager.campaignWorld.sharesLocation(
+        target.mapId ?? gameManager.campaignMapId,
+        gameManager.campaignMapId
+      )
+    )
+      continue;
+    adapter.retainCombatFacing(actor, target);
+    faced.add(entry.tokenId);
+  }
+}
+
 export async function playAttackVisuals(gameManager, entries, play) {
   if (!entries.length) return [];
   const adapter = gameManager.token3DAdapter;
@@ -304,13 +593,41 @@ export async function playAttackVisuals(gameManager, entries, play) {
   }
   const run = (async () => {
     const results = [];
-    for (const { actor, entries: group, prepared } of await planTimeline(gameManager, entries)) {
+    faceAttackOpeners(gameManager, entries);
+    const endings = new Set(
+      [...new Map(entries.map((entry) => [entry.tokenId, entry])).values()].filter((last) => {
+        const target = pinFor(last)?.targetId;
+        return (
+          last.combo &&
+          target &&
+          entries.some(
+            (entry) =>
+              entry.tokenId === last.tokenId &&
+              entry.combo?.batch === last.combo.batch &&
+              pinFor(entry)?.targetId &&
+              pinFor(entry).targetId !== target
+          )
+        );
+      })
+    );
+    for (const { actor, entries: group, prepared } of await planTimeline(
+      gameManager,
+      entries,
+      endings
+    )) {
       let interrupted = false;
       try {
         for (const [index, entry] of group.entries()) {
           const value = interrupted
             ? { completed: false, reason: 'presentation-replaced' }
-            : await play(entry, prepared ? { prepared: prepared[index] } : {});
+            : await play(
+                entry,
+                prepared
+                  ? { prepared: prepared[index] }
+                  : entry.combo
+                    ? { queued: true, ...(endings.has(entry) ? { stayFacing: true } : {}) }
+                    : {}
+              );
           results.push(value);
           if (prepared && (value === undefined || value?.completed === false)) interrupted = true;
         }

@@ -17,6 +17,7 @@ import { installMeshFactoryMethods } from './token-adapter/MeshFactory.js';
 import { installWeaponVisualMethods } from './token-adapter/WeaponVisuals.js';
 import { installMeleeContactMethods } from './token-adapter/MeleeContact.js';
 import { installCombatStanceMethods } from './token-adapter/CombatStances.js';
+import { hitMaterial, pickVisibleTokenHit } from './picking/VisibleHits.js';
 
 import { installClimbMethods } from './token-adapter/movement/ClimbPhases.js';
 import { installWallMovementMethods } from './token-adapter/movement/WallMovement.js';
@@ -790,68 +791,34 @@ export class Token3DAdapter {
     delete tokenEntry.__threeMeshPromise;
   }
 
-  pickTokenByRay(raycaster, { precise = false } = {}) {
-    try {
-      if (!raycaster) return null;
-      const gm = this.gameManager;
-      const tokens = gm?.placedTokens || [];
-      if (!tokens.length) return null;
-      const scratch = this._raycastScratch || (this._raycastScratch = []);
-      let closestBody = null;
-      let closestAssist = null;
-
-      for (const tokenEntry of tokens) {
-        const mesh = this.getTokenVisual(tokenEntry);
-        if (!mesh || mesh.visible === false) {
-          continue;
-        }
-        scratch.length = 0;
-        let intersections = null;
-        try {
-          intersections = raycaster.intersectObject(mesh, true, scratch);
-        } catch (_) {
-          intersections = scratch;
-        }
-        if (!intersections || !intersections.length) {
-          continue;
-        }
-        const allowAssist = !precise && !this.isWallAttached(tokenEntry);
-        for (const hit of intersections) {
-          let decoration = false;
-          let assist = false;
-          for (let node = hit.object; node; node = node.parent) {
-            if (node.visible === false || node.userData?.__ttTokenDecoration) {
-              decoration = true;
-              break;
-            }
-            if (
-              node === mesh.userData?.__ttSelectionCollider ||
-              node === tokenEntry.__ttSelectionIndicator
-            )
-              assist = true;
-            if (node === mesh) break;
-          }
-          if (decoration || (assist && !allowAssist) || !Number.isFinite(hit.distance)) continue;
-          const nearest = assist ? closestAssist : closestBody;
-          if (!nearest || hit.distance < nearest.distance) {
-            const point = hit.point;
-            const candidate = {
-              token: tokenEntry,
-              distance: hit.distance,
-              point: point && typeof point.clone === 'function' ? point.clone() : point || null,
-            };
-            if (assist) closestAssist = candidate;
-            else closestBody = candidate;
-          }
-          if (!assist) break;
+  pickTokenByRay(raycaster) {
+    if (!raycaster) return null;
+    const scratch = (this._raycastScratch ??= []);
+    const scene = this.gameManager?.threeSceneManager?.scene;
+    let closest = null;
+    let closestObject;
+    for (const token of this.gameManager?.placedTokens || []) {
+      const mesh = this.getTokenVisual(token);
+      if (!mesh) continue;
+      const hit = pickVisibleTokenHit(raycaster, mesh, scratch, scene);
+      if (!hit) continue;
+      const tactical = mesh.userData.__ttTacticalToken === true;
+      const overlaysBoard = tactical && !hitMaterial(hit).depthTest;
+      if (closest) {
+        if (closest.overlaysBoard && !overlaysBoard) continue;
+        if (overlaysBoard === closest.overlaysBoard) {
+          // Depthless portrait tokens are painted in render order, then by depth.
+          const order =
+            (overlaysBoard && hit.object.renderOrder - closestObject.renderOrder) ||
+            closest.distance - hit.distance ||
+            (tactical && hit.object.id - closestObject.id);
+          if (order <= 0) continue;
         }
       }
-
-      scratch.length = 0;
-      return closestBody ?? closestAssist;
-    } catch (_) {
-      return null;
+      closest = { token, distance: hit.distance, point: hit.point, overlaysBoard };
+      closestObject = hit.object;
     }
+    return closest;
   }
 
   _applyTint(mesh, colorHex) {

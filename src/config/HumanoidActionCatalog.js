@@ -52,7 +52,10 @@ const UAL_FURNITURE = 'assets/animated-sprites/UAL-Furniture.glb';
 const UAL2_FURNITURE = 'assets/animated-sprites/UAL2-Furniture.glb';
 
 export const COMBAT_STANCES = Object.freeze({
-  melee: stanceClip('combatMeleeIdle', UAL1_STANCES, 'Sword_Idle'),
+  melee: {
+    ...stanceClip('combatMeleeIdle', UAL1_STANCES, 'Sword_Idle'),
+    plantFeet: true,
+  },
   heavy: {
     ...stanceClip('combatHeavyIdle', UAL2_STANCES, 'Sword_Heavy_A'),
     holdAt: 'start',
@@ -691,9 +694,12 @@ export const MANUAL_ACTIONS = [
     animation: combatClip('combatCastTouch', UAL1_SPELLCASTS, 'Cast_Simple'),
     strike: {
       limb: 'right-hand',
+      // Preserve the saved receipt; the source cast extends the other hand.
+      presentationLimb: 'left-hand',
       impactTime: 0.86,
-      alignmentStart: 0.53,
+      alignmentStart: 0.32,
       recoveryStart: 1.02,
+      plantedSteps: 3,
       defence: COMBAT_EVASION.id,
       evasion: 'upper',
     },

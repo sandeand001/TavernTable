@@ -1048,7 +1048,7 @@
   editions; its object mode remains a manual-sized point reminder. Explicit custom
   profiles can multiply dimensions, become a size or grow to a minimum size,
   relative to the token's base size tag. Recasts of one source do not compound.
-  Models, selection colliders, overhead tokens and public player views share the
+  Models, overhead tokens and public player views share the
   scale; end, expiry, concentration loss and Undo restore surviving sources.
   Ground-locomotion cadence compensates for scale without changing world speed
   or rules costs; live size updates preserve the playing clip's phase.

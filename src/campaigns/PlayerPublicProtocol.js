@@ -1457,6 +1457,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'armorClass',
         'movement',
         'queuedAttacks',
+        'attackRolls',
         'attackDamage',
         'hitDamage',
       ]) ||
@@ -1494,6 +1495,35 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
           )))
     )
       invalid('The owned attack sequence has invalid damage options');
+    if (
+      token.attackRolls !== undefined &&
+      (!Array.isArray(token.attackRolls) ||
+        token.attackRolls.length > 10000 ||
+        new Set(token.attackRolls.map((roll) => roll?.sequence)).size !==
+          token.attackRolls.length ||
+        token.attackRolls.some(
+          (roll) =>
+            !only(roll, ['sequence', 'label', 'rolls', 'targetId', 'result']) ||
+            !id(roll.sequence) ||
+            typeof roll.label !== 'string' ||
+            !roll.label ||
+            roll.label.length > 10000 ||
+            !Array.isArray(roll.rolls) ||
+            roll.rolls.length < 1 ||
+            roll.rolls.length > 100 ||
+            roll.rolls.some(
+              (detail) =>
+                !only(detail, ['total', 'breakdown']) ||
+                typeof detail.breakdown !== 'string' ||
+                detail.breakdown.length > 10000 ||
+                (detail.total !== undefined &&
+                  (!Number.isSafeInteger(detail.total) || !detail.breakdown))
+            ) ||
+            (roll.targetId !== undefined && !id(roll.targetId)) ||
+            (roll.result !== undefined && !['hit', 'miss', 'pending'].includes(roll.result))
+        ))
+    )
+      invalid('The owned attack rolls are invalid');
     if (
       token.hitDamage !== undefined &&
       (!Array.isArray(token.hitDamage) ||

@@ -54,6 +54,21 @@ function bladeVertices(weapon) {
   ];
 }
 
+function angularTravel(samples, part, direction) {
+  let forward = 0;
+  let reverse = 0;
+  for (let index = 1; index < samples.length; index++) {
+    const before = samples[index - 1][part];
+    const after = samples[index][part];
+    if (before === undefined || after === undefined) continue;
+    const delta = after - before;
+    const arc = Math.atan2(Math.sin(delta), Math.cos(delta)) * (direction ?? 1);
+    forward += Math.max(0, arc);
+    reverse += Math.max(0, -arc);
+  }
+  return { net: forward - reverse, distance: forward + reverse, reverse };
+}
+
 function measureBodyContact(points, body, attackerPosition) {
   const triangle = new three.Triangle();
   const closest = new three.Vector3();
@@ -105,30 +120,16 @@ function measureBodyContact(points, body, attackerPosition) {
   };
 }
 
-async function pair(type, weaponStyle, defenderType = 'mannequin') {
+async function pair(type, weaponStyle, defenderType = 'mannequin', ownedBySuite = false) {
   const f = await createHumanoidFixture({
     type,
     height: 0,
     animationKeys: ['idle', 'combatBladeRegularA', 'combatBladeRegularB', 'combatBladeRegularC'],
   });
-  fixtures.push(f);
+  if (!ownedBySuite) fixtures.push(f);
   f.token.publicWeaponVisual = weaponStyle;
   await f.adapter.refreshTokenWeapon(f.token);
-  const target = {
-    id: 'contact-target',
-    type: defenderType,
-    gridX: f.token.gridX + 1,
-    gridY: f.token.gridY,
-    facingAngle: Math.PI,
-    world: { ...f.token.world, x: f.token.world.x + 1 },
-  };
-  f.gm.placedTokens.push(target);
-  const config = TOKEN_3D_MODELS[defenderType];
-  await f.adapter._create3DToken(target, f.gm.threeSceneManager.scene, {
-    ...config,
-    animations: { idle: config.animations.idle, actionHit: config.animations.actionHit },
-  });
-  const targetData = f.adapter._tokenAnimationData.get(target);
+  const { target, targetData } = await addDefender(f, 1, defenderType);
   for (let frame = 0; frame < 30; frame++) {
     stepHumanoid(f);
     f.adapter._neutralizeRootMotion(target);
@@ -136,6 +137,24 @@ async function pair(type, weaponStyle, defenderType = 'mannequin') {
   }
   targetData.actions.idle.paused = true;
   return { ...f, target, targetData };
+}
+
+async function addDefender(f, direction, type = 'mannequin') {
+  const target = {
+    id: direction === 1 ? 'contact-target' : 'opposite-target',
+    type,
+    gridX: f.token.gridX + direction,
+    gridY: f.token.gridY,
+    facingAngle: direction === 1 ? Math.PI : 0,
+    world: { ...f.token.world, x: f.token.world.x + direction },
+  };
+  f.gm.placedTokens.push(target);
+  const config = TOKEN_3D_MODELS[type];
+  await f.adapter._create3DToken(target, f.gm.threeSceneManager.scene, {
+    ...config,
+    animations: { idle: config.animations.idle, actionHit: config.animations.actionHit },
+  });
+  return { target, targetData: f.adapter._tokenAnimationData.get(target) };
 }
 
 async function reviewPair(oppositeSide, targetStance = 'unarmed') {
@@ -752,6 +771,562 @@ test('the Greatsword B-C-B miss queue links defenses without a full reset after 
   expect(f.target.world).toEqual(targetWorld);
 }, 120000);
 
+const targetSequences = Array.from({ length: 4 }, (_, index) => index + 2).flatMap((count) =>
+  Array.from(
+    { length: count - 1 },
+    (_, index) => 'A'.repeat(index + 1) + 'B'.repeat(count - index - 1)
+  )
+);
+const lightCuts = ['a', 'b', 'c', 'a', 'b'].map((cut) => `combat-blade-light-${cut}`);
+const heavyCuts = ['c', 'a', 'b', 'c', 'a'].map((cut) => `combat-blade-heavy-${cut}`);
+const regularCuts = ['a', 'b', 'a', 'b', 'a'].map((cut) => `combat-blade-cycle-${cut}`);
+const shortCuts = Array(5).fill('combat-blade-cycle-a');
+const kicks = Array(5).fill('combat-unarmed-kick');
+const closeStrikes = kicks.map((kick, index) => (index % 2 ? 'combat-unarmed-hook' : kick));
+const oppositeReviews = {
+  'light sword:ABB': [
+    ['combat-blade-c', 'hit'],
+    ['combat-blade-cycle-a', 'upper'],
+    ['combat-blade-c', 'upper'],
+  ],
+  'light sword:AAB': [
+    ['combat-blade-c', 'hit'],
+    ['combat-blade-light-b', 'hit'],
+    ['combat-blade-cycle-b', 'upper'],
+  ],
+  'light sword:AABB': [
+    ['combat-blade-light-c', 'hit'],
+    ['combat-blade-c', 'hit'],
+    ['combat-blade-b', 'low'],
+    ['combat-blade-light-c', 'upper'],
+  ],
+  'light sword:ABBB': [
+    ['combat-blade-light-a', 'hit'],
+    ['combat-blade-c', 'upper'],
+    ['combat-blade-cycle-b', 'hit'],
+    ['combat-blade-c', 'upper'],
+  ],
+  'greatsword:AAB': [heavyCuts[0], heavyCuts[1], heavyCuts[0]].map((cut) => [cut, 'hit']),
+  'greatsword:ABB': [
+    [heavyCuts[0], 'hit'],
+    [heavyCuts[1], 'whiff'],
+    [heavyCuts[2], 'upper'],
+  ],
+  'unarmed:AABB': [
+    [closeStrikes[1], 'hit'],
+    [kicks[0], 'hit'],
+    [closeStrikes[1], 'upper'],
+    [kicks[0], 'low'],
+  ],
+};
+
+describe.each([
+  ['light sword', 'knight', 'sword', 'melee', lightCuts],
+  ['regular sword', 'knight', 'sword', 'melee', regularCuts],
+  ['sword and shield', 'knight', 'sword', 'shield', lightCuts],
+  ['battleaxe', 'knight', 'axe', 'melee', regularCuts],
+  ['dagger', 'female-archer', 'dagger', 'melee', shortCuts],
+  ['handaxe', 'knight', 'handaxe', 'melee', shortCuts],
+  ['war pick', 'mutant', 'pick', 'melee', shortCuts],
+  ['greatsword', 'female-archer', 'greatsword', 'heavy', heavyCuts],
+  ['greataxe', 'mutant', 'greataxe', 'heavy', heavyCuts],
+  ['heavy battleaxe', 'knight', 'axe', 'melee', heavyCuts],
+  ['unarmed', 'knight', null, 'unarmed', closeStrikes],
+  ['armed kicks', 'mutant', 'sword', 'melee', kicks],
+])('one-switch %s', (name, type, equipped, stance, strikes) => {
+  let f;
+  let first;
+  let second;
+  afterAll(() => {
+    if (f) f.adapter.disposeMovementRange();
+  });
+  const weapon = strikes[0].startsWith('combat-unarmed') ? null : equipped;
+  const cases = targetSequences.map((pattern, index) => ({ pattern, index, detail: '' }));
+  if (name === 'light sword')
+    cases.push(
+      {
+        pattern: 'ABB',
+        index: 1,
+        detail: ' after a hit on B',
+        outcomes: [
+          ['combat-blade-light-b', 'hit'],
+          ['combat-blade-b', 'hit'],
+          ['combat-blade-light-a', 'upper'],
+        ],
+      },
+      {
+        pattern: 'ABB',
+        index: 1,
+        detail: ' with hits on both targets',
+        outcomes: lightCuts.slice(0, 3).map((cut) => [cut, 'hit']),
+      }
+    );
+  test.each(cases)(
+    'plays $pattern with one checked response per strike$detail',
+    async ({ pattern, index, detail, outcomes }) => {
+      const review = outcomes ?? oppositeReviews[`${name}:${pattern}`];
+      const measuredReview = name === 'light sword' && pattern === 'AAB';
+      const directionReview = name === 'light sword' && ['AAB', 'ABB'].includes(pattern);
+      const followThroughReview = directionReview && pattern === 'ABB';
+      const lightPivotReview =
+        name === 'light sword' && ['AAB', 'ABB', 'AABB', 'AAAAB'].includes(pattern);
+      if (!f) {
+        f = await pair(type, equipped, 'mannequin', true);
+        second = f.target;
+        ({ target: first } = await addDefender(f, -1));
+        f.token.publicCombatStance = stance;
+        first.publicCombatStance = second.publicCombatStance = 'unarmed';
+        await f.adapter.syncCombatStances();
+      }
+      for (const token of f.gm.placedTokens) {
+        f.adapter._cancelCombatContact(token);
+        f.adapter._setAnimation(token, 'idle', { immediate: true, force: true });
+      }
+      const opposite = !!review || index === 0 || index >= 7;
+      const origin = f.token.world;
+      first.gridX = f.token.gridX - (opposite ? 1 : 0);
+      first.gridY = f.token.gridY + (opposite ? 0 : index % 2 ? 1 : -1);
+      first.world = { ...origin, x: first.gridX + 0.5, z: first.gridY + 0.5 };
+      first.facingAngle = opposite ? 0 : index % 2 ? -Math.PI / 2 : Math.PI / 2;
+      f.adapter._positionMesh(first.__threeMesh, first);
+      f.adapter.updateTokenOrientation(first, { record: false });
+      f.token.facingAngle = measuredReview ? 0 : opposite ? Math.PI : -first.facingAngle;
+      f.adapter.updateTokenOrientation(f.token, { record: false });
+      for (let frame = 0; frame < 40; frame++) stepHumanoid(f, 1 / 60);
+      const start = f.mesh.position.clone();
+      const yaw = f.mesh.rotation.y;
+      const firstYaw =
+        f.mesh.userData.__ttBaseYaw -
+        Math.atan2(first.world.z - origin.z, first.world.x - origin.x);
+      const finalHeading = Math.atan2(second.world.z - origin.z, second.world.x - origin.x);
+      const finalYaw = f.mesh.userData.__ttBaseYaw - finalHeading;
+      const placement = {
+        mapId: 'map-main',
+        gridX: f.token.gridX,
+        gridY: f.token.gridY,
+        facingAngle: f.token.facingAngle,
+        pose: { kind: 'ground', world: { ...f.token.world } },
+      };
+      const mixed = [
+        'light sword:AAAAB',
+        'greatsword:AB',
+        'greatsword:AAABB',
+        'greataxe:AB',
+        'battleaxe:AABBB',
+        'unarmed:AABBB',
+        'armed kicks:AAABB',
+        'dagger:ABB',
+        'handaxe:AAB',
+        'war pick:AB',
+      ].includes(`${name}:${pattern}`);
+      const batch = `switch-${pattern}${detail.replaceAll(' ', '-')}`;
+      const entries = strikes.slice(0, pattern.length).map((strikeId, index) => {
+        const [actionId, reviewResult] = review?.[index] ?? [strikeId];
+        const { animation, strike } = getManualAction(actionId);
+        const target = pattern[index] === 'A' ? first : second;
+        const hit = review ? reviewResult === 'hit' : target === first || !mixed;
+        const result = hit ? 'hit' : 'miss';
+        const pin = {
+          targetId: target.id,
+          origin: { ...target.world },
+          facingAngle: target.facingAngle,
+          mapId: 'map-main',
+          result,
+          ...(weapon ? { weapon } : { limb: strike.limb }),
+        };
+        return {
+          kind: 'emote',
+          tokenId: f.token.id,
+          commandId: `${batch}-${index}`,
+          actionId,
+          animationKey: animation.key,
+          attackSeries: true,
+          combo: { batch, index, size: pattern.length },
+          placement,
+          resolution: { targetId: target.id, result },
+          ...(hit
+            ? { contact: pin }
+            : {
+                defence: {
+                  ...pin,
+                  actionId: strike.defence,
+                  profile: reviewResult ?? strike.evasion,
+                },
+              }),
+        };
+      });
+      const impacts = new Map();
+      const recoil = new Map();
+      let pivotFootGap = Infinity;
+      let previousPivotHeading;
+      let pivotArc = 0;
+      const turnSamples = [];
+      const pivotFeet = [];
+      const bladeSamples = [];
+      const turnBlade = [];
+      const outgoing = [];
+      const measuredTurn = [
+        'light sword:AB',
+        'regular sword:AB',
+        'sword and shield:AB',
+        'battleaxe:AB',
+        'dagger:AB',
+        'handaxe:AB',
+        'war pick:ABB',
+        'greatsword:ABB',
+        'greatsword:AAB',
+        'greataxe:ABB',
+        'heavy battleaxe:AAB',
+        'unarmed:AB',
+        'armed kicks:AAB',
+      ].includes(`${name}:${pattern}`);
+      const switchSamples = [];
+      const switchEdge =
+        measuredTurn && weapon ? bladeVertices(f.mesh.getObjectByName('EquippedWeapon')) : null;
+      let playback;
+      let openingYaw;
+      const completed = playAttackVisuals(f.gm, entries, (entry, flow) => {
+        openingYaw ??= f.mesh.rotation.y;
+        return f.adapter.playApprovedVisual(f.token, entry, flow);
+      }).then(
+        (results) => (playback = { results }),
+        (error) => (playback = { error })
+      );
+      const deadline = Date.now() + 170000;
+      while (!playback && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const plan = f.adapter._combatContacts?.get(f.token);
+        if (plan?.playing || impacts.size) stepHumanoid(f, 1 / 60);
+        if (measuredTurn && plan?.playing && plan.combo?.turnFrom) {
+          const manual = f.adapter._getManualAnimationState(f.token);
+          const elapsed = f.data.actions[plan.key].time - plan.impactTime;
+          if (manual?.combatPlacement === plan && elapsed <= 1e-6) {
+            const bone = (name) => f.mesh.getObjectByName(`mixamorig${name}`);
+            const point = (name) => bone(name).getWorldPosition(new three.Vector3());
+            const heading = (vec) => Math.atan2(vec.x, vec.z);
+            const facing = (name) =>
+              heading(
+                new three.Vector3(0, 0, 1).applyQuaternion(
+                  bone(name).getWorldQuaternion(new three.Quaternion())
+                )
+              );
+            const cutting = switchEdge
+              ?.reduce(
+                (sum, { mesh, local }) => sum.add(mesh.localToWorld(local.clone())),
+                new three.Vector3()
+              )
+              .divideScalar(switchEdge.length)
+              .sub(point('Hips'))
+              .setY(0);
+            switchSamples.push({
+              prep: !!manual.preparation,
+              hip: facing('Hips'),
+              chest: facing('Spine2'),
+              feet: heading(point('RightToeBase').sub(point('LeftToeBase'))),
+              strike: cutting && cutting.length() >= 0.1 ? heading(cutting) : undefined,
+            });
+          }
+        }
+        if (followThroughReview && plan?.playing && plan.target === first && plan.impacted) {
+          const chest = f.mesh.getObjectByName('mixamorigSpine2');
+          const forward = new three.Vector3(0, 0, 1).applyQuaternion(
+            chest.getWorldQuaternion(new three.Quaternion())
+          );
+          outgoing.push({
+            yaw: Math.atan2(forward.x, forward.z),
+            time: f.data.actions[plan.key].time - plan.impactTime,
+          });
+        }
+        if (measuredReview && plan?.playing && plan.hitResponse) {
+          const head = plan.targetMesh.getObjectByName('mixamorigHead');
+          const position = head.getWorldPosition(new three.Vector3());
+          const feet = ['LeftToeBase', 'RightToeBase'].map((joint) =>
+            plan.targetMesh
+              .getObjectByName(`mixamorig${joint}`)
+              .getWorldPosition(new three.Vector3())
+          );
+          const elapsed = f.data.actions[plan.key].time - plan.impactTime;
+          if (!recoil.has(plan))
+            recoil.set(plan, { start: position.clone(), feet, first: undefined, peak: 0 });
+          const motion = recoil.get(plan);
+          const distance = position.distanceTo(motion.start);
+          if (elapsed <= 1e-6) expect(distance).toBeLessThan(1e-6);
+          if (plan.responseShown) {
+            motion.first ??= { distance, elapsed };
+            motion.peak = Math.max(motion.peak, distance);
+            expect(
+              Math.max(...feet.map((foot, index) => foot.distanceTo(motion.feet[index])))
+            ).toBeLessThan(1e-5);
+          }
+        }
+        if (
+          (review || lightPivotReview) &&
+          plan?.playing &&
+          plan.combo?.turnFrom &&
+          !plan.impacted
+        ) {
+          const position = (side) =>
+            f.mesh.getObjectByName(`mixamorig${side}ToeBase`).getWorldPosition(new three.Vector3());
+          const left = position('Left');
+          const right = position('Right');
+          pivotFootGap = Math.min(pivotFootGap, Math.hypot(right.x - left.x, right.z - left.z));
+          const spine = f.mesh.getObjectByName('mixamorigSpine');
+          const forward = new three.Vector3(0, 0, 1).applyQuaternion(
+            spine.getWorldQuaternion(new three.Quaternion())
+          );
+          const heading = Math.atan2(forward.x, forward.z);
+          if (previousPivotHeading !== undefined) {
+            const delta = heading - previousPivotHeading;
+            pivotArc += Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta)));
+          }
+          previousPivotHeading = heading;
+          const preparing = f.adapter._getManualAnimationState(f.token)?.preparation;
+          if (lightPivotReview && preparing) {
+            pivotFeet.push(
+              ['Left', 'Right'].map((side) => {
+                const [thigh, knee, foot, toe] = ['UpLeg', 'Leg', 'Foot', 'ToeBase'].map((part) =>
+                  f.mesh
+                    .getObjectByName(`mixamorig${side}${part}`)
+                    .getWorldPosition(new three.Vector3())
+                );
+                const bend = knee
+                  .sub(thigh)
+                  .projectOnPlane(foot.clone().sub(thigh).normalize())
+                  .setY(0)
+                  .normalize();
+                const forward = toe.clone().sub(foot).setY(0).normalize();
+                return { toe, kneeAlignment: bend.dot(forward) };
+              })
+            );
+          }
+          if (directionReview && preparing) {
+            const yaw = (joint) => {
+              const bone = f.mesh.getObjectByName(`mixamorig${joint}`);
+              const forward = new three.Vector3(0, 0, 1).applyQuaternion(
+                bone.getWorldQuaternion(new three.Quaternion())
+              );
+              return Math.atan2(forward.x, forward.z);
+            };
+            turnSamples.push([
+              yaw('Hips'),
+              yaw('Spine2'),
+              Math.atan2(right.x - left.x, right.z - left.z),
+            ]);
+          }
+        }
+        if (directionReview && plan?.playing && plan.combo?.turnFrom) {
+          const time = f.data.actions[plan.key].time - plan.impactTime;
+          const preparing =
+            followThroughReview && f.adapter._getManualAnimationState(f.token)?.preparation;
+          if (preparing || Math.abs(time) <= 0.047) {
+            const points = bladeVertices(f.mesh.getObjectByName('EquippedWeapon'));
+            const edge = points.reduce(
+              (sum, { mesh, local }) => sum.add(mesh.localToWorld(local.clone())),
+              new three.Vector3()
+            );
+            const hips = f.mesh.getObjectByName('mixamorigHips');
+            const center = new three.Vector3();
+            hips.getWorldPosition(center);
+            edge.divideScalar(points.length).sub(center);
+            const heading = Math.atan2(edge.x, edge.z);
+            if (followThroughReview && (preparing || time <= 1e-6)) turnBlade.push(heading);
+            if (!preparing) bladeSamples.push(heading);
+          }
+        }
+        if (plan?.impacted && !impacts.has(plan)) {
+          const toward = plan.hitPoint.clone().sub(f.mesh.getWorldPosition(new three.Vector3()));
+          toward.y = 0;
+          toward.normalize();
+          const points = weapon
+            ? bladeVertices(f.mesh.getObjectByName('EquippedWeapon')).map(({ mesh, local }) =>
+                mesh.localToWorld(local)
+              )
+            : strikingSkin(f.mesh, plan.contact.limb)
+                .map(({ mesh, index }) =>
+                  mesh.getVertexPosition(index, new three.Vector3()).applyMatrix4(mesh.matrixWorld)
+                )
+                .sort((a, b) => b.dot(toward) - a.dot(toward))
+                .slice(0, 24);
+          impacts.set(plan, measureBodyContact(points, plan.targetMesh).gap);
+        }
+      }
+      if (!playback) {
+        const dst = f.adapter._combatContacts?.get(f.token);
+        const manual = f.adapter._getManualAnimationState(f.token);
+        throw new Error(
+          `Playback did not settle after ${impacts.size}/${entries.length} impacts ` +
+            `(${f.data.current}, ${dst?.key}, ${dst?.playing}, ${manual?.key}, ` +
+            `${f.adapter._tokenAnimationData.get(second).current})`
+        );
+      }
+      await completed;
+      if (playback.error) throw playback.error;
+      expect(playback.results).toEqual(entries.map(() => ({ completed: true })));
+      const beats = [...impacts.keys()];
+      if (measuredTurn) {
+        expect(beats[pattern.indexOf('B')].combo?.turnFrom).toBe(true);
+        expect(switchSamples.length).toBeGreaterThan(8);
+        const hips = angularTravel(switchSamples, 'hip');
+        const chest = angularTravel(switchSamples, 'chest');
+        expect(hips.distance).toBeLessThan((11 * Math.PI) / 9);
+        expect(chest.distance).toBeLessThan((49 * Math.PI) / 36);
+        expect(
+          Math.max(hips.distance - Math.abs(hips.net), chest.distance - Math.abs(chest.net))
+        ).toBeLessThan((11 * Math.PI) / 18);
+        const direction = Math.sign(hips.net + chest.net);
+        if (switchEdge && Math.abs(hips.net + chest.net) > Math.PI / 5) {
+          const blade = angularTravel(switchSamples, 'strike', direction);
+          expect(blade.net).toBeGreaterThan(-Math.PI / 6);
+          expect(blade.reverse).toBeLessThan((5 * Math.PI) / 9);
+        }
+        const preparing = switchSamples.filter(({ prep }) => prep);
+        const body = angularTravel(preparing, 'hip').net + angularTravel(preparing, 'chest').net;
+        const feet = angularTravel(preparing, 'feet').net;
+        if (Math.abs(body) > Math.PI / 3 && Math.abs(feet) > Math.PI / 4)
+          expect(Math.sign(feet)).toBe(Math.sign(body));
+      }
+      expect(beats.map((plan) => [plan.target.id, plan.contact.result])).toEqual(
+        entries.map(({ resolution }) => [resolution.targetId, resolution.result])
+      );
+      for (const [plan, gap] of impacts) {
+        if (plan.contact.result === 'hit') {
+          expect(gap).toBeLessThan(0.02);
+          expect(plan.responseShown || plan.reaction).toBeTruthy();
+        } else {
+          expect(gap).toBeGreaterThan(0.02);
+          expect(plan.defence.kind).toMatch(/^(hop|sway)/);
+          expect(plan.hitResponse || plan.reaction).toBeUndefined();
+        }
+        expect(plan.target.world).toEqual(plan.committedContact.origin);
+        expect(plan.target.facingAngle).toBe(plan.committedContact.facingAngle);
+      }
+      if (
+        review ||
+        [
+          'greatsword:AB',
+          'greatsword:AAABB',
+          'light sword:AAAAB',
+          'unarmed:AABBB',
+          'battleaxe:AABBB',
+          'armed kicks:AAABB',
+        ].includes(`${name}:${pattern}`)
+      ) {
+        expect(beats.map((plan) => plan.combo?.keepReach)).toEqual(
+          entries.map((_, index) => index < entries.length - 1)
+        );
+      }
+      if (review) {
+        expect(beats.some((plan) => plan.combo?.turnFrom)).toBe(true);
+        expect(pivotArc).toBeLessThan(Math.PI * 2);
+        if (name === 'unarmed') expect(pivotFootGap).toBeGreaterThan(0.075);
+      }
+      if (lightPivotReview) {
+        expect(pivotFeet.length).toBeGreaterThan(8);
+        const [support, swing] = [0, 1]
+          .map((index) => {
+            const start = pivotFeet[0][index].toe;
+            const samples = pivotFeet.map((feet) => feet[index]);
+            return {
+              drift: Math.max(
+                ...samples.map(({ toe }) => Math.hypot(toe.x - start.x, toe.z - start.z))
+              ),
+              lifted: samples.map(({ toe }) => toe.y - start.y > 0.024),
+              knee: Math.min(...samples.map(({ kneeAlignment }) => kneeAlignment)),
+            };
+          })
+          .sort((a, b) => a.drift - b.drift);
+        expect(support.drift).toBeLessThan(0.004);
+        expect(support.lifted).not.toContain(true);
+        expect(support.knee).toBeGreaterThan(0.2);
+        expect(swing.knee).toBeGreaterThan(0.2);
+        expect(swing.drift).toBeGreaterThan(0.09);
+        expect(
+          swing.lifted.filter((inAir, index) => inAir && !swing.lifted[index - 1])
+        ).toHaveLength(1);
+        expect(pivotFootGap).toBeGreaterThan(0.075);
+      }
+      if (directionReview) {
+        expect(turnSamples.length).toBeGreaterThan(8);
+        const [hips, chest, feet] = [0, 1, 2].map((joint) =>
+          turnSamples.slice(1).reduce((arc, sample, index) => {
+            const delta = sample[joint] - turnSamples[index][joint];
+            return arc + Math.atan2(Math.sin(delta), Math.cos(delta));
+          }, 0)
+        );
+        // With the targets on opposite sides, both handoffs should turn like the reviewed AAB.
+        expect(hips).toBeLessThan(-Math.PI / 6);
+        expect(hips).toBeGreaterThan(-Math.PI);
+        expect(Math.sign(chest)).toBe(Math.sign(hips));
+        expect(Math.abs(chest - hips)).toBeLessThan(Math.PI / 3);
+        const swing = bladeSamples.slice(1).reduce((arc, sample, index) => {
+          const delta = sample - bladeSamples[index];
+          return arc + Math.atan2(Math.sin(delta), Math.cos(delta));
+        }, 0);
+        expect(bladeSamples.length).toBeGreaterThan(2);
+        expect(Math.sign(swing)).toBe(Math.sign(hips));
+        if (pattern === 'ABB') expect(Math.sign(feet)).toBe(Math.sign(hips));
+        if (followThroughReview) {
+          expect(turnBlade.length).toBeGreaterThan(turnSamples.length);
+          const bladeSteps = turnBlade.slice(1).map((heading, index) => {
+            const delta = heading - turnBlade[index];
+            return Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.sign(hips);
+          });
+          expect(bladeSteps.reduce((sum, arc) => sum + arc, 0)).toBeGreaterThan(Math.PI / 9);
+          expect(bladeSteps.reduce((sum, arc) => sum + Math.max(0, -arc), 0)).toBeLessThan(
+            Math.PI / 8
+          );
+          const outgoingSteps = outgoing.slice(1).map(({ yaw, time }, index) => {
+            const delta = yaw - outgoing[index].yaw;
+            return { time, turn: Math.atan2(Math.sin(delta), Math.cos(delta)) };
+          });
+          const direction = Math.sign(
+            outgoingSteps
+              .filter(({ time }) => time <= 0.1)
+              .reduce((angle, { turn }) => angle + turn, 0)
+          );
+          expect(direction).toBe(Math.sign(hips));
+          const rewind = outgoingSteps.reduce(
+            (angle, { turn }) => angle + Math.max(0, -turn * direction),
+            0
+          );
+          expect(rewind).toBeLessThan(Math.PI / 5);
+        }
+      }
+      if (measuredReview) {
+        expect(Math.cos(openingYaw - firstYaw)).toBeCloseTo(1, 6);
+        expect(beats[0].key).toBe('combatLightComboCut0');
+        expect(beats[1].key).toMatch(/^combatLightComboCut1(?:Gather)?$/);
+        expect(beats[1].prepareDuration).toBe(0);
+        expect([...recoil.values()]).toHaveLength(2);
+        for (const motion of recoil.values()) {
+          expect(motion.first.elapsed).toBeLessThan(0.034);
+          expect(motion.first.distance).toBeGreaterThan(0.07);
+          expect(motion.peak).toBeGreaterThan(0.09);
+        }
+      }
+      if (name === 'unarmed' && pattern === 'AABBB') {
+        expect(beats.slice(0, 3).map((plan) => f.data.actions[plan.key].getClip().name)).toEqual([
+          'Melee_Combo',
+          'Melee_Combo',
+          'Melee_Combo',
+        ]);
+      }
+      expect(f.token.world).toEqual(placement.pose.world);
+      expect(f.token.facingAngle).toBe(placement.facingAngle);
+      expect(f.mesh.position.distanceTo(start)).toBeLessThan(1e-6);
+      expect(Math.cos(f.mesh.rotation.y - finalYaw)).toBeCloseTo(1, 6);
+      if (measuredReview) {
+        f.adapter.previewCombatFacing(f.token, first);
+        f.adapter.previewCombatFacing(f.token);
+        expect(Math.cos(f.mesh.rotation.y - finalYaw)).toBeCloseTo(1, 6);
+        f.adapter.updateTokenOrientation(f.token, { record: false });
+        expect(Math.cos(f.mesh.rotation.y - yaw)).toBeCloseTo(1, 6);
+      }
+    },
+    180000
+  );
+});
+
 test.each([
   {
     name: 'repeated committed kicks retain the checked kick-to-kick',
@@ -820,6 +1395,38 @@ test.each([
     const started = [];
     const impacted = new Map();
     const beatTimes = [];
+    const followThrough = new Map();
+    const kneeSupport = [];
+    const supportToe = f.mesh.getObjectByName('mixamorigLeftToeBase');
+    const targetBone = (joint) => f.target.__threeMesh.getObjectByName(`mixamorig${joint}`);
+    const recoilJoints = [
+      'Head',
+      'Spine2',
+      'Hips',
+      'LeftToeBase',
+      'RightToeBase',
+      'LeftHand',
+      'RightHand',
+    ].map(targetBone);
+    const targetPose = () =>
+      recoilJoints.map((joint) => joint.getWorldPosition(new three.Vector3()));
+    const leftShoulder = targetBone('LeftArm');
+    const rightShoulder = targetBone('RightArm');
+    const guardSpan = (pose) => {
+      const [left, right] = pose.slice(-2);
+      const across = leftShoulder
+        .getWorldPosition(new three.Vector3())
+        .sub(rightShoulder.getWorldPosition(new three.Vector3()))
+        .normalize();
+      return left.clone().sub(right).dot(across);
+    };
+    const targetAtRest = targetPose();
+    const away = new three.Vector3(
+      f.target.world.x - f.token.world.x,
+      0,
+      f.target.world.z - f.token.world.z
+    ).normalize();
+    const recoil = new Map();
     let time = 0;
     let done = false;
     const play = (entry, flow) => {
@@ -833,9 +1440,69 @@ test.each([
       await new Promise((resolve) => setTimeout(resolve, 0));
       const plan = f.adapter._combatContacts?.get(f.token);
       if (!plan?.playing) continue;
+      if (plan.hitResponse && !recoil.has(plan)) {
+        const neutral = targetPose();
+        recoil.set(plan, {
+          neutral,
+          guard: guardSpan(neutral),
+          peakHead: 0,
+          peakChest: 0,
+          headDown: 0,
+          headAway: 0,
+          load: 0,
+          drift: 0,
+        });
+      }
+      const before = f.mesh.position.clone();
+      const passedImpact = plan.impacted;
       const delta = [1 / 60, 1 / 25, 0.095][frame++ % 3];
       stepHumanoid(f, delta);
       time += delta;
+      const reaction = recoil.get(plan);
+      if (reaction && plan.playing) {
+        const current = targetPose();
+        if (!passedImpact) {
+          current.forEach((joint, index) =>
+            expect(joint.distanceTo(reaction.neutral[index])).toBeLessThan(1e-6)
+          );
+        } else {
+          reaction.peakHead = Math.max(
+            reaction.peakHead,
+            current[0].distanceTo(reaction.neutral[0])
+          );
+          reaction.peakChest = Math.max(
+            reaction.peakChest,
+            current[1].distanceTo(reaction.neutral[1])
+          );
+          reaction.load = Math.max(reaction.load, reaction.neutral[2].y - current[2].y);
+          const headTravel = current[0].clone().sub(reaction.neutral[0]);
+          reaction.headDown = Math.max(reaction.headDown, -headTravel.y);
+          reaction.headAway = Math.max(reaction.headAway, headTravel.dot(away));
+          reaction.drift = Math.max(
+            reaction.drift,
+            ...current
+              .slice(3, 5)
+              .map((foot, index) => foot.distanceTo(reaction.neutral[index + 3]))
+          );
+          if (plan.responseShown && reaction.visible === undefined) {
+            reaction.visible = current[0].distanceTo(reaction.neutral[0]);
+            reaction.onset = f.data.actions[plan.key].time - plan.impactTime;
+            reaction.guardOpening = guardSpan(current) - reaction.guard;
+          }
+        }
+      }
+      if (passedImpact && plan.playing) {
+        const travel = before.distanceTo(f.mesh.position);
+        followThrough.set(plan, (followThrough.get(plan) ?? 0) + travel);
+      }
+      if (
+        plan.contact.limb === 'right-knee' &&
+        plan.playing &&
+        f.data.actions[plan.key].time >= 8 / 30 &&
+        f.data.actions[plan.key].time <= plan.impactTime + 1e-6
+      ) {
+        kneeSupport.push(supportToe.getWorldPosition(new three.Vector3()));
+      }
       if (plan?.impacted && !impacted.has(plan)) {
         const direction = f.target.__threeMesh
           .getWorldPosition(new three.Vector3())
@@ -864,6 +1531,16 @@ test.each([
         'Melee_Combo',
         'Melee_Combo',
       ]);
+      expect(followThrough.get(started[0]) ?? 0).toBeGreaterThan(0.11);
+      expect(followThrough.get(started[2]) ?? 0).toBeGreaterThan(0.035);
+      expect(kneeSupport.length).toBeGreaterThan(3);
+      expect(
+        Math.max(
+          ...kneeSupport.map((foot) =>
+            Math.hypot(foot.x - kneeSupport[0].x, foot.z - kneeSupport[0].z)
+          )
+        )
+      ).toBeLessThan(0.025);
       expect(beatTimes[4] - beatTimes[3]).toBeLessThan(1.18);
     }
     expect([...impacted.keys()]).toEqual(started);
@@ -871,6 +1548,18 @@ test.each([
       if (plan.contact.result === 'hit') {
         expect(gap).toBeLessThan(0.02);
         expect(plan.responseShown).toBe(true);
+        const reaction = recoil.get(plan);
+        expect(reaction.peakHead).toBeGreaterThan(0.12);
+        expect(reaction.visible).toBeGreaterThan(0.1);
+        expect(reaction.onset).toBeLessThan(0.034);
+        expect(reaction.guardOpening).toBeGreaterThan(0.09);
+        expect(reaction.peakChest).toBeGreaterThan(0.045);
+        expect(reaction.load).toBeGreaterThan(0.02);
+        expect(reaction.drift).toBeLessThan(0.005);
+        if (plan.contact.limb === 'right-knee') {
+          expect(reaction.headDown).toBeGreaterThan(0.12);
+          expect(reaction.headAway).toBeLessThan(0.075);
+        }
       } else {
         expect(gap).toBeGreaterThan(0.02);
         expect(plan.defence.kind).toMatch(/^(hop|sway)/);
@@ -879,6 +1568,17 @@ test.each([
     }
     expect(f.token.world).toEqual(placement.pose.world);
     expect(f.target.world).toEqual((entries[0].contact ?? entries[0].defence).origin);
+    expect(
+      f.mesh
+        .getWorldPosition(new three.Vector3())
+        .distanceTo(
+          new three.Vector3(placement.pose.world.x, placement.pose.world.y, placement.pose.world.z)
+        )
+    ).toBeLessThan(1e-6);
+    expect(f.token.facingAngle).toBe(placement.facingAngle);
+    targetPose().forEach((point, index) =>
+      expect(point.distanceTo(targetAtRest[index])).toBeLessThan(0.005)
+    );
   },
   60000
 );
@@ -1299,6 +1999,86 @@ test.each(
   }
 );
 
+test.each([false, true])(
+  'a committed touch spell makes measured skin contact (side: %s)',
+  async (side) => {
+    const f = await pair('knight', null);
+    f.gm.getTerrainHeight = () => 0;
+    if (side) {
+      f.target.gridX = f.token.gridX;
+      f.target.gridY = f.token.gridY + 1;
+      f.target.world = { ...f.token.world, z: f.token.world.z + 1 };
+      f.target.facingAngle = -Math.PI / 2;
+      f.adapter._positionMesh(f.target.__threeMesh, f.target);
+      f.adapter.updateTokenOrientation(f.target, { record: false });
+    }
+    const before = { attacker: { ...f.token.world }, target: { ...f.target.world } };
+    const contact = {
+      targetId: f.target.id,
+      result: 'hit',
+      origin: before.target,
+      mapId: 'map-main',
+      facingAngle: f.target.facingAngle,
+      limb: 'right-hand',
+    };
+    const options = {
+      approved: true,
+      animationKey: 'combatCastTouch',
+      contact,
+      resolution: { targetId: f.target.id, result: 'hit' },
+      waitForFinish: true,
+    };
+    for (let cast = 0; cast < (side ? 1 : 2); cast++) {
+      const playing = f.adapter.playTokenAction(f.token, 'combat-cast-touch', options);
+      let completed;
+      const completion = playing.then((result) => (completed = result));
+      const points = strikingSkin(f.mesh, 'left-hand');
+      let gap = Infinity;
+      let reacting = false;
+      let reactions = 0;
+      for (let frame = 0; frame < 240 && completed === undefined; frame++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const plan = f.adapter._combatContacts?.get(f.token);
+        stepHumanoid(f, 1 / 47);
+        f.adapter._neutralizeRootMotion(f.target);
+        f.target.__threeMesh.updateMatrixWorld(true);
+        const hit = f.targetData.current?.startsWith('combatHitReaction');
+        if (hit && !reacting) {
+          reactions++;
+          expect(plan.committedContact).toEqual(contact);
+          const toward = f.target.__threeMesh.position.clone().sub(f.mesh.position).normalize();
+          gap = measureBodyContact(
+            points
+              .map(({ mesh, index }) =>
+                mesh.getVertexPosition(index, new three.Vector3()).applyMatrix4(mesh.matrixWorld)
+              )
+              .sort((a, b) => b.dot(toward) - a.dot(toward))
+              .slice(0, 24),
+            f.target.__threeMesh
+          ).gap;
+        }
+        reacting = hit;
+      }
+      expect(completed).toBe(true);
+      await completion;
+      expect(gap).toBeLessThan(0.015);
+      expect(reactions).toBe(1);
+      expect(
+        Object.entries(f.targetData.actions).some(
+          ([key, action]) =>
+            key.startsWith('combatHitReaction') && action.getEffectiveWeight() > 1e-6
+        )
+      ).toBe(false);
+    }
+    expect(f.adapter._combatContacts.has(f.token)).toBe(false);
+    expect(f.data.current).toBe('idle');
+    expect(f.token.world).toEqual(before.attacker);
+    expect(f.target.world).toEqual(before.target);
+    expect(f.token.facingAngle).toBe(0);
+    expect(f.target.facingAngle).toBe(contact.facingAngle);
+  }
+);
+
 test.each([
   ['knight', 'sword', 'left', 'left-hand'],
   ['knight', null, 'right', 'right-hand'],
@@ -1643,18 +2423,22 @@ test.each([
 );
 
 test.each([
-  ['combat-unarmed-hook', 'right-hand'],
-  ['combat-unarmed-kick', 'right-foot'],
+  ['combat-unarmed-hook', 'right-hand', 'unarmed'],
+  ['combat-unarmed-kick', 'right-foot', 'unarmed'],
+  ['combat-cast-touch', 'right-hand', 'magic'],
 ])(
   '%s steps to contact and back without dragging its grounded support foot',
-  async (id, limb) => {
+  async (id, limb, stance) => {
     const f = await pair('knight', null);
-    f.token.publicCombatStance = 'unarmed';
+    f.token.publicCombatStance = stance;
     f.target.publicCombatStance = 'unarmed';
     await f.adapter.syncCombatStances();
     for (let frame = 0; frame < 24; frame++) stepHumanoid(f, 1 / 60);
     const toes = ['Left', 'Right'].map((side) => f.mesh.getObjectByName(`mixamorig${side}ToeBase`));
     const feet = () => toes.map((toe) => toe.getWorldPosition(new three.Vector3()));
+    const hips = f.mesh.getObjectByName('mixamorigHips');
+    const hipHeight = () => hips.getWorldPosition(new three.Vector3()).y;
+    const startHip = hipHeight();
     const start = f.mesh.position.clone();
     const canonical = { ...f.token.world };
     await f.adapter.playTokenAction(f.token, id, {
@@ -1673,11 +2457,18 @@ test.each([
     let previousRoot = start;
     const drift = { approach: 0, return: 0 };
     const movingFrames = { approach: 0, return: 0 };
+    let span = 0;
+    let lowestHip = startHip;
     for (let frame = 0; plan.playing && frame < 550; frame++) {
       stepHumanoid(f, 1 / 120);
       const currentFeet = feet();
       const root = f.mesh.position.clone();
       if (plan.playing && root.distanceTo(previousRoot) > 0.0002) {
+        span = Math.max(
+          span,
+          Math.hypot(currentFeet[0].x - currentFeet[1].x, currentFeet[0].z - currentFeet[1].z)
+        );
+        lowestHip = Math.min(lowestHip, hipHeight());
         const direction = plan.impacted ? 'return' : 'approach';
         const travel = currentFeet.map((foot, index) =>
           Math.hypot(foot.x - previousFeet[index].x, foot.z - previousFeet[index].z)
@@ -1693,6 +2484,10 @@ test.each([
     expect(movingFrames.return).toBeGreaterThan(8);
     expect(drift.approach).toBeLessThan(0.025);
     expect(drift.return).toBeLessThan(0.025);
+    if (id === 'combat-cast-touch') {
+      expect(span).toBeLessThan(0.5);
+      expect(startHip - lowestHip).toBeLessThan(0.09);
+    }
     expect(f.mesh.position.distanceTo(start)).toBeLessThan(1e-6);
     expect(f.token.world).toEqual(canonical);
   },

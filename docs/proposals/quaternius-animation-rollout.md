@@ -678,20 +678,31 @@ pools and all weapon requirements and damage remain unchanged. A genuine
 two-handed heavy animation is still pending.
 
 Single-target archery, throws and ranged spell attacks carry the same kept-roll
-result through the presentation. Selecting or switching targets turns the
-caster or attacker on the board without saving a new facing. The bow is
-lowered in guard and follows the rendered actor rather than its saved
-direction. Its handle is seated in the left hand using the authored archery
-grasp. Thrown gear uses its own projectile: handaxes and hammers tumble
+result through the presentation. Ordinary target previews turn the
+caster or attacker without saving a new facing. During queued attack rolls,
+the preview faces only the first target in the pending queue. After the
+rolls settle, that heading carries straight into playback rather than
+returning to the previous guard. Later targets are faced during the
+attacks. The bow is lowered in guard and follows the rendered actor
+rather than its saved direction. Its handle is seated in the left hand
+using the authored archery grasp. Thrown gear uses its own projectile: handaxes and hammers tumble
 forward, while javelins and other shaft weapons fly point-first. A handaxe
 stops briefly at its cutting edge on contact and continues past the target
 on a clean miss. Checked Dexterity misses can produce an in-place sway;
 a natural 1 remains a whiff. Ranged spell bolts begin at the casting hand and
 use the color of a known damage type, with a neutral color when no single
 type is known.
-Touch spells use measured limb contact against the adjacent target. Saving
-throws and multi-target or multi-projectile sequences retain their authored
-cast visuals without inventing a paired attack outcome.
+Touch spells measure contact with the left hand that extends in `Cast_Simple`.
+The caster takes short, planted steps into touch range and back to its
+saved square instead of sliding the standing pose. This does not spend
+movement. Ranged casts keep their separate release and recovery.
+Existing touch attack receipts still replay with their original target and
+outcome. Standalone hit playback waits for the defender's recoil to blend
+out before the next queued visual plans its contact. Saving throws and
+multi-target or multi-projectile sequences retain their authored cast visuals
+without inventing a paired attack outcome. The one-handed melee guard
+keeps the original `Sword_Idle` breathing motion and plants both feet;
+the authored feet no longer slide under the stationary hips.
 All 68 cataloged UAL-03 combat sources have runtime test routes. The separate
 Combat practice and Combat poses menus expose draw/stow, aim changes,
 sustained-fire drills, source combos and dashes, bounded cast holds, additional
@@ -699,21 +710,24 @@ reactions and collapses. These one-shot in-place previews do not activate
 movement, death, extra attacks or damage. Participant previews use the same
 grounded-action authorization and shared playback as the existing emotes.
 
-Use the regular attack and target picker during a tracked turn. Each roll
-settles any Shield/Pass decision, then waits in the queue. **Finish & Play
-Attacks** plays the results without spending unused attacks or ending the
-turn. **End Turn** also releases any resolved queued attacks; it cannot pass
-an unresolved defense on behalf of the defender.
+Use the regular attack and target picker during a tracked turn. The queue
+lists its attack rolls in order, even after an earlier batch has played
+that turn. Each entry shows the attack and target, the modified total,
+and the outcome. Hover over the total or give it keyboard focus to see
+the dice and modifiers. Each roll settles any Shield/Pass decision. **Finish & Play
+Attacks** gives focus to the board, shows when it is checking the sequence,
+and plays the resolved attacks with the popout still open. It doesn't
+spend unused attacks or end the turn. **End Turn** also releases resolved
+attacks; it cannot pass an unresolved defense on behalf of the defender.
 
 #### Queued strike choreography and source inventory
 
-The renderer checks same-target melee bursts before playback. One strike
-keeps its full standalone cycle. Two or three linked strikes share one
-opening and one return to guard; a longer line takes short guard resets
-between bursts. An empty-handed unarmed string can stay linked for up to
-five strikes when every contact and defense path fits. Otherwise it keeps
-the verified shorter bursts, including `3 + 2` for five. These caps are
-on choreography, not attacks per turn or the bonus strikes Flurry grants.
+The renderer checks melee bursts before playback. One strike keeps its
+standalone cycle. On a single target, the existing two- and three-strike
+blade bursts and up-to-five-strike unarmed strings are unchanged. A queue
+with one target change gets a checked window of up to five beats across
+that change. Longer queues still play in order outside that window.
+These are limits on choreography, not attack or Flurry budgets.
 
 | Source motion reviewed | Use for a resolved queue |
 | ---------------------- | ------------------------ |
@@ -722,27 +736,112 @@ on choreography, not attacks per turn or the bonus strikes Flurry grants.
 | UAL2 `Sword_Heavy_Combo` (130 frames); Heavy A/B/C and recoveries, Heavy D | Checked two- and three-cut heavy bursts use the authored opening cuts, with impact markers near frames 14.5, 34 and 54. Keep the one-handed source pose and leave time for each defender response. Heavy A/B/C remain available for singles and checked fallbacks; D and the full four-strike source stay in practice. |
 | UAL1 `Sword_Attack` / `Sword_Attack_Standing`, UAL2 Regular A/B/C | Checked standalone cuts supply regular sword, axe and short-blade links where the actual grip and striking surface fit. |
 | UAL2 `Melee_Combo` (68 frames); UAL2 `Melee_Hook` / `_Rec`; UAL1 `Kick` (33 frames) | An empty-handed string uses the source right knee, low right cross and left uppercut around frames 17, 34 and 44, then links checked hooks or kicks for the remaining rolls. A short planted gather after a kick leaves room for the next dodge. Hands carrying equipment and explicit repeat kicks keep the existing checked links. Standalone jab/cross receipts remain readable. |
-| UAL1 `Hit_Chest`, `Hit_Head`, `Hit_Stomach`, `Hit_Shoulder_L/R`; UAL2 shield/parry and existing stationary evasion | Linked hits select a short recoil by measured contact region. Wide misses also get a checked planted sway when the participants can move; this does not add a hit, block, AC bonus or Reaction. Shield or ward interceptions stop the burst instead of blending through the block. |
+| UAL1 `Hit_Chest`, `Hit_Head`, `Hit_Stomach`, `Hit_Shoulder_L/R`; UAL2 shield/parry and existing stationary evasion | Linked hits select recoil by measured contact region. Blade hits absorb contact through the hips, shoulders and head without moving either foot; the recoil starts after impact. Wide misses keep their checked planted sway when the participants can move. Shield or ward interceptions still stop the burst. |
 | UAL2 bow notch/shoot/aim and `OverhandThrow`; UAL1 simple/double casting | Keep individual wind-up, release, travel and recovery. No melee links. |
 
-If a handoff, target pose or miss path cannot be checked, the sequence
-breaks before that link and uses the existing checked single-strike path.
-Different targets deliberately reset to guard for now; linked turns remain
-a follow-up. Every valid hit or miss keeps its recorded result if playback
-is interrupted. The view does not change canonical squares, facing, HP or
-resource costs.
+##### One target change
+
+Let `A` be the first target and `B` the next. The supported shapes are
+`AB`; `ABB`, `AAB`; `ABBB`, `AABB`, `AAAB`; and `ABBBB`, `AABBB`,
+`AAABB`, `AAAAB`. The handoff is independent of which side each target
+is on. Longer queues keep all their strikes and reserve a window of up
+to five around the switch. A third target or a switch back starts a
+fresh window rather than requiring dedicated choreography.
+
+| Fighting style | Candidate motion recipe |
+| --- | --- |
+| Light sword, regular sword, sword and shield | In the light sword `AAB`, play two distinct authored cuts on A and use the third cut's measured hip rotation to turn into B. In `ABB`, start with the second cut on A and use the same second-to-third turning motion. A late entry and short follow-through on B link into the first cut without a second turn or a return to guard. `AABB` can bridge into the compact second cut. Clean regular pairs can use the regular opening; compatible standalone cuts can also be joined. |
+| Battleaxe and war pick | Check light and regular openings against the axe edge or pick point, not the sword reach or handle. Try a compact standalone blade cut if those joins cannot clear. |
+| Dagger and handaxe | Check light opening slices and short blade cycles with the actual shorter reach. A ready step that fits a longsword may need to be replaced or split. |
+| Greatsword, greataxe, heavy battleaxe use | Use checked heavy cuts 1-3. The compact second cut can link a wide `ABB` miss without replaying the long turn from the opening. Heavy A/B/C remain alternatives. Keep the authored one-handed grip and measure the blade arc. The fourth authored cut is still preview-only. |
+| Empty hands and Flurry | Use the measured knee, cross and uppercut opening where eligible, followed by hooks or kicks. On a wide turn, step around the pivot in two stages rather than switching both feet across the center. Otherwise join the committed standalone motions. |
+| Armed kicks | Use the checked kick links and keep the occupied hands in their grip. Do not substitute the empty-handed opening. |
+
+For example, `AABBB` can continue the cut order across the switch, or
+gather after two on A and use the three-cut opening on B. `AAABB` can
+carry the third cut into a pivot and a checked two-cut finish. `AAAAB`
+can join a fourth strike on A without inserting an extra hit from a
+source clip. The renderer samples the real reach, actual striking
+surface, planted turn, other target's body, and each recorded defender
+response. Across melee styles, the fitted turn accounts for the rotation
+already in the opening pose and strike instead of adding a second spin.
+The direction depends on the targets and motion, not one clockwise or
+counterclockwise rule. A compact entry lets the pivot supply the wind-up.
+The renderer checks the hip, chest and cutting-edge paths through contact
+and steps the feet around a wide turn in the body's direction. Swords
+can pivot around one forefoot; other styles can step through the turn.
+Clearance checks and playback use the same fitted blend. If a cut winds
+back against the turn, the planner can try another cut before breaking
+the link.
+If the full recipe cannot fit, the planner prefers the fewest breaks
+among the checked options and preserves the switch when two options
+need the same number of breaks. Credited shield and ward blocks remain
+interruptions; no failed link changes the roll, resources, HP or saved
+square and facing. A switched sequence returns to its square but keeps
+the last target's visible heading. A move, an explicit rotation, or a
+fresh view clears that visual heading without changing saved orientation.
+Bows, throws, and casts keep individual releases.
+
+The real-rig matrix passed all 120 cases: ten patterns for each of the
+twelve style setups above, with side and opposite turns and selected
+hit/miss mixtures. It does not cover every possible placement or result
+sequence. Six read-only browser replays ran without a guard reset,
+including Light Sword `AAAAB`, Greatsword `AAABB`, and Battleaxe and
+Unarmed `AABBB`. The short gather kept the Greatsword and Battleaxe
+replays linked through the turn.
+
+Read-only replays of the follow-up review kept Light Sword `AAB`, `AABB`,
+`ABBB` and `AAAAB`, Greatsword `ABB` and `AAB`, and Unarmed `AABB` and
+`ABBBB` linked without an idle reset. The updated 120-case rig matrix
+also passed, including measured pivot angles and unarmed foot spacing.
+The first strike in the previously
+slow Light Sword `AABB` and `ABBB` and Greatsword `ABB` replays started in
+about one second of local fit preparation. Layouts that need additional
+clearance attempts can still take longer.
+
+Open **Combat Lab - Multiple Targets** on the reusable local host (port
+55172) for target-switch testing. Start a turn on a tester, select its
+weapon or unarmed strike once, and queue A, A, then B before choosing
+**Finish & Play Attacks**. Try `AABBB`, `AAABB`, and `AAAAB` next.
+If a tester has three attacks, use Action Surge before selecting strikes
+to make a five-strike review possible without changing the saved tester.
+The unarmed tester already has five. A is AC 0 and B is AC 20; Light Sword
+also has a shield target. Bow and Thrown Handaxe share the distant
+targets. The Spellcaster can choose between two adjacent Shocking Grasp
+targets or use Fire Bolt at range; cast once per action, as usual.
 
 For a five-strike review, the **Unarmed Tester** in **Punches, Kicks and
-Shove** has a lab-only five-attack override. Earned attacks and Flurry
-limits are unchanged in ordinary campaigns. Unfitted melee props such as
-maces and polearms still use their existing generic visuals rather than
-pretending to have a checked striking surface.
+Shove** has a lab-only five-attack override. Target **Punching Dummy -
+AC 0** to review confirmed hits; a natural 1 still misses. Earned attacks
+and Flurry limits are unchanged in ordinary campaigns. Unfitted melee
+props such as maces and polearms still use their existing generic
+visuals rather than pretending to have a checked striking surface.
+
+The authored unarmed opening now keeps the hip travel between impacts.
+The lead foot steps and plants during the knee drive; the attacker
+recoils out of the knee and shifts weight through the cross and uppercut.
+The measured impact positions and final return to the saved square stay
+fixed. The renderer checks this additional view-only path against the
+room and nearby creatures before playing it, and uses the planted
+in-place version if the extra travel does not fit.
+
+Linked unarmed hits read differently from dodges. The knee and low
+cross buckle the defender down into the hit instead of swaying away;
+the uppercut snaps the head back, the hook twists the shoulders, and
+the kick drives a short planted recoil. The defender holds its pose
+through contact; then free hands drop and open to the sides rather than
+bracing into the blow. Playback presents this recoil within the first
+1/30 second of animation after contact, even when a frame would skip
+past it. Feet and the saved square stay fixed. Misses still use their
+checked dodge or block.
 
 Native lab playback checked two- and three-hit light sword and greatsword
 bursts, a shield interruption, a greatsword dodge followed by a hit, and a
 greatsword hit followed by a dodge that required a reset. The unarmed
-tester completed five linked hits and a separate five-beat run with
-alternating hits and misses; the final dodge played without a guard reset.
+tester completed a replay of five saved hits against the AC 0 dummy and
+a separate five-beat run with alternating hits and misses. The hit
+recoils followed contact; the dodges began before it, and the final
+dodge played without a guard reset.
 The existing kick-to-kick link remains available. In the authored clips,
 the Greatsword Tester's three misses played as hop, sway, hop, about
 0.65-0.67 seconds apart. The Light Sword tester's wide miss still showed

@@ -171,6 +171,114 @@ function plantedLoad(preview, away, tile, three) {
   };
 }
 
+function poseRecoilSpine(root, axis, up, lean, turn, three) {
+  for (const [name, bending, twist] of [
+    ['Spine', 0.58, 0.24],
+    ['Spine1', 0.28, 0.33],
+    ['Spine2', 0.14, 0.43],
+  ]) {
+    const bone = root.getObjectByName(`mixamorig${name}`);
+    rotateInWorld(bone, axis, lean * bending, three);
+    rotateInWorld(bone, up, turn * twist, three);
+  }
+}
+
+export function prepareBladeRecoil(plan, kind, tile, three) {
+  const { origin } = plan.contact;
+  const away = new three.Vector3(
+    origin.x - plan.attackerWorld.x,
+    0,
+    origin.z - plan.attackerWorld.z
+  ).normalize();
+  const up = new three.Vector3(0, 1, 0);
+  const side = kind === 'left' ? -1 : kind === 'right' ? 1 : 0;
+  const direction = away
+    .clone()
+    .addScaledVector(new three.Vector3(-away.z, 0, away.x), side * 0.45)
+    .normalize();
+  const axis = up.clone().cross(direction);
+  const load = plantedLoad(plan.combo.targetSample, away, tile, three);
+  const bend = kind === 'body' ? 0.35 : kind === 'head' ? 0.45 : 0.52;
+  const absorb = kind === 'body' ? 1.65 : kind === 'head' ? 0.95 : 1.25;
+  const snap = kind === 'head' ? 0.5 : 0.24;
+  return (root, weight) => {
+    load(root, weight * absorb);
+    poseRecoilSpine(root, axis, up, bend * weight, side * 0.32 * weight, three);
+    rotateInWorld(root.getObjectByName('mixamorigHead'), axis, snap * weight, three);
+  };
+}
+
+export function prepareUnarmedRecoil(plan, tile, three) {
+  const { limb, origin } = plan.contact;
+  const knee = limb === 'right-knee';
+  const kick = limb === 'right-foot';
+  const uppercut = limb === 'left-hand' && plan.combo.authored === 'unarmed';
+  const lowCross = limb === 'right-hand' && plan.combo.authored === 'unarmed';
+  const body = knee || lowCross;
+  const away = new three.Vector3(
+    origin.x - plan.attackerWorld.x,
+    0,
+    origin.z - plan.attackerWorld.z
+  ).normalize();
+  const up = new three.Vector3(0, 1, 0);
+  const side = limb === 'left-hand' ? -1 : 1;
+  const direction = away
+    .clone()
+    .addScaledVector(
+      new three.Vector3(-away.z, 0, away.x),
+      side * (knee ? 0.08 : lowCross ? 0.48 : 0.38)
+    )
+    .normalize();
+  const axis = up.clone().cross(direction);
+  const load = plantedLoad(plan.combo.targetSample, away, tile, three);
+  const lean = knee ? -0.83 : lowCross ? -0.66 : kick ? 0.61 : uppercut ? 0.44 : -0.54;
+  const turn = side * (knee ? 0.14 : lowCross ? 0.52 : kick ? 0.42 : 0.9);
+  const absorb = knee ? 2.45 : lowCross ? 2.15 : kick ? 1.75 : uppercut ? 1.25 : 1.65;
+  const head = uppercut ? 0.8 : knee ? -0.32 : lowCross ? -0.28 : kick ? 0.2 : 0.24;
+  const freeArms =
+    !plan.targetMesh.getObjectByName('EquippedWeapon') &&
+    !plan.targetMesh.getObjectByName('EquippedShield');
+  let impactSide = 0;
+  if (freeArms) {
+    const guard = chestFrame(combatArmRig(plan.combo.targetSample), three);
+    if (!(guard.halfWidth > 0)) throw new Error('Unarmed recoil needs distinct shoulder joints');
+    impactSide = three.MathUtils.clamp(
+      plan.hitPoint.clone().sub(guard.center).dot(guard.side) / guard.halfWidth,
+      -1,
+      1
+    );
+  }
+  return (root, weight) => {
+    load(root, weight * absorb);
+    poseRecoilSpine(root, axis, up, lean * weight, turn * weight, three);
+    const neck = root.getObjectByName('mixamorigNeck');
+    const skull = root.getObjectByName('mixamorigHead');
+    if (uppercut || !body) rotateInWorld(neck, axis, head * 0.5 * weight, three);
+    rotateInWorld(skull, axis, head * weight, three);
+    if (!freeArms) return;
+    const rig = combatArmRig(root);
+    const across = chestFrame(rig, three).side;
+    for (const [[arm, , hand], sign] of [
+      [rig.left, 1],
+      [rig.right, -1],
+    ]) {
+      const shoulder = arm.getWorldPosition(new three.Vector3());
+      const reach = hand.getWorldPosition(new three.Vector3()).sub(shoulder);
+      const length = reach.length();
+      const open = across
+        .clone()
+        .multiplyScalar(sign)
+        .addScaledVector(up, -0.85)
+        .addScaledVector(away, 0.3)
+        .normalize();
+      // Yield out of the strike lane without straightening the elbow into a parry.
+      const give = weight * (0.6 + sign * impactSide * 0.15);
+      reach.normalize().lerp(open, give).normalize().multiplyScalar(length).add(shoulder);
+      aimChild(arm, hand, reach, three);
+    }
+  };
+}
+
 function shieldResponse(adapter, plan, definition, preview, base, hipOrigin, away, three) {
   const ward = plan.contact.profile === 'ward';
   const live = plan.targetMesh.getObjectByName('EquippedShield');

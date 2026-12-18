@@ -156,8 +156,6 @@ export const CLIMB_APPROACH_TOLERANCE_SPRINT_SCALE = 0.45;
 export const MAX_INTERMEDIATE_CLIMB_CHAIN = 4;
 export const PATH_STALL_REPATH_DELAY = 0.35;
 // ── Selection & Logging Constants ──────────────────────
-export const SELECTION_COLLIDER_HEIGHT = 2.3;
-export const SELECTION_COLLIDER_RADIUS_RATIO = 0.46;
 export const PATHING_LOG_LOCAL_STORAGE_KEY = 'tt:pathingLogs';
 export const PATHING_LOG_ENV_FLAG = 'TT_PATHING_LOGS';
 export const PATHING_LOG_PREFIX = '[Token3DAdapter]';

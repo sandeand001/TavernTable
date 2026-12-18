@@ -6,9 +6,10 @@ import {
 } from '../../config/CombatProjectileCatalog.js';
 import { handGripFrame, setWorldRotation } from './LimbPose.js';
 
-function finishProp(group, name) {
+function finishProp(group, name, { equipment = false } = {}) {
   group.name = name;
   group.userData.__ttTokenDecoration = true;
+  if (equipment) group.userData.__ttTokenEquipment = true;
   group.traverse((part) => {
     if (part.isMesh) part.castShadow = true;
   });
@@ -46,7 +47,7 @@ export function makeShield(size) {
     bracket.position.set(side * 0.057 * size, 0, -0.041 * size);
     shield.add(bracket);
   }
-  return finishProp(shield, 'EquippedShield');
+  return finishProp(shield, 'EquippedShield', { equipment: true });
 }
 
 export function seatShieldOnHand(shield, front) {
@@ -137,7 +138,7 @@ export function makeBow(size, grip) {
     new three.Mesh(wood, new three.MeshStandardMaterial({ color: 0x9b622f, roughness: 0.72 })),
     string
   );
-  return finishProp(bow, 'EquippedWeapon');
+  return finishProp(bow, 'EquippedWeapon', { equipment: true });
 }
 
 export function positionBowString(bow, nock = null) {

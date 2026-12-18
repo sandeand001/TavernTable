@@ -147,7 +147,10 @@ test('one multi-attack picker preserves click order and adds only in-range targe
   await settle();
   const button = (id) => controller.root.querySelector(`[data-target-token="${id}"]`);
   expect(button(distant.id)).toBeNull();
-  for (const id of [target.id, other.id, target.id]) button(id).click();
+  button(target.id).click();
+  button(other.id).click();
+  expect(face).toHaveBeenLastCalledWith(caster, target, null);
+  button(target.id).click();
   expect(button(other.id).disabled).toBe(true);
   expect(face).toHaveBeenLastCalledWith(caster, target, null);
   expect(controller.root.querySelector('[aria-label="Attack order"]').children).toHaveLength(3);
@@ -643,6 +646,12 @@ test('board target selection intercepts the entire left gesture but preserves ri
   const normalInput = jest.fn();
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
     canvas.addEventListener(type, normalInput);
+  gm.pickingService.pickGroundSync.mockReturnValueOnce({
+    grid: { gx: target.gridX, gy: target.gridY },
+    world: target.world,
+  });
+  canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+  expect(controller.active.selection.targets).toEqual([]);
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
     canvas.dispatchEvent(new MouseEvent(type, { button: 0, bubbles: true, cancelable: true }));
   expect(normalInput).not.toHaveBeenCalled();

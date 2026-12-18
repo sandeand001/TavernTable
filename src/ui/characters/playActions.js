@@ -1,6 +1,9 @@
 import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
 import { combatVisualForUse } from '../../entities/characters/combat/ActionVisuals.js';
-import { canReplayAttackFrom } from '../../entities/characters/combat/AttackSeries.js';
+import {
+  canReplayAttackFrom,
+  queuedAttacks,
+} from '../../entities/characters/combat/AttackSeries.js';
 import { playAttackVisuals } from '../../scene/token-adapter/AttackCombination.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { repeatAttackLimit } from './attackTargetSelection.js';
@@ -61,10 +64,17 @@ export async function rollForSheet(
   return result;
 }
 
+function setQueueStatus(context, message) {
+  context.rollStatus.textContent = message;
+  if (context.combatPopup) context.combatPopup.queueStatus = message;
+}
+
 export async function performPlayAction(context, actionId, choice = {}) {
   if (context.selectedAttackBatch || context.rollingSelectedAttacks) {
-    context.rollStatus.textContent =
-      'Finish or discard the unrolled selections in the attack window first.';
+    setQueueStatus(
+      context,
+      'Finish or discard the unrolled selections in the attack window first.'
+    );
     context.combatPopup?.queued();
     return null;
   }
@@ -110,14 +120,14 @@ export async function continueSelectedAttacks(context) {
         'defence-pending'
       : combat.hasPendingDefence();
   context.rollingSelectedAttacks = true;
+  if (context.combatPopup) context.combatPopup.queueStatus = '';
   context.combatPopup?.show('queue');
   try {
     while (context.selectedAttackBatch === batch && batch.selections.length) {
       if (!current()) {
         context.selectedAttackBatch = null;
         if (!context.disposed)
-          context.rollStatus.textContent =
-            'The active turn changed. The unrolled attacks were not used.';
+          setQueueStatus(context, 'The active turn changed. The unrolled attacks were not used.');
         break;
       }
       if (awaitingDefence()) break;
@@ -130,7 +140,10 @@ export async function continueSelectedAttacks(context) {
       if (context.selectedAttackBatch !== batch) break;
       if (!result?.use) {
         context.selectedAttackBatch = null;
-        context.rollStatus.textContent += ' The remaining selections were not rolled.';
+        setQueueStatus(
+          context,
+          `${context.rollStatus.textContent} The remaining selections were not rolled.`
+        );
         break;
       }
       batch.selections.shift();
@@ -139,7 +152,7 @@ export async function continueSelectedAttacks(context) {
       context.selectedAttackBatch = null;
   } catch (error) {
     context.selectedAttackBatch = null;
-    if (!context.disposed) context.rollStatus.textContent = error.message;
+    if (!context.disposed) setQueueStatus(context, error.message);
     context._failure(error, 'rollSelectedAttacks');
   } finally {
     context.rollingSelectedAttacks = false;
@@ -180,16 +193,15 @@ async function performSinglePlayAction(context, actionId, choice, targetSelectio
           result.outcome === 'duplicate'
             ? 'Already applied.'
             : result.receipt.roll?.text || 'Action saved.';
-        if (result.receipt.visualDeferred && !result.receipt.attackResponse) {
-          context.rollStatus.textContent += ' Queued for Finish & Play Attacks.';
+        if (result.receipt.visualDeferred && !result.receipt.attackResponse)
           context.combatPopup?.queued();
-        }
         context._run(() => {}, 'Host action and resources updated.', false);
       }
+      const attackSelections =
+        closeVersion === context.combatPopup?.closeVersion ? result.attackSelections : undefined;
       return {
         use: result.receipt,
-        attackSelections:
-          closeVersion === context.combatPopup?.closeVersion ? result.attackSelections : undefined,
+        attackSelections,
       };
     } catch (error) {
       context.rollStatus.textContent = error.message;
@@ -252,6 +264,14 @@ async function executePlayAction(context, actionId, choice, targetSelection) {
     rollScope = session.captureRoll(token);
     ticket = session.prepareAction(token, actionId, choice);
     if (ticket.action.targeting && context.services.targeting) {
+      const attackFacing =
+        ticket.action.roll?.attack &&
+        ticket.action.cost !== 'reaction' &&
+        session.activeToken === token
+          ? {
+              targetId: queuedAttacks(session, token)[0]?.targetingSelection?.targets?.[0]?.tokenId,
+            }
+          : null;
       const targeting = context.services.targeting;
       selection = targetSelection
         ? targeting.validate(token, ticket.action, targetSelection)
@@ -259,7 +279,8 @@ async function executePlayAction(context, actionId, choice, targetSelection) {
             token,
             ticket,
             context.combatPopup?.targetHost(targeting),
-            repeatAttackLimit(ticket.action, session.status(token))
+            repeatAttackLimit(ticket.action, session.status(token)),
+            attackFacing
           );
       if (selection.attackSelections) {
         const [first, ...remaining] = selection.attackSelections;
@@ -268,13 +289,13 @@ async function executePlayAction(context, actionId, choice, targetSelection) {
         attackSelections = remaining;
         closeVersion = context.combatPopup?.closeVersion;
       }
-      if (targetSelection || attackSelections)
-        previewTargetingFacing(context.gameManager, token, selection.targets);
       if (selection.cancelled) {
         if (session.isActionPending(ticket)) session.cancelAction(ticket);
         context.rollStatus.textContent = 'Cancelled; no costs spent.';
         return null;
       }
+      if (attackFacing || targetSelection || attackSelections)
+        previewTargetingFacing(context.gameManager, token, selection.targets, null, attackFacing);
       if (
         ticket.action.kind === 'spell' &&
         ((selection.slotLevel !== undefined && selection.slotLevel !== ticket.action.slotLevel) ||
@@ -365,6 +386,10 @@ async function executePlayAction(context, actionId, choice, targetSelection) {
     committed = true;
     const visualWarning = await presentCommittedCombatVisual(context, used);
     if (used.kind === 'spell') context.slotLevels?.set(used.spellId, used.slotLevel);
+    const remaining =
+      closeVersion === context.combatPopup?.closeVersion ? attackSelections : undefined;
+    if (used.attackSeries && !context.disposed && context.token === token)
+      context.gameManager.token3DAdapter?.retainCombatFacing?.(token);
     finishTargeting();
     if (used.visualDeferred && !used.attackResponse) context.combatPopup?.queued();
     context.rollStatus.textContent =
@@ -374,8 +399,7 @@ async function executePlayAction(context, actionId, choice, targetSelection) {
     context._run(() => {}, 'Use and resource costs saved.');
     return {
       use: used,
-      attackSelections:
-        closeVersion === context.combatPopup?.closeVersion ? attackSelections : undefined,
+      attackSelections: remaining,
     };
   } catch (error) {
     if (ticket && session.isActionPending(ticket) && !session.isActionCommitting(ticket))
@@ -423,8 +447,7 @@ export async function presentCommittedCombatVisual(
     used.visual?.resolution?.result === 'pending'
       ? ' Attack awaits the defender React/Pass decision.'
       : '';
-  if (used.visualDeferred && !attackSeriesId)
-    return warning || (used.attackResponse ? '' : ' Queued for Finish & Play Attacks.');
+  if (used.visualDeferred && !attackSeriesId) return warning;
   const { gameManager, services, token, characterId } = context;
   const visualToken = used.attackResponse
     ? gameManager.placedTokens.find((entry) => entry.id === used.attackResponse.tokenId)
@@ -481,6 +504,8 @@ export async function finishAttackSeries(context, { end = null } = {}) {
         : 'Attack sequence finished.';
   let released = false;
   try {
+    if (context.combatPopup) context.combatPopup.queueStatus = '';
+    context.rollStatus.textContent = 'Preparing attack playback...';
     context.render();
     if (services.playerGameplay) {
       const count =
@@ -554,9 +579,12 @@ export async function finishAttackSeries(context, { end = null } = {}) {
       : services.combat.attackDamage(token);
     if (damage?.length) message += ' Roll damage for confirmed hits.';
     if (released) context.selectedAttackBatch = null;
-    if (stillOpen()) context.rollStatus.textContent = message;
+    if (stillOpen()) {
+      if (released) context.rollStatus.textContent = message;
+      else setQueueStatus(context, message);
+    }
   } catch (error) {
-    if (stillOpen()) context.rollStatus.textContent = error.message;
+    if (stillOpen()) setQueueStatus(context, error.message);
     context._failure(error, 'finishAttackSeries');
   } finally {
     context.attackSeriesPlaying = false;

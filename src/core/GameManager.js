@@ -320,11 +320,16 @@ class GameManager {
       if (!this.is3DModeActive()) return false;
       if (!this.pickingService) return false;
       const ground = await this.pickingService.pickGround(clientX, clientY);
+      if (this.selectedTokenType === 'remove') {
+        if (!ground?.token) return false;
+        this.removeToken(ground.token);
+        return true;
+      }
       if (!ground || !ground.grid) return false;
       const gx = Math.round(ground.grid.gx);
       const gy = Math.round(ground.grid.gy);
       if (!Number.isFinite(gx) || !Number.isFinite(gy)) return false;
-      // Delegate to existing 2D pipeline (which handles validation/removal logic)
+      // Reuse the coordinate-based placement validation.
       this.handleTokenInteraction(
         gx,
         gy,

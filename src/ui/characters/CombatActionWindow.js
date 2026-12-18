@@ -1,5 +1,6 @@
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { stylePopout } from '../components/popoutAppearance.js';
+import { rollSummaryMarkup } from '../dice/rollSummary.js';
 import { escapeHtml as escape } from './escapeHtml.js';
 import { continueSelectedAttacks, finishAttackSeries, rollAttackDamage } from './playActions.js';
 import { reconcileContent } from './reconcileContent.js';
@@ -28,6 +29,7 @@ export default class CombatActionWindow {
 
   targetHost(controller) {
     this.controller = controller;
+    this.queueStatus = '';
     this.root.hidden = true;
     const owner = this.context.root.ownerDocument.defaultView;
     if (!this.popup && owner && owner !== window) {
@@ -95,6 +97,12 @@ export default class CombatActionWindow {
       ? owned?.availability['attack.finish']?.allowed
       : !services.combat.hasPendingDefence() && !services.combat.isActorBusy(token);
     const hits = this.mode === 'damage' ? this.hits() : [];
+    const rolls =
+      this.mode === 'queue'
+        ? services.playerGameplay
+          ? (owned?.attackRolls ?? [])
+          : services.combat.attackRolls(token)
+        : [];
     const remaining = this.context.selectedAttackBatch?.selections.length ?? 0;
     const rolling = this.context.rollingSelectedAttacks;
     const busy = attackSeriesPlaying || rolling || services.playerGameplay?.commands.pending;
@@ -121,7 +129,37 @@ export default class CombatActionWindow {
         ${awaitingDefence ? '<p>Resolve the pending defense before rolling again.</p>' : ''}`
             : ''
         }
-        <p role="status">${escape(this.context.rollStatus.textContent)}</p>
+        ${
+          rolls.length
+            ? `<h4>Attack rolls this turn</h4><ol class="combat-rolls" aria-label="Attack rolls this turn">
+            ${rolls
+              .map(({ sequence, label, rolls: details, result }) => {
+                const outcome =
+                  result === 'hit'
+                    ? 'Hit'
+                    : result === 'miss'
+                      ? 'Miss'
+                      : result === 'pending'
+                        ? 'Awaiting defense'
+                        : '';
+                const totals = details
+                  .map(({ total, breakdown }) =>
+                    total === undefined
+                      ? breakdown
+                        ? `<span class="roll-total" tabindex="0" title="${escape(breakdown)}" aria-description="${escape(breakdown)}">Total unavailable</span>`
+                        : 'Total unavailable'
+                      : rollSummaryMarkup({ label: '', total, breakdown })
+                  )
+                  .join(' / ');
+                return `<li data-sheet-key="attack:${escape(sequence)}">
+                  <strong>${escape(label)}</strong>
+                  <div>${totals}</div>${outcome ? `<span>${outcome}</span>` : ''}
+                </li>`;
+              })
+              .join('')}</ol>`
+            : ''
+        }
+        <div role="status">${escape(attackSeriesPlaying ? 'Preparing attack playback...' : (this.queueStatus ?? ''))}</div>
         <button type="button" data-combat-window="finish" ${busy || !ready || !queued ? 'disabled' : ''}>Finish &amp; Play Attacks</button>`
           : `<p>Roll damage for each hit. Confirm extra effects and spend their resources manually; apply HP changes yourself.</p>
         <p role="status">${escape(this.context.rollStatus.textContent)}</p>
@@ -159,6 +197,7 @@ export default class CombatActionWindow {
         this.close();
         break;
       case 'finish':
+        if (this.popup) window.focus();
         void finishAttackSeries(context);
         break;
       case 'continue':
@@ -166,7 +205,7 @@ export default class CombatActionWindow {
         break;
       case 'discard':
         context.selectedAttackBatch = null;
-        context.rollStatus.textContent =
+        this.queueStatus = context.rollStatus.textContent =
           'Unrolled selections discarded. Resolved attacks are still queued.';
         this.render();
         break;
@@ -190,6 +229,7 @@ export default class CombatActionWindow {
 
   close() {
     this.closeVersion++;
+    this.queueStatus = '';
     this.context.selectedAttackBatch = null;
     const popup = this.popup;
     this.popup = null;
