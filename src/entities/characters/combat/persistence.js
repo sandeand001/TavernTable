@@ -6,6 +6,7 @@ import { copyAttackResponse, copyCombatVisual } from './ActionVisuals.js';
 import { attackDamagePart, isAttackSeriesMarker, isConfirmedHit } from './AttackSeries.js';
 import { isManualBonusDamage } from './HitDamage.js';
 import { restoreTurnOrder, snapshotTurnOrder } from './TurnOrder.js';
+import { pruneWeaponCarry, restoreWeaponCarry, snapshotWeaponCarry } from './WeaponCarry.js';
 import { sameJsonValue } from '../../../utils/JsonValue.js';
 
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -32,7 +33,12 @@ const FLAGS = ['attackActionTaken', 'readied', 'actionSurgeUsed'];
 
 export function snapshotCombat(
   session,
-  { movementCosts = new Map(), movementSession = session } = {}
+  {
+    movementCosts = new Map(),
+    movementSession = session,
+    library = session.library,
+    weaponTokens = session.weaponTokens().filter(session.hasToken),
+  } = {}
 ) {
   const states = [];
   for (const [token, state] of session.states) {
@@ -54,7 +60,7 @@ export function snapshotCombat(
         .map((entry) => entry.sequence),
     });
   }
-  return clone({
+  const saved = {
     version: 1,
     active: session.active,
     turn: session.turn,
@@ -70,7 +76,10 @@ export function snapshotCombat(
           ),
         }
       : {}),
-  });
+    weaponCarry: snapshotWeaponCarry(session),
+  };
+  pruneWeaponCarry(saved, weaponTokens, library);
+  return clone(saved);
 }
 
 export function restoreCombat(data, tokens, library) {
@@ -96,6 +105,7 @@ export function restoreCombat(data, tokens, library) {
           'histories',
           'effects',
           'tracker',
+          'weaponCarry',
         ].includes(key)
     )
   )
@@ -300,6 +310,7 @@ export function restoreCombat(data, tokens, library) {
             active: data.active,
             activeTokenId: data.activeTokenId,
           }),
+    ...restoreWeaponCarry(data.weaponCarry, byId, data.active),
   };
 }
 

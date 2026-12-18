@@ -59,6 +59,7 @@ async function fixture(
     memberFetch = globalThis.fetch,
     cleanup = false,
     participantCacheFactory,
+    weapon = null,
   } = {}
 ) {
   const runtime = await createEmulatorRuntime();
@@ -161,6 +162,7 @@ async function fixture(
     catalog,
   });
   const hero = await library.create('Assigned observer');
+  if (weapon) await library.add(hero, weapon, { equip: true });
   const npc = await library.create('Visible guide');
   const raw = sceneState({ characterId: hero, name: 'Assigned observer' });
   raw.ruleset = ruleset;

@@ -10,7 +10,7 @@ import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/Biom
 import { isAttackResponse, isCombatVisual } from '../entities/characters/combat/ActionVisuals.js';
 import { MAX_QUEUED_ATTACKS } from '../entities/characters/combat/AttackSeries.js';
 import { isManualBonusDamage } from '../entities/characters/combat/HitDamage.js';
-import { isWeaponVisual } from '../config/WeaponVisualCatalog.js';
+import { isWeaponVisual, stowedWeaponMount } from '../config/WeaponVisualCatalog.js';
 import { isDefenceRequest } from '../entities/characters/combat/DefensiveDecisions.js';
 import { COMBAT_STANCES, getManualAction } from '../config/HumanoidActionCatalog.js';
 import {
@@ -1546,6 +1546,7 @@ function validateLogicalGlimpses(glimpses) {
           'squeezing',
           'sizeMultiplier',
           'weaponVisual',
+          'weaponDrawn',
           'combatStance',
           'hold',
         ]) ||
@@ -1567,6 +1568,8 @@ function validateLogicalGlimpses(glimpses) {
         (actor.sizeMultiplier !== undefined &&
           (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
         (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
+        (actor.weaponDrawn !== undefined &&
+          (typeof actor.weaponDrawn !== 'boolean' || !stowedWeaponMount(actor.weaponVisual))) ||
         (actor.combatStance !== undefined && !combatStance(actor.combatStance)) ||
         (actor.hold !== undefined &&
           (!['wall', 'ledge', 'grip'].includes(actor.poseKind) ||
@@ -1701,6 +1704,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'portraitImage',
         'creatureSize',
         'weaponVisual',
+        'weaponDrawn',
         'combatStance',
         'sizeMultiplier',
         'movement',
@@ -1716,6 +1720,8 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !(actor.portraitImage === null || typeof actor.portraitImage === 'string') ||
       (actor.creatureSize !== undefined && !TARGET_CREATURE_SIZES.includes(actor.creatureSize)) ||
       (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
+      (actor.weaponDrawn !== undefined &&
+        (typeof actor.weaponDrawn !== 'boolean' || !stowedWeaponMount(actor.weaponVisual))) ||
       (actor.combatStance !== undefined && !combatStance(actor.combatStance)) ||
       (actor.sizeMultiplier !== undefined &&
         (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
@@ -1841,6 +1847,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'attackRolls',
         'attackDamage',
         'hitDamage',
+        'weaponCarry',
       ]) ||
       !id(token.tokenId) ||
       seen.has(token.tokenId) ||
@@ -1848,6 +1855,10 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !object(token.availability) ||
       !object(token.economy) ||
       !Array.isArray(token.availableActions) ||
+      (token.weaponCarry !== undefined &&
+        (!only(token.weaponCarry, ['itemId', 'drawn']) ||
+          !id(token.weaponCarry.itemId) ||
+          typeof token.weaponCarry.drawn !== 'boolean')) ||
       typeof token.canUndo !== 'boolean' ||
       (token.armorClass !== undefined && !Number.isFinite(token.armorClass)) ||
       !only(token.movement, [

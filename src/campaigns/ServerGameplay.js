@@ -44,6 +44,7 @@ import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
 import { playerCreatureVisibility } from './CreatureVisibility.js';
 import ServerTargeting from './ServerTargeting.js';
 import { getCharacterDefinition } from '../config/CharacterCatalog.js';
+import { stowedWeaponMount } from '../config/WeaponVisualCatalog.js';
 import { PLAYER_DICE_DEFAULT_COLOR } from '../config/PlayerDiceCatalog.js';
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { fallingDice } from '../rules/falling.js';
@@ -175,6 +176,7 @@ function combatRuntime(scene, library, undo, getLocationId) {
       gridY: saved.gridY,
       world: { ...saved.pose.world },
       facingAngle: saved.facingAngle,
+      pose: saved.pose,
       movementSettings: { ...saved.movement },
       flightActive: saved.pose.kind === 'flight',
       swimActive: saved.pose.kind === 'swim',
@@ -188,6 +190,7 @@ function combatRuntime(scene, library, undo, getLocationId) {
   const combat = new CombatSession({
     library,
     hasToken: (actor) => actors.includes(actor),
+    getTokens: () => actors,
     getLocationId,
   });
   combat.restore(scene.combat, actors);
@@ -320,6 +323,8 @@ export function playerGameplayState(
           runtime.world
         );
         const availableActions = runtime.combat.availableActions(actor);
+        const weapon = runtime.combat.weaponCarry(actor);
+        const carry = weapon && stowedWeaponMount(weapon.style) ? weapon : null;
         const standing = runtime.combat.standingAvailability(actor);
         const flightCharacter = runtime.combat.movementCharacter(
           actor,
@@ -425,7 +430,10 @@ export function playerGameplayState(
             ? { walkingMetric: 'physical' }
             : {}),
           mapId: actor.mapId,
+          ...(carry ? { weaponCarry: { itemId: carry.itemId, drawn: carry.drawn } } : {}),
           availability: {
+            'weapon.draw': runtime.combat.weaponCarryAvailability(actor, true),
+            'weapon.stow': runtime.combat.weaponCarryAvailability(actor, false),
             'action.undo': {
               allowed: status.canUndo && permittedTurn,
               code: status.canUndo && permittedTurn ? 'allowed' : 'undo-unavailable',
@@ -2003,6 +2011,25 @@ export async function executePlayerCommand(
         route: result.receipt.route,
       };
     return result;
+  }
+  if (command.kind === 'weapon.draw' || command.kind === 'weapon.stow') {
+    if (
+      !actor?.characterSheetId ||
+      !ownedIds.includes(actor.characterSheetId) ||
+      actor.id !== command.observerTokenId
+    )
+      throw gameplayError(
+        'Choose an active assigned character before handling a weapon',
+        'actor-forbidden',
+        403
+      );
+    const draw = command.kind === 'weapon.draw';
+    const availability = runtime.combat.weaponCarryAvailability(actor, draw);
+    if (!availability.allowed) throw gameplayError(availability.reason, availability.code);
+    runtime.combat.setWeaponDrawn(actor, draw);
+    const next = { ...scene, combat: runtime.combat.snapshot() };
+    encodeScene(next, { ruleset: library.ruleset, library });
+    return { scene: next, receipt: { type: command.kind, tokenId: actor.id } };
   }
   if (command.kind === 'action.undo') {
     const status = runtime.combat.status(actor);

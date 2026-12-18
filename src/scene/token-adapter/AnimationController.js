@@ -37,6 +37,7 @@ import {
 } from './HumanoidRig.js';
 import { getTokenConditions, getTokenPosture } from '../../entities/creatures/TokenMovement.js';
 import { preparePlantedStance } from './PlantedAttackStep.js';
+import { usesCarriedWeaponVisual } from './WeaponCarryMotion.js';
 
 const EAGER_ANIMATION_BATCH_SIZE = 4;
 const GROUND_LOCOMOTION_KEYS = new Set([
@@ -1213,6 +1214,11 @@ function prepareBlockedStrike(adapter, data, definition, key, three) {
 async function playTokenAction(tokenEntry, commandId, options = {}) {
   let definition = getManualAction(commandId);
   if (!definition) throw new Error(`Unknown manual action: ${commandId}`);
+  if (
+    (options.contact || options.defence || options.resolution || options.attackSeriesId) &&
+    usesCarriedWeaponVisual({ ...options, actionId: commandId })
+  )
+    await this.prepareAttackWeapon(tokenEntry);
   if (this._getManualAnimationState(tokenEntry)?.furniturePlacement)
     throw new Error('Move the creature to stand up before playing a full-body action');
   const paired = options.contact ?? options.defence;

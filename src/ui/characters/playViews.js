@@ -162,6 +162,7 @@ function actionCards(actions, context) {
       const choice = choices[action.id] || {};
       return `<article class="sheet-play-action" ${attributes}>${cardControls(action, context, index, actions.length)}
       <button type="button" data-sheet-action="use-action" data-action-id="${escape(action.id)}"
+        ${action.itemId ? `data-weapon-item-id="${escape(action.itemId)}"` : ''}
         aria-label="Use ${escape(action.label)}" title="${escape(action.unavailableReason || action.note || 'Resolve action effects manually')}" ${disabled}>
         <strong>${escape(action.label)}</strong><small>${escape(
           action.costLabel ||
@@ -242,10 +243,21 @@ function playSections(context, available, options) {
   const publicView = !!context.playerGameplay;
   const npcCombatView = combat && !!character.npcStatBlock;
   const ready = new Set(available.map((action) => action.id));
-  const definitions =
-    publicView || editingLayout || npcCombatView
+  const hasCarryAttacks =
+    combat && character.equipment.some(({ id }) => context.weaponUsesCarry?.(id));
+  const known =
+    publicView || editingLayout || npcCombatView || hasCarryAttacks
       ? characterActionOptions(library, token, options, snapshot)
       : available;
+  const definitions =
+    publicView || editingLayout || npcCombatView
+      ? known
+      : [
+          ...available,
+          ...known.filter(
+            (action) => !ready.has(action.id) && context.weaponAttackReason?.(action.itemId)
+          ),
+        ];
   const home = (action) =>
     action.npcLegendary
       ? 'legendary'
@@ -279,7 +291,11 @@ function playSections(context, available, options) {
           action.id !== 'reaction:manual' &&
           (combat
             ? home(action) &&
-              (publicView || editingLayout || status.active || npcCombatView) &&
+              (publicView ||
+                editingLayout ||
+                status.active ||
+                npcCombatView ||
+                context.weaponUsesCarry?.(action.itemId)) &&
               !action.id.startsWith('search-') &&
               !action.id.startsWith('study-')
             : useful(action))
@@ -287,12 +303,13 @@ function playSections(context, available, options) {
       .map((action) => {
         const available = ready.has(action.id);
         const unavailableReason =
-          npcCombatView && !publicView && !available
+          context.weaponAttackReason?.(action.itemId) ||
+          (npcCombatView && !publicView && !available
             ? (action.targeting && session.targeting?.availability(token, action).reason) ||
               (!status.active && action.requiresCombat
                 ? 'Combat only.'
                 : 'Unavailable: turn, costs, uses or conditions.')
-            : '';
+            : '');
         return {
           ...action,
           home: combat ? home(action) : 'utility',

@@ -43,6 +43,11 @@ import {
 } from '../characters/playActions.js';
 import CustomActionsEditor from '../characters/CustomActionsEditor.js';
 import PlayLayoutControls from '../characters/PlayLayoutControls.js';
+import {
+  weaponAttackBlockReason,
+  weaponUsesCarry,
+} from '../../entities/characters/combat/WeaponCarry.js';
+import { stowedWeaponMount } from '../../config/WeaponVisualCatalog.js';
 import { PLAY_LAYOUT_STORAGE_PREFIX } from '../../entities/characters/CharacterPlayLayout.js';
 import RollHistory from '../characters/RollHistory.js';
 import { afterCharacterCommit } from '../../entities/characters/storageChanges.js';
@@ -246,6 +251,11 @@ export default class CharacterSheetContent {
       this._run(() => {}, '', false);
     };
     window.addEventListener('taverntable:combatChanged', this._combatChanged);
+    this._carryChanged = (event) => {
+      if (event.detail?.gameManager === this.gameManager && event.detail.token === this.token)
+        this._combatChanged(event);
+    };
+    window.addEventListener('taverntable:weaponCarryChanged', this._carryChanged);
   }
 
   show(token) {
@@ -339,6 +349,7 @@ export default class CharacterSheetContent {
     window.removeEventListener('storage', this._storageChanged);
     window.removeEventListener('taverntable:characterChanged', this._characterChanged);
     window.removeEventListener('taverntable:combatChanged', this._combatChanged);
+    window.removeEventListener('taverntable:weaponCarryChanged', this._carryChanged);
   }
 
   _initialize() {
@@ -410,6 +421,7 @@ export default class CharacterSheetContent {
     }
     this._syncLibraryOptions(library, id, character);
     this.layoutControls.sync();
+    const carry = this._weaponCarry(character);
     const markup = `
       <div class="sheet-identity-row" data-sheet-key="identity">
         ${derived.identity}
@@ -506,6 +518,7 @@ export default class CharacterSheetContent {
             .join('')}</div>
         </div>
       </div>
+      ${carry ? this._renderWeaponCarry(carry) : ''}
       <nav class="sheet-section-nav" aria-label="Character sections">
         ${[
           ['combat', 'Combat'],
@@ -539,6 +552,8 @@ export default class CharacterSheetContent {
               dmDraft: this.dmMovementDraft,
               dmEconomyDraft: this.dmEconomyDraft,
               editingLayout: this.layoutControls.editing,
+              weaponAttackReason: (itemId) => this._weaponAttackReason(character, carry, itemId),
+              weaponUsesCarry: (itemId) => weaponUsesCarry(character, library.catalog, itemId),
             })
           : ''
       }
@@ -998,6 +1013,74 @@ export default class CharacterSheetContent {
     }
   }
 
+  _weaponCarry(character) {
+    const { library, combat, playerGameplay, sheetContext } = this.services;
+    if (sheetContext === 'library' || sheetContext === 'assigned') return null;
+    if (playerGameplay) {
+      const state = playerGameplay.commands.getState();
+      const owned = state.gameplay.ownedTokens.find(({ tokenId }) => tokenId === this.token.id);
+      if (!owned?.weaponCarry) return null;
+      const item = character.equipment.find(({ id }) => id === owned.weaponCarry.itemId);
+      if (!item?.equipped) return null;
+      return { ...owned.weaponCarry, name: library.catalog.get(item.entryId).name };
+    }
+    const carry = combat?.weaponCarry?.(this.token, character);
+    return carry && stowedWeaponMount(carry.style) ? carry : null;
+  }
+
+  _weaponAttackReason(character, carry, itemId) {
+    if (!itemId) return null;
+    const { library, sheetContext, playerGameplay } = this.services;
+    if (sheetContext === 'library' || sheetContext === 'assigned') return null;
+    if (
+      playerGameplay &&
+      !playerGameplay.commands.getState().gameplay.commands.includes('weapon.draw')
+    )
+      return null;
+    const reason = weaponAttackBlockReason(
+      character,
+      library.catalog,
+      itemId,
+      carry?.drawn ? carry.itemId : null
+    );
+    if (reason) return reason;
+    return itemId &&
+      carry?.itemId === itemId &&
+      this.gameManager.token3DAdapter?.weaponCarryPending?.(this.token)
+      ? 'Wait for the weapon handoff to finish.'
+      : null;
+  }
+
+  _renderWeaponCarry(carry) {
+    const { combat, library, playerGameplay } = this.services;
+    const pending = this.gameManager.token3DAdapter?.weaponCarryPending?.(this.token);
+    const saving = library.isSaving || playerGameplay?.commands.pending;
+    return `<div class="sheet-movement-controls" role="group" aria-label="Weapon carry" data-sheet-key="weapon-carry">
+      <span>${escape(carry.name)}: ${pending ? 'Changing grip' : carry.drawn ? 'Drawn' : 'Stowed'}</span>
+      ${[true, false]
+        .map((draw) => {
+          const label = draw ? 'Draw weapon' : 'Stow weapon';
+          const kind = draw ? 'weapon.draw' : 'weapon.stow';
+          const status = playerGameplay
+            ? playerGameplay.commands.availability(kind, this.token.id)
+            : combat.weaponCarryAvailability(this.token, draw);
+          const reason = pending
+            ? 'Wait for the weapon handoff to finish.'
+            : saving
+              ? 'Wait for the current change to finish.'
+              : status.reason;
+          const blocked =
+            saving ||
+            pending ||
+            !status.allowed ||
+            this.layoutControls.editing ||
+            this.attackSeriesPlaying;
+          return `<button type="button" data-sheet-action="weapon-carry" data-weapon-draw="${draw}" title="${escape(reason || label)}" ${blocked ? 'disabled' : ''}>${label}</button>`;
+        })
+        .join('')}
+    </div>`;
+  }
+
   _click(event) {
     const section = event.target.closest('[data-sheet-section]');
     if (section) {
@@ -1008,6 +1091,24 @@ export default class CharacterSheetContent {
     const button = event.target.closest('[data-sheet-action]');
     if (!button || button.tagName === 'SELECT') return;
     const action = button.dataset.sheetAction;
+    if (action === 'weapon-carry') {
+      if (button.disabled) return;
+      const token = this.token;
+      const draw = button.dataset.weaponDraw === 'true';
+      this._run(
+        async () => {
+          if (this.services.playerGameplay)
+            await this.services.playerGameplay.setWeaponDrawn(token, draw);
+          else {
+            this.services.combat.setWeaponDrawn(token, draw);
+            await this.gameManager.sceneAutosave?.flush();
+          }
+        },
+        draw ? 'Weapon drawn.' : 'Weapon stowed.',
+        false
+      );
+      return;
+    }
     if (
       action === 'use-undo' &&
       this.services.playerGameplay &&
@@ -1421,6 +1522,24 @@ export default class CharacterSheetContent {
         input.disabled = true;
     }
     this._restrictContextControls();
+    if (this._renderCharacter) {
+      const carry = this._weaponCarry(this._renderCharacter);
+      const weaponSelect = this.root.querySelector('[data-character-field="visualWeaponId"]');
+      if (weaponSelect) weaponSelect.disabled = busy || carry?.drawn === true;
+      for (const button of this.root.querySelectorAll(
+        '[data-sheet-action="roll"][data-roll-kind="attack"],[data-weapon-item-id]'
+      )) {
+        const reason = this._weaponAttackReason(
+          this._renderCharacter,
+          carry,
+          button.dataset.weaponItemId ?? button.dataset.key
+        );
+        if (reason) {
+          button.disabled = true;
+          button.title = reason;
+        }
+      }
+    }
   }
 
   _restrictContextControls() {

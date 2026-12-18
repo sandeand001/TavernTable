@@ -5,6 +5,7 @@ const {
   validateCampaignCharacters,
 } = require('../src/campaigns/CampaignCharacters.js');
 const { decodeScene } = require('../src/campaigns/CampaignScene.js');
+const { pruneWeaponCarry } = require('../src/entities/characters/combat/WeaponCarry.js');
 
 const reject = (message) => Object.assign(new Error(message), { status: 403 });
 
@@ -92,6 +93,7 @@ function prepareAssignedCharacterChange({ state, library: previousLibrary, chara
     const scene = JSON.parse(state.scene);
     for (const creature of scene.creatures)
       if (owned.has(creature.characterId)) creature.name = library.get(creature.characterId).name;
+    pruneWeaponCarry(scene.combat, scene.creatures, library);
     const serialized = JSON.stringify(scene);
     decodeScene(serialized, { ruleset: state.campaign.ruleset, library });
     if (serialized !== state.scene)

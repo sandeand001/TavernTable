@@ -251,6 +251,7 @@ export default class PublicPlayerRuntime {
           conditions: actor.flags.prone ? ['prone'] : [],
           publicPortraitImage: actor.portraitImage,
           publicWeaponVisual: actor.weaponVisual ?? null,
+          publicWeaponDrawn: actor.weaponDrawn,
           publicCombatStance: actor.combatStance ?? null,
           publicSizeMultiplier: actor.sizeMultiplier ?? 1,
           creatureSize: actor.creatureSize || 'medium',
@@ -282,6 +283,7 @@ export default class PublicPlayerRuntime {
         conditions: actor.flags.prone ? ['prone'] : [],
         publicPortraitImage: actor.portraitImage,
         publicWeaponVisual: actor.weaponVisual ?? null,
+        publicWeaponDrawn: actor.weaponDrawn,
         publicCombatStance: actor.combatStance ?? null,
         publicSizeMultiplier: actor.sizeMultiplier ?? 1,
         creatureSize: actor.creatureSize || 'medium',
@@ -297,7 +299,7 @@ export default class PublicPlayerRuntime {
         pose: presented.pose,
       };
       await gm.token3DAdapter.onTokenAdded(token, placement);
-      await gm.token3DAdapter.refreshTokenWeapon?.(token);
+      await gm.token3DAdapter.refreshTokenWeapon?.(token, null, { settle: !continuingView });
       if (!current()) {
         if (!this.visibleIds.has(token.id)) {
           if (gm.placedTokens.includes(token)) gm.tokenManager.removeToken(token);
@@ -572,6 +574,7 @@ export default class PublicPlayerRuntime {
           conditions: actor.prone ? ['prone'] : [],
           publicSizeMultiplier: actor.sizeMultiplier,
           publicWeaponVisual: actor.weaponVisual ?? null,
+          publicWeaponDrawn: actor.weaponDrawn,
           publicCombatStance: actor.combatStance ?? null,
           presentationOnly: true,
         };
@@ -593,6 +596,7 @@ export default class PublicPlayerRuntime {
         gridX: Math.floor(actor.world.x / map.grid.tileWorldSize),
         gridY: Math.floor(actor.world.z / map.grid.tileWorldSize),
         publicWeaponVisual: actor.weaponVisual ?? null,
+        publicWeaponDrawn: actor.weaponDrawn,
         publicCombatStance: actor.combatStance ?? null,
       });
       await adapter.refreshTokenWeapon?.(entry.token);

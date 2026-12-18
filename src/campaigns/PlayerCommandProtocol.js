@@ -10,6 +10,8 @@ export const PLAYER_COMMAND_KINDS = Object.freeze([
   'stand',
   'roll',
   'action.use',
+  'weapon.draw',
+  'weapon.stow',
   'attack.finish',
   'place',
   'remove',
@@ -274,6 +276,11 @@ export function validatePlayerCommand(command) {
       (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)) ||
       (command.payload.choice !== undefined &&
         !only(command.payload.choice, ['slotLevel', 'amount', 'variant'])))
+  )
+    invalid();
+  if (
+    (command.kind === 'weapon.draw' || command.kind === 'weapon.stow') &&
+    (!only(command.payload, []) || Object.keys(command.payload).length !== 0)
   )
     invalid();
   if (

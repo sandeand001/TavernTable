@@ -20,6 +20,91 @@ beforeEach(() => {
   session = new CombatSession({ library });
 });
 
+test('only the exact drawn item can attack; a weapon carry change does not spend the turn', () => {
+  const first = library.add(token.characterSheetId, 'item:longsword', { equip: true });
+  const second = library.add(token.characterSheetId, 'item:longsword', { equip: true });
+  const actions = () => session.availableActions(token).map(({ id }) => id);
+  expect(actions()).not.toContain(`attack:${first}`);
+  expect(actions()).toContain('attack:unarmed');
+  expect(() => session.prepareAction(token, `attack:${first}`)).toThrow('Draw Longsword');
+  session.setWeaponDrawn(token, true);
+  expect(actions()).toContain(`attack:${first}`);
+  expect(actions()).not.toContain(`attack:${second}`);
+  expect(() => session.prepareAction(token, `attack:${second}`)).toThrow('Stow the drawn weapon');
+  session.startTurn(token);
+  const before = session.status(token);
+  session.setWeaponDrawn(token, false);
+  expect(actions()).not.toContain(`opportunity:${first}`);
+  expect(session.status(token)).toEqual(before);
+  session.endTurn();
+  session.startTurn(token);
+  expect(actions()).not.toContain(`attack:${first}`);
+  session.setWeaponDrawn(token, true);
+  session.endCombat();
+  expect(actions()).not.toContain(`attack:${first}`);
+});
+
+test('a bow needs no separate draw and discards its obsolete saved carry state', () => {
+  const itemId = library.add(token.characterSheetId, 'item:shortbow', { equip: true });
+  const available = () => session.availableActions(token).map(({ id }) => id);
+  expect(available()).toContain(`attack:${itemId}`);
+  session.restore(
+    {
+      ...session.snapshot(),
+      weaponCarry: {
+        combatants: [],
+        drawn: [{ tokenId: token.id, characterId: token.characterSheetId, itemId }],
+      },
+    },
+    [token]
+  );
+  expect(session.snapshot().weaponCarry).toBeUndefined();
+  expect(session.weaponCarryAvailability(token, true)).toMatchObject({
+    allowed: false,
+    code: 'no-carried-weapon',
+  });
+  expect(available()).toContain(`attack:${itemId}`);
+});
+
+test('initiative setup does not draw; the first turn and later enrollment draw only members', () => {
+  const second = { id: 'second', characterSheetId: library.create('Second combatant') };
+  const spectator = { id: 'spectator', characterSheetId: library.create('Spectator') };
+  for (const actor of [token, second, spectator])
+    library.add(actor.characterSheetId, 'item:longsword', { equip: true });
+  session = new CombatSession({ library, getTokens: () => [token, second, spectator] });
+  session.active = true;
+  session.tracker = { phase: 'initiative', entries: [{ token }] };
+  session._publish();
+  expect(session.weaponCarry(token).drawn).toBe(false);
+  session.tracker = { ...session.tracker, phase: 'turns' };
+  session.startTurn(token);
+  expect(session.weaponCarry(token).drawn).toBe(true);
+  expect(session.weaponCarry(second).drawn).toBe(false);
+  session.tracker = { ...session.tracker, entries: [{ token }, { token: second }] };
+  session._publish();
+  expect(session.weaponCarry(second).drawn).toBe(true);
+  expect(session.weaponCarry(spectator).drawn).toBe(false);
+  expect(() => session.setWeaponDrawn(second, false)).toThrow("this creature's turn");
+  session.tracker = { ...session.tracker, entries: [{ token }] };
+  session._publish();
+  expect(session.weaponCarry(second).drawn).toBe(false);
+});
+
+test('saved free-play readiness restores and an unequipped item no longer restores as drawn', () => {
+  const dagger = library.add(token.characterSheetId, 'item:dagger', { equip: true });
+  session.setWeaponDrawn(token, true);
+  const saved = session.snapshot();
+  const recreated = { ...token };
+  const restored = new CombatSession({ library });
+  restored.restore(saved, [recreated]);
+  expect(restored.weaponCarry(recreated)).toMatchObject({ itemId: dagger, drawn: true });
+  library.equip(token.characterSheetId, dagger, false);
+  expect(restored.snapshot().weaponCarry).toBeUndefined();
+  library.equip(token.characterSheetId, dagger, true);
+  restored.restore({ ...saved, weaponCarry: undefined }, [recreated]);
+  expect(restored.weaponCarry(recreated).drawn).toBe(false);
+});
+
 function npcCombat(name) {
   const entry = npcPack.entries.find(
     (candidate) => candidate.kind === 'monster' && candidate.name === name

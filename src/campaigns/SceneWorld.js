@@ -165,6 +165,8 @@ export function captureReadyCampaignScene(
   const savedCombat = snapshotCombat(combat, {
     movementCosts,
     movementSession: gm.characterServices?.combat || combat,
+    library,
+    weaponTokens: creatures,
   });
   if (travel?.arrived && travel.free && travel.cost > 0) {
     const state = savedCombat.states.find((entry) => entry.tokenId === travel.token.id);
@@ -356,6 +358,11 @@ export function applySceneCharacterLinks(gameManager, scene, library) {
       });
   }
   const ids = new Set(library.list().map((character) => character.id));
+  const savedWeaponIds = new Set(
+    (scene.combat.weaponCarry?.drawn ?? []).map(({ tokenId }) => tokenId)
+  );
+  for (const id of gameManager.characterServices.combat.drawnWeapons.keys())
+    if (!savedWeaponIds.has(id)) gameManager.characterServices.combat.drawnWeapons.delete(id);
   for (const id of gameManager.characterServices.combat.histories.keys()) {
     if (!ids.has(id)) gameManager.characterServices.combat.histories.delete(id);
   }
@@ -419,6 +426,11 @@ export async function restoreCampaignScene(gameManager, scene, library, combat) 
   gm.tokenManager._nextTokenId = scene.tokenCounters.nextId;
   gm.tokenManager._tokenTypeCounts = typeCounts;
   combat.restore(scene.combat, gm.placedTokens);
+  await Promise.all(
+    gm.placedTokens.map((token) =>
+      gm.token3DAdapter.refreshTokenWeapon?.(token, null, { settle: true })
+    )
+  );
   const selection = world ? scene.view.focusTokenId : scene.selection;
   const camera = world ? scene.view.camera : scene.camera;
   gm.token3DAdapter.setSelectedToken(
