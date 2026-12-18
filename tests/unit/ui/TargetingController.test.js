@@ -12,6 +12,10 @@ import { sceneState } from '../../helpers/sceneState.js';
 import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { navigationGeometry } from '../../../src/entities/creatures/movement/surfaceGeometry.js';
+import {
+  LIGHT_SWORD_ACTIONS,
+  UNARMED_STRIKE_ACTIONS,
+} from '../../../src/config/HumanoidActionCatalog.js';
 
 jest.mock('../../../src/systems/dice/dice.js', () => ({ rollDiceExpression: jest.fn() }));
 
@@ -114,8 +118,90 @@ test('only one overlay is created by concurrent requests, and no idle frame scan
   expect(gm.getTerrainHeight).not.toHaveBeenCalled();
 });
 
+test('switching a selected attack target updates the preview before a roll and cancels cleanly', async () => {
+  const second = { ...target, id: 'flank', world: { x: 1.5, y: 0, z: 3.5 } };
+  gm.placedTokens.push(second);
+  const original = caster.facingAngle;
+  const face = (gm.token3DAdapter.previewCombatFacing = jest.fn());
+  const { result } = await choose(addSpell('spell:fire-bolt'));
+  controller.root.querySelector('[data-target-token="target"]').click();
+  expect(face).toHaveBeenLastCalledWith(caster, target, null);
+  controller.root.querySelector('[data-target-token="target"]').click();
+  controller.root.querySelector('[data-target-token="flank"]').click();
+  expect(face).toHaveBeenLastCalledWith(caster, second, null);
+  expect(caster.facingAngle).toBe(original);
+  expect(rollDiceExpression).not.toHaveBeenCalled();
+  controller.cancel();
+  await expect(result).resolves.toMatchObject({ cancelled: true });
+  expect(face).toHaveBeenLastCalledWith(caster);
+});
+
+test('one multi-attack picker preserves click order and adds only in-range targets up to the budget', async () => {
+  library.edit(caster.characterSheetId, { classId: 'fighter', level: 11 });
+  const sword = library.add(caster.characterSheetId, 'item:longsword', { equip: true });
+  const other = { ...target, id: 'flank', world: { x: 1.5, y: 0, z: 2.5 } };
+  const distant = { ...target, id: 'far', world: { x: 4.5, y: 0, z: 1.5 } };
+  gm.placedTokens.push(other, distant);
+  const face = (gm.token3DAdapter.previewCombatFacing = jest.fn());
+  await session.startTurn(caster);
+  const ticket = session.prepareAction(caster, `attack:${sword}`);
+  const result = controller.choose(caster, ticket, null, session.status(caster).attacksAvailable);
+  await settle();
+  const button = (id) => controller.root.querySelector(`[data-target-token="${id}"]`);
+  expect(button(distant.id)).toBeNull();
+  button(target.id).click();
+  button(other.id).click();
+  expect(face).toHaveBeenLastCalledWith(caster, target, null);
+  button(target.id).click();
+  expect(button(other.id).disabled).toBe(true);
+  expect(face).toHaveBeenLastCalledWith(caster, target, null);
+  expect(controller.root.querySelector('[aria-label="Attack order"]').children).toHaveLength(3);
+  confirm();
+  expect((await result).attackSelections).toEqual(
+    [target.id, other.id, target.id].map((tokenId) => ({
+      mode: 'melee',
+      targets: [{ tokenId, count: 1 }],
+    }))
+  );
+  expect(rollDiceExpression).not.toHaveBeenCalled();
+  expect(session.status(caster).attacksAvailable).toBe(3);
+  session.cancelAction(ticket);
+});
+
+test('a later selected target moving out of reach does not cost another attack', async () => {
+  library.edit(caster.characterSheetId, { classId: 'fighter', level: 5 });
+  const sword = library.add(caster.characterSheetId, 'item:longsword', { equip: true });
+  const other = {
+    ...target,
+    id: 'flank',
+    characterSheetId: library.create('Flank'),
+    world: { x: 1.5, y: 0, z: 2.5 },
+  };
+  gm.placedTokens.push(other);
+  context.render = jest.fn();
+  rollDiceExpression.mockImplementationOnce(async () => {
+    other.world.z = 5.5;
+    return {
+      cancelled: false,
+      text: '1d20+3 [15] = 18',
+      summary: { label: 'Longsword', naturalD20: 15, total: 18, breakdown: '1d20+3 [15] = 18' },
+    };
+  });
+  await session.startTurn(caster);
+  const pending = performPlayAction(context, `attack:${sword}`);
+  await settle();
+  for (const id of [target.id, other.id])
+    controller.root.querySelector(`[data-target-token="${id}"]`).click();
+  confirm();
+  await pending;
+  expect(rollDiceExpression).toHaveBeenCalledTimes(1);
+  expect(session.status(caster)).toMatchObject({ attacksRemaining: 1, queuedAttacks: 1 });
+  expect(context.rollStatus.textContent).toMatch(/out of range|no longer available/i);
+});
+
 test('a dagger prefers a viable adjacent melee target over an earlier distant thrown candidate', async () => {
   const dagger = library.add(caster.characterSheetId, 'item:dagger', { equip: true });
+  session.setWeaponDrawn(caster, true);
   gm.placedTokens.unshift({
     id: 'far-enemy',
     characterSheetId: library.create('Distant enemy'),
@@ -167,17 +253,24 @@ test('only committed attacks and spells start their corresponding creature visua
   expect(gm.token3DAdapter.playTokenAction).not.toHaveBeenCalled();
   commit.mockRestore();
   const unarmed = await performPlayAction(context, 'attack:unarmed');
-  expect(unarmed.visual.actionId).toBe('combat-unarmed-right');
+  expect(UNARMED_STRIKE_ACTIONS).toContain(unarmed.visual.actionId);
   expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(
     caster,
-    'combat-unarmed-right',
+    unarmed.visual.actionId,
     {
       animationKey: unarmed.visual.animationKey,
     }
   );
   const sword = library.add(caster.characterSheetId, 'item:longsword', { equip: true });
+  session.setWeaponDrawn(caster, true);
   const blade = await performPlayAction(context, `attack:${sword}`);
-  expect(blade.visual.actionId).toMatch(/^combat-blade-(?:cycle-[ab]|[abc])$/);
+  expect([
+    'combat-blade-cycle-a',
+    'combat-blade-cycle-b',
+    'combat-blade-b',
+    'combat-blade-c',
+    ...LIGHT_SWORD_ACTIONS.map(({ id }) => id),
+  ]).toContain(blade.visual.actionId);
   expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(
     caster,
     blade.visual.actionId,
@@ -576,6 +669,12 @@ test('board target selection intercepts the entire left gesture but preserves ri
   const normalInput = jest.fn();
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
     canvas.addEventListener(type, normalInput);
+  gm.pickingService.pickGroundSync.mockReturnValueOnce({
+    grid: { gx: target.gridX, gy: target.gridY },
+    world: target.world,
+  });
+  canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+  expect(controller.active.selection.targets).toEqual([]);
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
     canvas.dispatchEvent(new MouseEvent(type, { button: 0, bubbles: true, cancelable: true }));
   expect(normalInput).not.toHaveBeenCalled();
@@ -588,6 +687,7 @@ test('board target selection intercepts the entire left gesture but preserves ri
 
 test('the melee picker omits self and creatures beyond the selected attack reach', async () => {
   const owned = library.add(caster.characterSheetId, 'item:battleaxe', { equip: true });
+  session.setWeaponDrawn(caster, true);
   gm.placedTokens.push({
     ...target,
     id: 'out-of-reach',
@@ -654,6 +754,7 @@ test('a selected creature that leaves reach is removed instead of becoming a hid
 test('the panel range label and eligible targets follow the selected weapon mode', async () => {
   const owned = library.add(caster.characterSheetId, 'item:dagger');
   library.equip(caster.characterSheetId, owned, true);
+  session.setWeaponDrawn(caster, true);
   gm.placedTokens.push(
     { ...target, id: 'long-range', world: { x: 13.5, y: 0, z: 1.5 } },
     { ...target, id: 'beyond-range', world: { x: 14.5, y: 0, z: 1.5 } }

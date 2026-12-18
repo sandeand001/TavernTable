@@ -1,6 +1,6 @@
 import { DEFAULT_CHARACTER_ID } from '../../../../src/config/CharacterCatalog.js';
 import * as three from 'three';
-import { getManualAction } from '../../../../src/config/HumanoidActionCatalog.js';
+import { getManualAction, MANUAL_ACTIONS } from '../../../../src/config/HumanoidActionCatalog.js';
 import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
 import { linkTokenCharacter } from '../../../../src/entities/creatures/TokenMovement.js';
 import snapshot from '../../../../assets/data/srd2014.json';
@@ -33,6 +33,32 @@ async function fixture(type, height) {
   fixtures.push(f);
   return f;
 }
+
+test('all combat practice clips are playable once and do not move the actor', async () => {
+  const f = await createHumanoidFixture({ type: 'knight', height: 0, animationKeys: ['idle'] });
+  fixtures.push(f);
+  const anchor = { ...f.token.world };
+  const position = f.mesh.position.clone();
+  const clips = MANUAL_ACTIONS.filter(
+    ({ group }) => group === 'combat-practice' || group === 'combat-poses'
+  );
+  expect(clips.length).toBeGreaterThan(20);
+  for (const clip of clips) {
+    await f.adapter.playTokenAction(f.token, clip.id);
+    expect(f.data.current).toBe(clip.animation.key);
+    let horizontalTravel = 0;
+    for (let frame = 0; frame < Math.ceil((f.data.clips[clip.animation.key] + 0.6) * 30); frame++) {
+      stepHumanoid(f, 1 / 30);
+      horizontalTravel = Math.max(
+        horizontalTravel,
+        Math.hypot(f.mesh.position.x - position.x, f.mesh.position.z - position.z)
+      );
+    }
+    expect(f.data.current).toBe('idle');
+    expect(f.token.world).toEqual(anchor);
+    expect(horizontalTravel).toBeLessThan(0.001);
+  }
+}, 120000);
 
 test.each(
   testedHumanoidTypes.flatMap((type) =>
@@ -109,7 +135,7 @@ test.each(['leaf', 'absent'])('a three-joint hand fits %s fingertip markers', as
   const pinky = hand.getObjectByName('mixamorigRightHandPinky1').position;
   const span = index.distanceTo(pinky);
   expect(visual.position.distanceTo(index.clone().lerp(pinky, 0.5))).toBeLessThan(span);
-  expect(f.data.weaponGripSocket.radius).toBeGreaterThan(span * 0.065);
+  expect(f.data.weaponGrips.get(hand.name).socket.radius).toBeGreaterThan(span * 0.065);
 });
 
 test('switching weapons preserves proportional size on an enlarged creature', async () => {

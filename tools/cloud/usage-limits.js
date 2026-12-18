@@ -510,6 +510,18 @@ class CloudUsageLimits {
     transaction.set(this._reference(uid), { ...record, ownedCampaigns: record.ownedCampaigns + 1 });
   }
 
+  async releaseCampaignIfStorageGone(transaction, uid, campaignId) {
+    const reference = this._reference(uid);
+    const outstanding = await transaction.get(
+      reference.collection('objects').where('campaignId', '==', campaignId).limit(1)
+    );
+    if (!outstanding.empty) return false;
+    const record = this._record(await transaction.get(reference), uid);
+    if (record.ownedCampaigns < 1) throw invalidUsage();
+    transaction.set(reference, { ...record, ownedCampaigns: record.ownedCampaigns - 1 });
+    return true;
+  }
+
   _requestAdmission(snapshot, uid) {
     const record = snapshot.exists ? snapshot.data() : { version: 1, uid, timestamps: [] };
     if (

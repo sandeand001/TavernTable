@@ -199,6 +199,49 @@ test('a remote underwater creature retains the visible water surface in its proj
   }
 });
 
+test('projected floors share one exterior cut and only retain authorized geometry', () => {
+  const { gm, adapter } = fixture();
+  const world = gm.campaignWorld;
+  const inside = world.getMap('inside');
+  world.addMap({
+    ...inside,
+    id: 'annex',
+    name: 'Annex',
+    originFeet: { x: 0, y: 15, z: 0 },
+    terrain: { ...inside.terrain, geometry: { version: 1, volumes: [] } },
+  });
+  const projection = new MapProjectionTerrain(gm);
+  const cells = gm.terrainEngine.geometry.getSolidCells();
+  const transform = jest.spyOn(world, 'toCampaignSolid');
+  try {
+    projection._updatePhysicalFloors();
+    expect([...projection.floorMeshes.keys()]).toEqual(['inside', 'annex']);
+    expect(cells.length).toBeGreaterThan(0);
+    expect(transform).toHaveBeenCalledTimes(cells.length);
+    const first = projection.floorBatch;
+
+    const gates = new three.Group();
+    gates.name = 'ConstructionAssets';
+    gates.userData.replacements = [{ structureId: 'gate' }];
+    gm.threeSceneManager.scene.add(gates);
+    projection._updatePhysicalFloors();
+    expect(projection.floorBatch.uuid).toBe(first.uuid);
+
+    gm.playerVisibleMapIds = new Set(['map-main', 'annex']);
+    projection._updatePhysicalFloors();
+    expect([...projection.floorMeshes.keys()]).toEqual(['annex']);
+    gm.playerVisibleMapIds.delete('annex');
+    projection._updatePhysicalFloors();
+    expect(projection.floorBatch).toBeNull();
+    expect(projection.floors.visible).toBe(false);
+  } finally {
+    transform.mockRestore();
+    projection.dispose();
+    for (const token of [...gm.placedTokens]) adapter.onTokenRemoved(token);
+    adapter.disposeMovementRange();
+  }
+});
+
 test('idle floor projection frames reuse meshes without copying map boards', async () => {
   const { gm, adapter } = fixture();
   try {
@@ -416,6 +459,44 @@ test('a connected interior clips curved roofs visually without replacing the phy
       gm.campaignWorld.hasLineOfSight({ x: 12.5, y: 0, z: 12.5 }, { x: 24.5, y: 0, z: 12.5 })
     ).toBe(false);
   } finally {
+    for (const token of [...gm.placedTokens]) adapter.onTokenRemoved(token);
+    adapter.disposeMovementRange();
+  }
+});
+
+test('a castle visit hides and then restores the same floor batch unless the ground changes', () => {
+  const { gm, adapter } = fixture();
+  const saved = gm.campaignWorld.save();
+  const room = saved.maps.find(({ id }) => id === 'inside');
+  room.castleRoom = true;
+  gm.campaignWorld.acceptCheckpoint(saved);
+  const projection = new MapProjectionTerrain(gm);
+  const exterior = gm.terrainEngine.save();
+  const outside = () => {
+    gm.campaignMapId = 'map-main';
+    gm.terrainEngine.configureGeometryBase(null);
+    gm.terrainEngine.load(exterior);
+    gm.terrainEngine.geometry.shareSolidCells(gm.campaignWorld.getMapGeometry(gm.campaignMapId));
+    projection.update(null, []);
+  };
+  try {
+    outside();
+    const original = projection.floorBatch.uuid;
+    projection.clear();
+    gm.campaignMapId = room.id;
+    gm.terrainEngine.configureGeometryBase(0.5);
+    gm.terrainEngine.load({ heights: room.terrain.heights, geometry: room.terrain.geometry });
+    projection.update(null, []);
+    expect(projection.floors.visible).toBe(false);
+    projection.clear();
+    outside();
+    expect(projection.floors.visible).toBe(true);
+    expect(projection.floorBatch.uuid).toBe(original);
+    gm.terrainEngine.setHeightAt(2, 2, 3);
+    projection.update(null, []);
+    expect(projection.floorBatch.uuid).not.toBe(original);
+  } finally {
+    projection.dispose();
     for (const token of [...gm.placedTokens]) adapter.onTokenRemoved(token);
     adapter.disposeMovementRange();
   }
@@ -706,12 +787,12 @@ test('picking a projection resolves to the original creature without changing vi
     await adapter.syncMapProjections();
     gm.threeSceneManager.scene.updateMatrixWorld(true);
     const ray = new three.Raycaster(new three.Vector3(3.5, 0, 10), new three.Vector3(0, 0, -1));
-    expect(adapter.pickTokenByRay(ray, { precise: true })?.token).toBe(window);
+    expect(adapter.pickTokenByRay(ray)?.token).toBe(window);
     expect(gm.campaignMapId).toBe('map-main');
     expect(gm.campaignView.focusTokenId).toBe('token-1');
     window.conditions = ['invisible'];
     await adapter.syncMapProjections();
-    expect(adapter.pickTokenByRay(ray, { precise: true })).toBeNull();
+    expect(adapter.pickTokenByRay(ray)).toBeNull();
     expect(gm.placedTokens).toHaveLength(3);
   } finally {
     for (const token of [...gm.placedTokens]) adapter.onTokenRemoved(token);
@@ -736,7 +817,12 @@ test('a projected creature outside the viewed board never reports its foreign lo
   try {
     await adapter.syncMapProjections();
     gm.threeSceneManager.scene.updateMatrixWorld(true);
-    const pick = new PickingService({ gameManager: gm }).pickGroundSync(440, 400);
+    const picker = new PickingService({ gameManager: gm });
+    // At ground level the foreground slab occludes the model.
+    expect(picker.pickGroundSync(440, 400)).toBeNull();
+    camera.position.y = 0.2;
+    camera.updateMatrixWorld(true);
+    const pick = picker.pickGroundSync(440, 400);
     expect(pick.token).toBe(window);
     expect(pick.grid).toBeNull();
     expect(window.gridX).toBe(1);

@@ -1,3 +1,5 @@
+import { HEAVY_BLADE_VISUALS } from './WeaponVisualCatalog.js';
+
 function clip(file, loop = 'repeat', metadata = {}) {
   return {
     path: `assets/animated-sprites/${file}.fbx`,
@@ -32,6 +34,15 @@ function stanceClip(key, path, clipName) {
 const UAL1_COMBAT = 'assets/animated-sprites/UAL1-Combat.glb';
 const UAL2_COMBAT = 'assets/animated-sprites/UAL2-Combat.glb';
 const UAL2_MELEE = 'assets/animated-sprites/UAL2-Melee.glb';
+const UAL2_SWORD_LIGHT = 'assets/animated-sprites/UAL2-SwordLight.glb';
+const UAL2_HEAVY_CUTS = 'assets/animated-sprites/UAL2-HeavyCuts.glb';
+const UAL2_CLOSE_STRIKES = 'assets/animated-sprites/UAL2-CloseStrikes.glb';
+const UAL2_ARCHERY = 'assets/animated-sprites/UAL2-Archery.glb';
+const UAL2_BLOCKS = 'assets/animated-sprites/UAL2-Blocks.glb';
+const UAL1_SPELLCASTS = 'assets/animated-sprites/UAL1-Spellcasts.glb';
+const UAL1_COMBAT_EVENTS = 'assets/animated-sprites/UAL1-CombatEvents.glb';
+const UAL1_COMBAT_PRACTICE = 'assets/animated-sprites/UAL1-CombatPractice.glb';
+const UAL2_COMBAT_PRACTICE = 'assets/animated-sprites/UAL2-CombatPractice.glb';
 const UAL1_BLADE_CYCLES = 'assets/animated-sprites/UAL1-BladeCycles.glb';
 const UAL1_UNARMED = 'assets/animated-sprites/UAL1-Unarmed.glb';
 const UAL1_STANCES = 'assets/animated-sprites/UAL1-CombatStances.glb';
@@ -57,7 +68,10 @@ const POSTURE_ANIMATIONS = Object.fromEntries(
 );
 
 export const COMBAT_STANCES = Object.freeze({
-  melee: stanceClip('combatMeleeIdle', UAL1_STANCES, 'Sword_Idle'),
+  melee: {
+    ...stanceClip('combatMeleeIdle', UAL1_STANCES, 'Sword_Idle'),
+    plantFeet: true,
+  },
   heavy: {
     ...stanceClip('combatHeavyIdle', UAL2_STANCES, 'Sword_Heavy_A'),
     holdAt: 'start',
@@ -67,7 +81,7 @@ export const COMBAT_STANCES = Object.freeze({
     holdAt: 'end',
   },
   magic: stanceClip('combatMagicIdle', UAL1_STANCES, 'Idle_Loop'),
-  ranged: stanceClip('combatRangedIdle', UAL2_STANCES, 'Bow_Aim_Neutral'),
+  ranged: stanceClip('combatRangedIdle', UAL1_STANCES, 'Sword_Idle'),
   shield: stanceClip('combatShieldIdle', UAL2_STANCES, 'Idle_Shield_Loop'),
 });
 
@@ -146,6 +160,281 @@ const VISUAL_PLAYBACK = {
   releaseOnMovement: true,
 };
 
+export const LIGHT_SWORD_ACTIONS = Object.freeze(
+  [
+    { variant: 'A', impact: 7.5, recovery: 11, approach: 4, evasion: 'upper', ready: 0.18 },
+    { variant: 'B', impact: 7.25, recovery: 13, approach: 4, evasion: 'low', ready: 0.24 },
+    { variant: 'C', impact: 14, recovery: 26, approach: 9, evasion: 'upper', ready: 0.22 },
+  ].map(({ variant, impact, recovery, approach, evasion, ready }) => ({
+    id: `combat-blade-light-${variant.toLowerCase()}`,
+    group: 'actions',
+    hidden: true,
+    label: `Light sword strike ${variant}`,
+    description: 'A committed one-handed sword cut with its authored recovery.',
+    animation: combatClip(
+      `combatBladeLight${variant}`,
+      UAL2_SWORD_LIGHT,
+      `Sword_Light_${variant}_WithRecovery`
+    ),
+    strike: {
+      weapons: ['sword'],
+      impactTime: impact / 30,
+      alignmentStart: approach / 30,
+      recoveryStart: recovery / 30,
+      defence: COMBAT_EVASION.id,
+      evasion,
+    },
+    playback: { ...VISUAL_PLAYBACK, fadeIn: ready, prepareDuration: ready },
+    revertTo: 'idle',
+  }))
+);
+
+export const HEAVY_BLADE_ACTIONS = Object.freeze(
+  [
+    { key: 'A', impact: 14.5, recovery: 22, approach: 9, evasion: 'low' },
+    { key: 'B', impact: 11, recovery: 15, approach: 6, entry: 0.2, evasion: 'upper' },
+    { key: 'C', impact: 15, recovery: 21, approach: 9, entry: 0.2, evasion: 'low' },
+  ].map(({ key, impact, recovery, approach, entry = 0, evasion }) => ({
+    id: `combat-blade-heavy-${key.toLowerCase()}`,
+    group: 'actions',
+    hidden: true,
+    label: `Heavy blade strike ${key}`,
+    description: 'Committed greatsword or greataxe cut and recovery.',
+    animation: combatClip(
+      `combatBladeHeavy${key}`,
+      UAL2_HEAVY_CUTS,
+      `Sword_Heavy_${key}_WithRecovery`
+    ),
+    strike: {
+      weapons: [...HEAVY_BLADE_VISUALS, 'axe'],
+      entryDuration: entry,
+      impactTime: entry + impact / 30,
+      alignmentStart: entry + approach / 30,
+      recoveryStart: entry + recovery / 30,
+      defence: COMBAT_EVASION.id,
+      evasion,
+    },
+    playback: { ...VISUAL_PLAYBACK, fadeIn: 0.28, fadeOut: 0.28, prepareDuration: 0.28 },
+    revertTo: 'idle',
+  }))
+);
+
+export const UNARMED_STRIKE_ACTIONS = Object.freeze(['combat-unarmed-hook', 'combat-unarmed-kick']);
+
+const EXTRA_COMBAT_PREVIEWS = [
+  ['light-d', 'Thrust practice', 'combatLightThrustPreview', UAL2_CLOSE_STRIKES, 'Sword_Light_D'],
+  [
+    'heavy-d',
+    'Heavy overhead practice',
+    'combatHeavyOverheadPreview',
+    UAL2_HEAVY_CUTS,
+    'Sword_Heavy_D',
+  ],
+  ['uppercut', 'Uppercut practice', 'combatUppercutPreview', UAL2_CLOSE_STRIKES, 'Melee_Uppercut'],
+  [
+    'knee',
+    'Knee strike practice',
+    'combatKneePreview',
+    UAL2_CLOSE_STRIKES,
+    'Melee_Knee_WithRecovery',
+  ],
+  ['aim-high', 'Bow aim high', 'combatBowAimUp', UAL2_ARCHERY, 'Bow_Aim_Up'],
+  ['aim-low', 'Bow aim low', 'combatBowAimDown', UAL2_ARCHERY, 'Bow_Aim_Down'],
+  ['rapid-bow', 'Rapid bow practice', 'combatBowRapidPreview', UAL2_ARCHERY, 'Bow_RapidShoot_Loop'],
+  ['shield', 'Shield practice', 'combatShieldPreview', UAL2_BLOCKS, 'Shield_OneShot'],
+  ['parry', 'Sword parry practice', 'combatSwordParry', UAL2_BLOCKS, 'Sword_Block'],
+  ['draw', 'Draw weapon practice', 'combatReadyWeapon', UAL1_COMBAT_EVENTS, 'Sword_Enter'],
+  ['sheathe', 'Sheathe weapon practice', 'combatStowWeapon', UAL1_COMBAT_EVENTS, 'Sword_Exit'],
+  ['chest-hit', 'Chest hit practice', 'combatChestHitPreview', UAL1_COMBAT_EVENTS, 'Hit_Chest'],
+  ['head-hit', 'Head hit practice', 'combatHeadHitPreview', UAL1_COMBAT_EVENTS, 'Hit_Head'],
+  ['body-hit', 'Body hit practice', 'combatBodyHitPreview', UAL1_COMBAT_EVENTS, 'Hit_Stomach'],
+  [
+    'left-hit',
+    'Left shoulder hit practice',
+    'combatLeftHitPreview',
+    UAL1_COMBAT_EVENTS,
+    'Hit_Shoulder_L',
+  ],
+  [
+    'right-hit',
+    'Right shoulder hit practice',
+    'combatRightHitPreview',
+    UAL1_COMBAT_EVENTS,
+    'Hit_Shoulder_R',
+  ],
+  ['collapse-a', 'Collapse A practice', 'combatCollapseA', UAL1_COMBAT_EVENTS, 'Death01'],
+  ['collapse-b', 'Collapse B practice', 'combatCollapseB', UAL1_COMBAT_EVENTS, 'Death02'],
+].map(([id, label, key, path, source]) => ({
+  id: `action-${id}-preview`,
+  group: path === UAL1_COMBAT_EVENTS ? 'combat-poses' : 'combat-practice',
+  label,
+  description: 'Preview an authored combat motion without applying any attack or movement.',
+  animation: combatClip(key, path, source),
+  playback: VISUAL_PLAYBACK,
+  revertTo: 'idle',
+}));
+
+const SOURCE_PRACTICE_ACTIONS = [
+  [
+    'stand-down',
+    'Unarmed stand-down',
+    'combatStandDownPreview',
+    UAL1_COMBAT_PRACTICE,
+    'PunchKick_Exit',
+  ],
+  [
+    'hold-cast',
+    'Brief one-hand channel',
+    'combatHoldCastPreview',
+    UAL1_COMBAT_PRACTICE,
+    'Spell_Simple_Idle_Loop',
+  ],
+  [
+    'hold-double',
+    'Brief two-hand channel',
+    'combatHoldDoublePreview',
+    UAL1_COMBAT_PRACTICE,
+    'Spell_Double_Idle_Loop',
+  ],
+  [
+    'knockback',
+    'Knockback pose in place',
+    'combatKnockbackPreview',
+    UAL2_COMBAT_PRACTICE,
+    'Hit_Knockback',
+  ],
+  [
+    'shield-break',
+    'Shield break practice',
+    'combatShieldBreakPreview',
+    UAL2_COMBAT_PRACTICE,
+    'Idle_Shield_Break',
+  ],
+  [
+    'melee-combo',
+    'Close-strike combo',
+    'combatMeleeComboPreview',
+    UAL2_COMBAT_PRACTICE,
+    'Melee_Combo',
+  ],
+  [
+    'shield-dash',
+    'Shield dash in place',
+    'combatShieldDashPreview',
+    UAL2_COMBAT_PRACTICE,
+    'Shield_Dash',
+  ],
+  [
+    'shield-run',
+    'Shield sprint in place',
+    'combatShieldRunPreview',
+    UAL2_COMBAT_PRACTICE,
+    'Sprint_Shield_Loop',
+  ],
+  [
+    'sword-dash',
+    'Sword dash in place',
+    'combatSwordDashPreview',
+    UAL2_COMBAT_PRACTICE,
+    'Sword_Dash',
+  ],
+  [
+    'light-combo',
+    'Light sword combo',
+    'combatLightComboPreview',
+    UAL2_COMBAT_PRACTICE,
+    'Sword_Light_Combo',
+  ],
+  [
+    'regular-combo',
+    'Regular sword combo',
+    'combatRegularComboPreview',
+    UAL2_COMBAT_PRACTICE,
+    'Sword_Regular_Combo',
+  ],
+].map(([id, label, key, path, source], index) => ({
+  id: `action-${id}-preview`,
+  group: index < 5 ? 'combat-poses' : 'combat-practice',
+  label,
+  description: 'Play one authored motion in place without spending resources or resolving combat.',
+  animation: combatClip(key, path, source),
+  playback: VISUAL_PLAYBACK,
+  revertTo: 'idle',
+}));
+
+const PROJECTILE_ACTIONS = [
+  ['combat-ranged-bow', 'combatBowShot', UAL2_ARCHERY, 'Bow_Shot_WithNotch', 'arrow', 2.76, 3, 1.6],
+  [
+    'combat-ranged-throw',
+    'combatOverhandThrow',
+    UAL2_CLOSE_STRIKES,
+    'OverhandThrow',
+    'thrown',
+    0.59,
+    0.97,
+    1,
+  ],
+  [
+    'action-cast-quick',
+    'actionCastQuick',
+    UAL1_SPELLCASTS,
+    'Cast_Simple',
+    'bolt',
+    0.85,
+    1.26,
+    1,
+    'Left',
+  ],
+  ['combat-cast-double', 'combatCastDouble', UAL1_SPELLCASTS, 'Cast_Double', 'bolt', 0.88, 1.33, 1],
+].map(
+  ([
+    id,
+    key,
+    path,
+    source,
+    projectile,
+    releaseTime,
+    impactTime,
+    timeScale,
+    releaseHand = 'Right',
+  ]) => ({
+    id,
+    group: 'actions',
+    hidden: id !== 'action-cast-quick',
+    label: id === 'action-cast-quick' ? 'Quick Spell' : source.replaceAll('_', ' '),
+    description: 'Present the authored preparation, release and recovery.',
+    animation: combatClip(key, path, source),
+    strike: {
+      projectile,
+      releaseHand,
+      releaseTime,
+      impactTime,
+      evasion: 'upper',
+      defence: COMBAT_EVASION.id,
+    },
+    playback: { ...VISUAL_PLAYBACK, timeScale },
+    revertTo: 'idle',
+  })
+);
+
+const SHOVE_ACTIONS = [false, true].map((armed) => ({
+  id: armed ? 'action-shove-braced' : 'action-shove-attempt',
+  group: 'actions',
+  hidden: armed,
+  label: 'Shove attempt',
+  description: 'Present the shove attempt. Resolve the contest or save and any push manually.',
+  animation: combatClip(
+    armed ? 'combatShoveBraced' : 'combatShoveAttempt',
+    UAL1_COMBAT_EVENTS,
+    'Shove_Attempt'
+  ),
+  ...(armed ? { holdArms: ['Left', 'Right'] } : {}),
+  playback: { ...VISUAL_PLAYBACK, fadeIn: 0.2, fadeOut: 0.25, prepareDuration: 0.2 },
+  revertTo: 'idle',
+}));
+
+const UNARMED_STEP_END = 13 / 30;
+
 export const MANUAL_ACTIONS = [
   ...[
     ['left', 'Punch_Jab', 'combatUnarmedLeft'],
@@ -159,27 +448,49 @@ export const MANUAL_ACTIONS = [
     description: 'Committed equipment-compatible unarmed presentation.',
     animation: {
       ...combatClip(key, UAL1_UNARMED, clipName),
-      ...(limb === 'kick'
-        ? {}
-        : {
-            stepApproach: {
-              ...combatClip('unarmedStepSource', UAL1_BLADE_CYCLES, 'Sword_Attack'),
-              end: 13 / 30,
-            },
-          }),
+      stepApproach: {
+        ...combatClip('unarmedStepSource', UAL1_BLADE_CYCLES, 'Sword_Attack'),
+        end: UNARMED_STEP_END,
+        keepStrikeStance: limb === 'kick',
+      },
     },
     strike: {
       limb: limb === 'left' ? 'left-hand' : limb === 'right' ? 'right-hand' : 'right-foot',
-      impactTime: limb === 'kick' ? 16 / 30 : 13 / 30 + (limb === 'left' ? 6 / 30 : 12 / 30),
-      alignmentStart: limb === 'kick' ? 4 / 30 : 8 / 30,
-      alignmentEnd: limb === 'kick' ? 16 / 30 : 13 / 30,
-      recoveryStart: limb === 'kick' ? 20 / 30 : 13 / 30 + (limb === 'left' ? 26 / 30 : 1),
-      reverseStep: limb !== 'kick',
+      impactTime: UNARMED_STEP_END + (limb === 'kick' ? 16 : limb === 'left' ? 6 : 12) / 30,
+      alignmentStart: 0,
+      alignmentEnd: UNARMED_STEP_END,
+      defence: COMBAT_EVASION.id,
+      evasion: limb === 'kick' ? 'low' : 'upper',
     },
     holdArms: limb === 'kick' ? ['Left', 'Right'] : [limb === 'left' ? 'Right' : 'Left'],
     playback: { ...VISUAL_PLAYBACK, fadeIn: 0.2, fadeOut: 0.2, prepareDuration: 0.2 },
     revertTo: 'idle',
   })),
+  {
+    id: 'combat-unarmed-hook',
+    group: 'actions',
+    hidden: true,
+    label: 'Unarmed hook',
+    description: 'A committed empty-handed hook with its authored recovery.',
+    animation: {
+      ...combatClip('combatUnarmedHook', UAL2_CLOSE_STRIKES, 'Melee_Hook_WithRecovery'),
+      stepApproach: {
+        ...combatClip('unarmedStepSource', UAL1_BLADE_CYCLES, 'Sword_Attack'),
+        end: UNARMED_STEP_END,
+      },
+    },
+    strike: {
+      limb: 'right-hand',
+      impactTime: 20 / 30,
+      alignmentStart: 0,
+      alignmentEnd: UNARMED_STEP_END,
+      defence: COMBAT_EVASION.id,
+      evasion: 'upper',
+    },
+    holdArms: ['Left'],
+    playback: { ...VISUAL_PLAYBACK, fadeIn: 0.2, fadeOut: 0.2, prepareDuration: 0.2 },
+    revertTo: 'idle',
+  },
   {
     id: 'emote-defeated',
     group: 'emotes',
@@ -390,14 +701,25 @@ export const MANUAL_ACTIONS = [
     playback: VISUAL_PLAYBACK,
     revertTo: 'idle',
   },
+  ...PROJECTILE_ACTIONS,
   {
-    id: 'action-cast-quick',
+    id: 'combat-cast-touch',
     group: 'actions',
-    label: 'Quick Spell',
-    description: 'Preview a quick spell gesture. No spell effects or rules are applied.',
-    icon: '\u2728',
-    accent: '#a78bfa',
-    animation: combatClip('actionCastQuick', UAL1_COMBAT, 'Spell_Simple_Shoot'),
+    hidden: true,
+    label: 'Touch spell',
+    description: 'Present a committed touch spell at the caster hand.',
+    animation: combatClip('combatCastTouch', UAL1_SPELLCASTS, 'Cast_Simple'),
+    strike: {
+      limb: 'right-hand',
+      // Preserve the saved receipt; the source cast extends the other hand.
+      presentationLimb: 'left-hand',
+      impactTime: 0.86,
+      alignmentStart: 0.32,
+      recoveryStart: 1.02,
+      plantedSteps: 3,
+      defence: COMBAT_EVASION.id,
+      evasion: 'upper',
+    },
     playback: VISUAL_PLAYBACK,
     revertTo: 'idle',
   },
@@ -450,6 +772,11 @@ export const MANUAL_ACTIONS = [
     playback: VISUAL_PLAYBACK,
     revertTo: 'idle',
   })),
+  ...LIGHT_SWORD_ACTIONS,
+  ...HEAVY_BLADE_ACTIONS,
+  ...EXTRA_COMBAT_PREVIEWS,
+  ...SOURCE_PRACTICE_ACTIONS,
+  ...SHOVE_ACTIONS,
 ];
 
 export const HUMANOID_ANIMATIONS = {
@@ -465,8 +792,24 @@ export const HUMANOID_ANIMATIONS = {
   ),
 };
 
+export const HUMANOID_MOTION_FILE = 'assets/animated-sprites/humanoid-motion.bin';
+export const HUMANOID_MOTION_PATHS = new Set(
+  Object.values(HUMANOID_ANIMATIONS)
+    .filter(({ lazy, format = 'FBX', rig }) => !lazy && format === 'FBX' && !rig)
+    .map(({ path }) => path)
+);
+
 const manualActions = new Map(MANUAL_ACTIONS.map((action) => [action.id, action]));
 
 export function getManualAction(commandId) {
   return manualActions.get(commandId === 'emote-jump' ? 'emote-rumba' : commandId) || null;
+}
+
+export function matchesStrikePlacement(strike, { limb, weapon, projectile }) {
+  return (
+    !!strike &&
+    limb === strike.limb &&
+    projectile === strike.projectile &&
+    (!strike.weapons || strike.weapons.includes(weapon))
+  );
 }

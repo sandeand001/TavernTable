@@ -545,6 +545,13 @@
   version-2 records require matching valid generations. Canonical character
   deletion revokes affected assignments in the same publication transaction.
   Player gameplay and live-stream/asset revocation remain gated for later work.
+- **Cloud campaign Trash**: only the current owner can trash or restore a
+  campaign. Trashing ends live play and fences both owner and member access at
+  the campaign head without discarding the saves, backups or seats. Restore
+  checks the Trash entry's identity and the server's 30-day deadline, then
+  returns the same paused campaign. The normal bounded cloud maintenance
+  retires expired data and confirms private storage retirement before releasing
+  account capacity. Starting cleanup durably prevents a late restore.
 - **Cloud emulator loop (implemented development tooling only)**: explicit
   `demo-taverntable` Auth/Firestore/Storage endpoints are loopback-only and
   conflicting SDK settings fail closed. Real SDK integration uses native Node
@@ -766,6 +773,12 @@
   rules/models, scoped SDK authority, isolated Linux runtime and approved real
   HTTPS off-turn/Free Play/bidirectional motion/physical-dice/pause/rejoin gates
   passed without changing real accounts, hosted frontend or routine-save UX.
+- **Visible-grid dice**: the board's terrain and token collision snapshot
+  determines each die's actual resting face. The local roller's camera clips
+  the board to a convex set of physical walls. Shared rolls keep their existing
+  authority and visibility rules: a player's host-resolved trajectory can be
+  re-positioned over another visible grid without resimulation or a new face.
+  Stuck dice relaunch at most twice without changing any other die's value.
 - **Scoped participant cache (M3-06 through M3-09 development gates verified; activation gated)**:
   private IndexedDB checkpoint entries are separate from edition-local public
   resource databases and are keyed by UID hash, campaign, schema, member seat/
@@ -1116,12 +1129,24 @@
   remaining route without publishing an abandoned destination.
   Pending destinations are session-local and are not replayed from checkpoints.
 - **Manual combat turn**: a scene-memory owner and action/bonus/reaction/attack
-  ledger. Start/End Turn is explicit, not initiative ordering. Starting a turn
+  ledger. Without a turn tracker, Start/End Turn is explicit. Starting a turn
   refreshes that creature's budgets and global turn-limited custom uses; ending
   it does not refresh them. Persistent slots/resources are separate.
   **Attacks left** is derived from unspent actions and any ongoing Attack-action
   sequence, honoring class/level and manual attack-count overrides. The internal
   ongoing sequence starts at zero; it must not grant free attacks at turn start.
+- **Turn tracker**: the optional initiative order saved with combat state. The DM
+  starts combat by choosing combatants (the viewed map is preselected); each one
+  rolls initiative from its sheet, and players use a host-derived roll. The first
+  roll counts, while the DM may type any value, add or remove combatants and swap
+  exact ties. Higher initiative acts first, then the higher modifier. Turn 1
+  starts once everyone has a value; any End Turn or **Next turn** starts the next
+  eligible combatant, and wrapping increments the round. NPCs at 0 HP are
+  skipped; player characters at 0 HP still act. **Take turn now** is a DM-only
+  out-of-order override. A DM mass NPC roll is digital and unpublished. Players
+  see order, round and current turn for creatures they can see, never values.
+  Concurrent DM and player changes to different combatants merge instead of
+  pausing; changes to the same combatant still require explicit resolution.
 - **Player action Undo**: bounded server-owned transient receipts, scoped to the
   authenticated session and actor, pinned to committed scene/character revisions.
   Accepted player commands carry matching receipts forward; turn changes, external
@@ -1344,7 +1369,7 @@
   editions; its object mode remains a manual-sized point reminder. Explicit custom
   profiles can multiply dimensions, become a size or grow to a minimum size,
   relative to the token's base size tag. Recasts of one source do not compound.
-  Models, selection colliders, overhead tokens and public player views share the
+  Models, overhead tokens and public player views share the
   scale; end, expiry, concentration loss and Undo restore surviving sources.
   Ground-locomotion cadence compensates for scale without changing world speed
   or rules costs; live size updates preserve the playing clip's phase.

@@ -338,6 +338,13 @@ function planSurfaceRoute(range, route, { mapId, allowanceFeet, incomingDirectio
       : segments,
     allowanceFeet,
     startState: { kind: 'ground', mapId, surfaceId: range.start.surfaceId },
+    resolveClippedStop(point) {
+      // The last stride can cross a seam after the creature runs out of movement.
+      const stop = destinationCell(range, point);
+      if (!stop)
+        throw new PhysicalRouteUnavailableError('The walk has no supported stop at this distance');
+      return { kind: 'ground', mapId, surfaceId: stop.surfaceId };
+    },
   });
 }
 

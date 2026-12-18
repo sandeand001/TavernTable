@@ -8,8 +8,6 @@
 import {
   DEFAULT_BILLBOARD_SIZE,
   TOKEN_3D_MODELS,
-  SELECTION_COLLIDER_HEIGHT,
-  SELECTION_COLLIDER_RADIUS_RATIO,
 } from '../../config/token-adapter/MannequinConfig.js';
 import { cloneHumanoidRig, normalizeQuaterniusRig } from './HumanoidRig.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
@@ -116,8 +114,6 @@ async function _create3DToken(tokenEntry, scene, config, { recordOrientation = t
     const baseName = tokenEntry.id || tokenEntry.creature?.type || typeKey || 'unk';
     container.name = `Token3D:${baseName}`;
     container.add(clone);
-
-    this._attachSelectionCollider(container, three, config);
 
     if (config.baseRotation) {
       container.rotation.set(
@@ -508,59 +504,6 @@ function _getMeshVerticalOffset(mesh) {
   return base + manual + grip + (mesh.userData.__ttFurnitureOffset?.y ?? 0);
 }
 
-function _attachSelectionCollider(container, three, config = {}) {
-  if (!container || !three) return;
-  if (!container.userData) container.userData = {};
-  if (container.userData.__ttSelectionCollider) return;
-
-  try {
-    const tileSize = Math.max(this.gameManager?.spatial?.tileWorldSize || 1, 1e-4);
-    const radiusSetting = Number.isFinite(config.selectionColliderRadius)
-      ? config.selectionColliderRadius
-      : tileSize * SELECTION_COLLIDER_RADIUS_RATIO;
-    const heightSetting = Number.isFinite(config.selectionColliderHeight)
-      ? config.selectionColliderHeight
-      : SELECTION_COLLIDER_HEIGHT;
-    const radius = Math.max(radiusSetting, tileSize * 0.3);
-    const height = Math.max(heightSetting, tileSize * 0.8);
-
-    const geometry = new three.CylinderGeometry(radius, radius, height, 14, 1, false);
-    const material = new three.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      depthTest: false,
-    });
-    const collider = new three.Mesh(geometry, material);
-    collider.name = 'TokenSelectionCollider';
-    collider.position.y = height * 0.5;
-    collider.renderOrder = -10;
-    container.add(collider);
-    container.userData.__ttSelectionCollider = collider;
-    container.userData.__ttSelectionColliderBaseY = collider.position.y;
-    this._updateSelectionColliderHeight(container);
-  } catch (_) {
-    /* ignore collider issues */
-  }
-}
-
-function _updateSelectionColliderHeight(container) {
-  if (!container?.userData) return;
-  const collider = container.userData.__ttSelectionCollider;
-  if (!collider || !collider.position) return;
-  const baseY = Number.isFinite(container.userData.__ttSelectionColliderBaseY)
-    ? container.userData.__ttSelectionColliderBaseY
-    : collider.position.y;
-  const manualOffset = Number.isFinite(container.userData.__ttManualVerticalOffset)
-    ? container.userData.__ttManualVerticalOffset
-    : 0;
-  const nextY = baseY - manualOffset;
-  if (collider.position.y !== nextY) {
-    collider.position.y = nextY;
-  }
-}
-
 function _positionMesh(mesh, tokenEntry) {
   if (tokenEntry?.presentationOnly === true) {
     this._applyMeshWorldPosition(mesh, tokenEntry.world);
@@ -653,7 +596,5 @@ export function installMeshFactoryMethods(prototype) {
   prototype._cloneTemplate = _cloneTemplate;
   prototype._applyCommonMetadata = _applyCommonMetadata;
   prototype._getMeshVerticalOffset = _getMeshVerticalOffset;
-  prototype._attachSelectionCollider = _attachSelectionCollider;
-  prototype._updateSelectionColliderHeight = _updateSelectionColliderHeight;
   prototype._positionMesh = _positionMesh;
 }

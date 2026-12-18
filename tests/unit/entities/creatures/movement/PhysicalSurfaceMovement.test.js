@@ -6,6 +6,7 @@ import {
   planPhysicalSurfaceMovement,
   createPhysicalSurfaceReachability,
   PhysicalRouteUnavailableError,
+  physicalSurfaceRoute,
 } from '../../../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
 import { createPhysicalMovementArea } from '../../../../../src/entities/creatures/movement/physicalMovementArea.js';
 import {
@@ -971,6 +972,84 @@ test('the physical perimeter retains a small unsupported opening between coarse 
   ).toBe(true);
   const field = createPhysicalSurfaceReachability(range, { mapId: 'map-main' });
   expect(field.contains({ x: 31.5, y: 0, z: 31.5 })).toBe(false);
+});
+
+function pavingJoint(gapFeet) {
+  const terrain = geometry(15, 15);
+  for (const [id, from, to] of [
+    ['apron', 0, 5 - gapFeet / 2],
+    ['lane', 5 + gapFeet / 2, 15],
+  ])
+    terrain.addSolid({
+      id,
+      bounds: { min: { x: from, y: -0.2, z: 0 }, max: { x: to, y: 0.04, z: 15 } },
+    });
+  return {
+    geometry: terrain,
+    mapId: 'yard',
+    start: { x: 2.5, y: 0.04, z: 7.5 },
+    goal: { x: 7.5, y: 0.04, z: 7.5 },
+  };
+}
+
+test('a clipped walk stops on the actual paving, not the next slab beyond its allowance', () => {
+  const route = pavingJoint(0);
+  const plan = planPhysicalSurfaceMovement({ ...route, allowanceFeet: 2 });
+  expect(plan.status).toBe('partial');
+  expect(plan.endpoint.x).toBeCloseTo(4.5);
+  expect(plan.costFeet).toBeCloseTo(2, 8);
+  expect(plan.stopState).toEqual({ kind: 'ground', mapId: 'yard', surfaceId: 'apron' });
+  expect(plan.segments.at(-1).stopState).toEqual(plan.stopState);
+  const stop = physicalSurfaceRoute(plan).at(-1);
+  expect(stop.surfaceId).toBe(plan.stopState.surfaceId);
+  expect(
+    route.geometry.findSupport(stop.xFeet, stop.zFeet, {
+      surfaceId: stop.surfaceId,
+      belowFeet: stop.heightFeet + 1e-6,
+      clearanceFeet: 5,
+    })
+  ).toMatchObject({ heightFeet: plan.endpoint.y });
+  const next = planPhysicalSurfaceMovement({ ...route, start: plan.endpoint, allowanceFeet: 3 });
+  expect(next.status).toBe('complete');
+  expect(next.stopState.surfaceId).toBe('lane');
+});
+
+test('a turn clipped before the joint still uses the departure slab in the reverse direction', () => {
+  const { start, goal, ...yard } = pavingJoint(0);
+  const plan = planPhysicalSurfaceMovement({
+    ...yard,
+    start: goal,
+    goal: start,
+    incomingDirection: { x: 0, z: 1 },
+    allowanceFeet: 2,
+  });
+  expect(plan.segments.at(-1).kind).toBe('cubic');
+  expect(plan.costFeet).toBeCloseTo(2, 7);
+  expect(plan.endpoint.x).toBeGreaterThan(5);
+  expect(plan.stopState.surfaceId).toBe('lane');
+});
+
+test('adjacent squares cannot form a level walking segment over a gap in the paving', () => {
+  expect(() => planPhysicalSurfaceMovement({ ...pavingJoint(2), allowanceFeet: 30 })).toThrow(
+    /no clear supported physical route/i
+  );
+});
+
+test('a cut through one floor blocks both the reachable area and a precise walking destination', () => {
+  const terrain = geometry(15, 15);
+  terrain.carve({
+    id: 'slot',
+    throughTerrain: true,
+    bounds: { min: { x: 4, y: -10, z: 0 }, max: { x: 6, y: 1, z: 15 } },
+  });
+  const start = { x: 7.5, y: 0, z: 7.5 };
+  const goal = { x: 2.5, y: 0, z: 7.5 };
+  const mapId = 'yard';
+  const field = createPhysicalSurfaceReachability(physicalRange(terrain, start), { mapId });
+  expect(field.contains(goal)).toBe(false);
+  expect(() =>
+    planPhysicalSurfaceMovement({ geometry: terrain, start, goal, allowanceFeet: 30, mapId })
+  ).toThrow(/no clear supported physical route/i);
 });
 
 test('the physical planner clips a free-angle destination to the available routed distance', () => {

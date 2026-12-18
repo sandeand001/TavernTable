@@ -29,6 +29,7 @@ export const CLOUD_FREE_ROAM_MOVE_LIMIT = 48;
 export const isCloudUUID = (value) =>
   typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
 export const CLOUD_INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const CLOUD_CAMPAIGN_TRASH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const isCloudDigest = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 export const isCloudAccessGeneration = (value) => Number.isSafeInteger(value) && value >= 0;
 export const CLOUD_ACCESS_SEAT_HEADER = 'X-TavernTable-Seat';
@@ -468,6 +469,27 @@ export function isCloudCampaignAccess(value) {
     supportedEditions.some(
       (profile) => profile.id === campaign.ruleset && profile.srd === campaign.coreVersion
     )
+  );
+}
+
+export function isCloudCampaignTrash(value) {
+  return (
+    record(value) &&
+    keys(value, ['id', 'trashedAt', 'restoreUntil']) &&
+    isCloudUUID(value.id) &&
+    typeof value.trashedAt === 'string' &&
+    typeof value.restoreUntil === 'string' &&
+    Date.parse(value.restoreUntil) - Date.parse(value.trashedAt) === CLOUD_CAMPAIGN_TRASH_TTL_MS
+  );
+}
+
+export function isCloudCampaignTrashReceipt(value) {
+  return (
+    record(value) &&
+    keys(value, ['version', 'campaignId', 'trash']) &&
+    value.version === 1 &&
+    isCloudUUID(value.campaignId) &&
+    (value.trash === null || isCloudCampaignTrash(value.trash))
   );
 }
 

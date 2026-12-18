@@ -8,21 +8,28 @@ import { testIndexedDB } from '../../helpers/indexedDB.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import { installHumanoidAssetFiles } from '../../helpers/humanoid-fixture.js';
 import { sceneActorPlacement } from '../../../src/scene/token-adapter/SavedPlacements.js';
+import snapshot from '../../../assets/data/srd2014.json';
 import {
   createConnectedTravelBoard,
   disposeConnectedTravelBoard,
 } from '../../helpers/connectedTravelBoard.js';
 
-async function fixture({ startAutosave = true, extraActor = false } = {}) {
+async function fixture({ startAutosave = true, extraActor = false, weaponEntry = null } = {}) {
   const store = new CampaignStore({
     indexedDB: testIndexedDB(),
     packs: [{ id: 'srd-2014', ruleset: '2014', version: '5.1', core: true }],
   });
   store.storageInfo = { kind: 'host' };
   const campaign = await store.create({ name: 'Shared movement', ruleset: '2014' });
-  const catalog = { ruleset: '2014', entries: [], classes: [], enabledEntryIds: [] };
+  const catalog = {
+    ruleset: '2014',
+    entries: weaponEntry ? [weaponEntry] : [],
+    classes: [],
+    enabledEntryIds: weaponEntry ? [weaponEntry.id] : [],
+  };
   const library = await CampaignCharacters.open({ store, campaignId: campaign.id, catalog });
   const characterId = await library.create('Scout');
+  if (weaponEntry) await library.add(characterId, weaponEntry.id, { equip: true });
   const extraCharacterId = extraActor ? await library.create('Guard') : null;
   const saved = sceneState({ characterId, name: 'Scout' });
   saved.terrain.heights = Array.from({ length: 5 }, () => Array(5).fill(0));
@@ -455,9 +462,10 @@ test('a local DM movement rebases over a simultaneous player move on a different
   }
 });
 
-test('a local movement-cost patch merges independent combat state from a player actor', async () => {
+test('a local movement-cost patch preserves a player actor budget and drawn weapon', async () => {
   const { store, campaign, library, gm, autosave, parent, notice, close } = await fixture({
     extraActor: true,
+    weaponEntry: snapshot.entries.find(({ id }) => id === 'item:longsword'),
   });
   try {
     const local = gm.placedTokens[1];
@@ -480,6 +488,9 @@ test('a local movement-cost patch merges independent combat state from a player 
         movementSpent: 10,
       },
     ];
+    const { id: tokenId, characterId } = canonical.creatures[0];
+    const itemId = library.get(characterId).equipment[0].id;
+    canonical.combat.weaponCarry = { combatants: [], drawn: [{ tokenId, characterId, itemId }] };
     await store.commitScene(campaign.id, {
       ruleset: library.ruleset,
       revision: before.sceneRevision,
@@ -507,6 +518,8 @@ test('a local movement-cost patch merges independent combat state from a player 
         expect.objectContaining({ tokenId: 'token-2', movementSpent: 5 }),
       ])
     );
+    expect(saved.combat.weaponCarry.drawn).toEqual([{ tokenId, characterId, itemId }]);
+    expect(combat.weaponCarry(gm.placedTokens[0])).toMatchObject({ itemId, drawn: true });
   } finally {
     close();
   }
@@ -883,6 +896,83 @@ test('a canonical resource update arriving during a DM draft stays paused withou
     const authoritative = decodeScene(saved.scene, { ruleset: library.ruleset, library });
     expect(authoritative.creatures[0].pose.world.x).toBe(1.5);
     expect(saved.revision).toBe(incoming.revision);
+  } finally {
+    close();
+  }
+});
+
+async function initiativeRace(localValue, remoteValue, remoteTokenId) {
+  const fixed = await fixture({ extraActor: true });
+  const { store, campaign, library, gm, autosave } = fixed;
+  const combat = gm.characterServices.combat;
+  combat.startCombat([...gm.placedTokens]);
+  await autosave.flush();
+  const before = await store.readCharacters(campaign.id);
+  const canonical = decodeScene(before.scene, { ruleset: library.ruleset, library });
+  canonical.combat.tracker.entries = [
+    { tokenId: remoteTokenId, initiative: remoteValue, modifier: 0 },
+    ...canonical.combat.tracker.entries.filter(({ tokenId }) => tokenId !== remoteTokenId),
+  ];
+  await store.commitScene(campaign.id, {
+    ruleset: library.ruleset,
+    revision: before.sceneRevision,
+    charactersRevision: before.revision,
+    scene: encodeScene(canonical, { ruleset: library.ruleset, library }),
+  });
+  combat.setInitiative(gm.placedTokens[1], localValue);
+  fixed.notice({
+    type: 'campaign',
+    campaignId: campaign.id,
+    actorId: 'player',
+    kind: 'playerCommand',
+  });
+  for (
+    let check = 0;
+    check < 100 && !fixed.parent.textContent.match(/up to date|conflict|paused/i);
+    check++
+  )
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  return fixed;
+}
+
+test('a local DM initiative value rebases over a simultaneous player initiative roll', async () => {
+  const { store, campaign, library, gm, autosave, parent, close } = await initiativeRace(
+    12,
+    15,
+    'token-1'
+  );
+  try {
+    expect(parent.textContent).not.toMatch(/conflict|paused|reopen/i);
+    expect(
+      gm.characterServices.combat
+        .turnOrderStatus()
+        .entries.map(({ token, initiative }) => [token.id, initiative])
+    ).toEqual([
+      ['token-1', 15],
+      ['token-2', 12],
+    ]);
+    await autosave.flush();
+    const saved = decodeScene((await store.readScene(campaign.id)).scene, {
+      ruleset: library.ruleset,
+      library,
+    });
+    expect(saved.combat.tracker).toMatchObject({
+      phase: 'initiative',
+      entries: [
+        { tokenId: 'token-1', initiative: 15 },
+        { tokenId: 'token-2', initiative: 12 },
+      ],
+    });
+  } finally {
+    close();
+  }
+});
+
+test('competing initiative values for the same creature still pause for explicit resolution', async () => {
+  const { autosave, parent, close } = await initiativeRace(12, 15, 'token-2');
+  try {
+    expect(parent.textContent).toMatch(/conflict|paused/i);
+    expect(autosave.sharedConflict).toBeTruthy();
   } finally {
     close();
   }

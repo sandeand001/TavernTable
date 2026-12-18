@@ -6,6 +6,7 @@ import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
 import { planConnection, connectionEntryDistance } from './CampaignConnections.js';
+import { doorwayArrivalCamera } from './CampaignConnectionGeometry.js';
 import {
   localWorldToCampaign,
   campaignToLocalWorld,
@@ -25,7 +26,13 @@ import { interiorStairLayout, stairPointToUpper } from './InteriorStairGeometry.
 import { createInteriorExteriorWalls } from './InteriorExteriorWalls.js';
 
 import { DEFAULT_LOCATION_ID, mapLocationId } from './CampaignLocations.js';
-import { doorLeafCells, logicalDoorwayOccupied, physicalDoorCells } from './CampaignDoors.js';
+import {
+  alderMappedDoorPanel,
+  doorLeafCells,
+  logicalDoorwayOccupied,
+  physicalDoorCells,
+} from './CampaignDoors.js';
+import { isHearthfoldCastleHatch } from './HearthfoldCellarHatch.js';
 import { hearthfoldPortcullis, hearthfoldPortcullisGroups } from './HearthfoldGatehouse.js';
 import { outdoorWallAccesses, planOutdoorWallAccess } from './OutdoorWallAccess.js';
 import { nativeGatehouseRoofs } from './HearthfoldGatehouseRoof.js';
@@ -94,13 +101,14 @@ function plannedHatchOccupied(world, hatch, creatures, opening) {
   return false;
 }
 
-export function focusCampaignSceneView(view, tokenId, mapId, position) {
+export function focusCampaignSceneView(view, tokenId, mapId, position, doorway = undefined) {
   const cameras = new Map((view.cameras || []).map(({ mapId: id, camera }) => [id, copy(camera)]));
   cameras.set(view.mapId, copy(view.camera));
   const previous = cameras.get(mapId);
-  const camera = copy(previous || view.camera);
-  camera.target = { ...position };
-  if (!previous) camera.zoom = 1;
+  const camera = doorway
+    ? doorwayArrivalCamera(view.camera, position, doorway)
+    : { ...copy(previous || view.camera), target: { ...position } };
+  if (!previous && !doorway) camera.zoom = 1;
   cameras.set(mapId, camera);
   return {
     ...view,
@@ -603,11 +611,13 @@ export default class CampaignWorld {
     if (geometry && mapId === null) throw new Error('Live hatch geometry requires its owning map');
     if (this._hatchIndexScene !== this._scene) {
       this._hatchIndexScene = this._scene;
-      this._hasPhysicalHatches = (this._scene.interiorLayouts || []).some(
-        (layout) =>
-          layout.connectorFixtureVersion === 4 &&
-          layout.plan.connections.some((connection) => connection.kind === 'trap-door')
-      );
+      this._hasPhysicalHatches =
+        (this._scene.connections || []).some(isHearthfoldCastleHatch) ||
+        (this._scene.interiorLayouts || []).some(
+          (layout) =>
+            layout.connectorFixtureVersion === 4 &&
+            layout.plan.connections.some((connection) => connection.kind === 'trap-door')
+        );
     }
     const native = this._gatehouseRoofAccess()
       .flatMap((roof) => roof.hatches)
@@ -660,7 +670,7 @@ export default class CampaignWorld {
     const locked = change.locked ?? connection.locked === true;
     if (open && locked) throw new Error('Unlock the locked door before opening it');
     const physicalHatch =
-      connection.kind === 'trap-door'
+      connection.kind === 'trap-door' || isHearthfoldCastleHatch(connection)
         ? this.getInteriorHatches().find((hatch) => hatch.id === id)
         : null;
     if (
@@ -859,13 +869,19 @@ export default class CampaignWorld {
         obstacles.push(this._campaignSolid(owner, cell));
     }
     const referenceMapId = mapId ?? excludeMapId ?? this._scene.view.mapId;
+    for (const passage of this._scene.logicalPassages || [])
+      for (const end of passage.ends) {
+        if (!end.apertureId || !this.sharesLocation(end.mapId, referenceMapId)) continue;
+        const { map, cells } = alderMappedDoorPanel(this._map(end.mapId), passage);
+        for (const cell of cells) obstacles.push(this._campaignSolid(map, cell));
+      }
     for (const { map, cells } of hearthfoldPortcullisGroups(this, referenceMapId))
       for (const cell of cells) obstacles.push(this._campaignSolid(map, cell));
     for (const hatch of this._readInteriorHatches({
       mapId: referenceMapId,
       geometry: mapId === referenceMapId ? activeGeometry : null,
     })) {
-      if (hatch.open) continue;
+      if (hatch.nativeCastle || hatch.open) continue;
       if (hatch.projection && hatch.lowerMapId === referenceMapId) {
         const map = this._map(referenceMapId);
         obstacles.push({

@@ -1,10 +1,11 @@
 import logger from '../../utils/logger/Logger.js';
+import { fitDiceScale } from './DiceBoard.js';
+import { readDiceBoard, visibleDiceRegion } from './DiceBoardView.js';
 import { collectCollisionObstacles } from './DicePhysics.js';
 import {
   diceState,
   DICE_LOG_CATEGORY,
   toErrorPayload,
-  createGroundSampler,
   getD20ColliderData,
   getPlayerDiceColliderData,
   resolveUpFacingFace,
@@ -24,62 +25,37 @@ function notify(callback, payload, stage) {
   }
 }
 
-export async function scheduleRollAnimation(manager, mesh, metrics, options = {}) {
+export async function scheduleRollAnimation(manager, mesh, options = {}) {
   if (options.forceFaceIndex != null) {
     throw new Error('Physical dice rolls cannot force a result; use face calibration instead');
   }
   const three = diceState.threeNamespace;
-  const { createDieSimulation } = await import('./D20Dynamics.js');
+  const { createDieSimulation, createDiceTrace } = await import('./D20Dynamics.js');
   const playerDefinition = options.playerDiceDefinition || null;
-  const sampleGround = createGroundSampler(manager, metrics, options.restHeight ?? 0);
-  const groundHeights = Array.from({ length: metrics.rows }, (_, y) =>
-    Array.from({ length: metrics.cols }, (_, x) =>
-      sampleGround((x + 0.5) * metrics.tileSize, (y + 0.5) * metrics.tileSize)
-    )
-  );
   const geometry = playerDefinition
     ? getPlayerDiceColliderData(mesh, playerDefinition, three)
     : getD20ColliderData(mesh, three);
-  const fitScale =
-    (Math.min(metrics.cols, metrics.rows) * metrics.tileSize * 0.4) / geometry.radius;
-  mesh.scale.setScalar(Math.min(mesh.scale.x, fitScale));
+  const board = readDiceBoard(manager);
+  const floorRegion = visibleDiceRegion(manager, board);
+  if (!floorRegion) throw new Error('Pan to a visible part of the grid before rolling');
+  const radius = geometry.radius * fitDiceScale(mesh.scale.x, geometry.radius, floorRegion);
+  const region = visibleDiceRegion(manager, board, radius * 2.5);
+  if (!region) throw new Error('There is not enough visible grid to roll at this camera angle');
+  const scale = fitDiceScale(mesh.scale.x, geometry.radius, region);
+  mesh.scale.setScalar(scale);
   const simulation = createDieSimulation({
+    ...board,
+    region,
     geometry,
-    scale: mesh.scale.x,
-    metrics,
-    groundHeights,
-    obstacles: collectCollisionObstacles(manager, metrics),
+    scale,
+    obstacles: collectCollisionObstacles(manager.gameManager, board.metrics),
     random: options.random,
   });
   mesh.position.copy(simulation.body.position);
   mesh.quaternion.copy(simulation.body.quaternion);
   const renderQuaternion = new three.Quaternion();
-  const frames = [];
-  const capture = () => {
-    if (!options.capture || frames.at(-1)?.timeSeconds === simulation.world.time) return;
-    const body = simulation.body;
-    frames.push({
-      timeSeconds: simulation.world.time,
-      position: { x: body.position.x, y: body.position.y, z: body.position.z },
-      quaternion: {
-        x: body.quaternion.x,
-        y: body.quaternion.y,
-        z: body.quaternion.z,
-        w: body.quaternion.w,
-      },
-    });
-  };
-  capture();
-  const trace = (faceInfo = null) =>
-    options.capture
-      ? {
-          scale: mesh.scale.x,
-          frames,
-          cocked: simulation.cocked,
-          value: faceInfo?.value ?? null,
-          faceIndex: faceInfo?.faceIndex ?? null,
-        }
-      : undefined;
+  const trace = options.capture ? createDiceTrace(simulation, scale, region.polygon) : null;
+  trace?.capture();
 
   let finished = false;
   let lastTimestamp = null;
@@ -104,7 +80,7 @@ export async function scheduleRollAnimation(manager, mesh, metrics, options = {}
       const delta = lastTimestamp == null ? 0 : Math.max((timestamp - lastTimestamp) / 1000, 0);
       lastTimestamp = timestamp;
       const done = simulation.advance(delta);
-      capture();
+      trace?.capture();
       const body = simulation.body;
       if (done) {
         mesh.position.copy(body.position);
@@ -113,7 +89,7 @@ export async function scheduleRollAnimation(manager, mesh, metrics, options = {}
         if (simulation.cocked) {
           finished = true;
           stopScheduling();
-          notify(options.onCocked, { mesh, physics: trace() }, 'cocked');
+          notify(options.onCocked, { mesh, physics: trace?.result(null) }, 'cocked');
           return;
         }
         const faceInfo = playerDefinition
@@ -125,7 +101,7 @@ export async function scheduleRollAnimation(manager, mesh, metrics, options = {}
         }
         finished = true;
         stopScheduling();
-        notify(options.onSettle, { mesh, faceInfo, physics: trace(faceInfo) }, 'settle');
+        notify(options.onSettle, { mesh, faceInfo, physics: trace?.result(faceInfo) }, 'settle');
       } else {
         mesh.position.copy(body.previousPosition).lerp(body.position, simulation.alpha);
         mesh.quaternion

@@ -10,6 +10,7 @@ import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import CampaignWorld from '../../campaigns/CampaignWorld.js';
 import { changeCampaignView } from '../../campaigns/SceneWorld.js';
 import { groundOverlayHeight } from './MovementRangeOverlay.js';
+import { materialRendersColor } from '../picking/VisibleHits.js';
 
 // ── Material Creation ──────────────────────────────────────────────
 
@@ -141,6 +142,7 @@ async function setSelectedToken(tokenEntry, { restorePlayerSnapshot = false } = 
 
 function updateTokenOrientation(tokenEntry, { record = true } = {}) {
   if (!tokenEntry) return;
+  this._combatRecoveryFacings?.delete(tokenEntry);
   const normalized = this._normalizeAngle(
     Number.isFinite(tokenEntry.facingAngle) ? tokenEntry.facingAngle : 0
   );
@@ -157,6 +159,85 @@ function updateTokenOrientation(tokenEntry, { record = true } = {}) {
   if (state) {
     state.pendingFacingAngle = undefined;
   }
+}
+
+function _getCombatRecoveryFacing(token) {
+  const held = this._combatRecoveryFacings?.get(token);
+  if (!held) return null;
+  if (
+    token.__threeMesh !== held.mesh ||
+    token.mapId !== held.mapId ||
+    this.gameManager.campaignMapId !== held.viewMapId ||
+    (token.facingAngle ?? 0) !== held.savedFacing ||
+    ['x', 'y', 'z'].some((axis) => token.world?.[axis] !== held.origin[axis]) ||
+    token.flightActive ||
+    this.isMovementInProgress(token) ||
+    this.isWallAttached(token)
+  ) {
+    this._combatRecoveryFacings.delete(token);
+    return null;
+  }
+  return held;
+}
+
+function combatHeading(adapter, token, point) {
+  if (!point) return undefined;
+  const origin = adapter.getTokenViewPosition(token);
+  const dx = point.x - origin.x;
+  const dz = point.z - origin.z;
+  if (!Number.isFinite(dx) || !Number.isFinite(dz))
+    throw new Error('The preview target has no valid direction');
+  return Math.hypot(dx, dz) > 1e-8 ? Math.atan2(dz, dx) : undefined;
+}
+
+function _rememberCombatFacing(token, heading) {
+  this._combatRecoveryFacings ??= new WeakMap();
+  this._combatRecoveryFacings.set(token, {
+    heading,
+    yaw: (token.__threeMesh.userData.__ttBaseYaw ?? 0) - heading,
+    mesh: token.__threeMesh,
+    origin: { ...token.world },
+    savedFacing: token.facingAngle ?? 0,
+    mapId: token.mapId,
+    viewMapId: this.gameManager.campaignMapId,
+  });
+}
+
+function retainCombatFacing(token, target = null) {
+  if (
+    !token?.__threeMesh ||
+    !token.world ||
+    this.isMovementInProgress(token) ||
+    this.isWallAttached(token) ||
+    this._combatContacts?.has(token) ||
+    this._manualAnimationStates.get(token)
+  )
+    return;
+  const heading = target
+    ? combatHeading(this, token, this.getTokenViewPosition(target))
+    : this._combatAimFacings?.get(token);
+  if (heading === undefined) return;
+  this._rememberCombatFacing(token, heading);
+  if (target) {
+    this._combatAimFacings?.delete(token);
+    this._applyOrientationImmediate(token, token.facingAngle ?? 0);
+  }
+}
+
+function previewCombatFacing(token, target = null, viewPoint = null) {
+  if (!token?.__threeMesh) return;
+  const previous = this._combatAimFacings?.get(token);
+  const heading = combatHeading(
+    this,
+    token,
+    target ? this.getTokenViewPosition(target) : viewPoint
+  );
+  if (heading === previous) return;
+  this._combatAimFacings ??= new WeakMap();
+  if (heading === undefined) this._combatAimFacings.delete(token);
+  else this._combatAimFacings.set(token, heading);
+  if (!this.isMovementInProgress(token) && !this.isWallAttached(token))
+    this._applyOrientationImmediate(token, token.facingAngle ?? 0);
 }
 
 function _shouldDeferOrientation(state) {
@@ -181,9 +262,17 @@ function _applyOrientationImmediate(tokenEntry, angle) {
   const is3DToken = !!mesh?.userData?.__tt3DToken;
   if (mesh && is3DToken) {
     const baseYaw = mesh.userData.__ttBaseYaw || 0;
+    const aim =
+      !this.isMovementInProgress(tokenEntry) && !this.isWallAttached(tokenEntry)
+        ? (this._combatAimFacings?.get(tokenEntry) ??
+          this._manualAnimationStates.get(tokenEntry)?.aimHeading)
+        : undefined;
+    const held = this._getCombatRecoveryFacing(tokenEntry);
     const yaw =
       mesh.userData.__ttFurnitureYaw ??
-      baseYaw + globalFlip + this.getTokenViewFacing(tokenEntry, angle);
+      (aim !== undefined
+        ? baseYaw - aim
+        : (held?.yaw ?? baseYaw + globalFlip + this.getTokenViewFacing(tokenEntry, angle)));
     try {
       if (mesh.rotation) {
         mesh.rotation.y = yaw;
@@ -193,6 +282,7 @@ function _applyOrientationImmediate(tokenEntry, angle) {
     } catch (_) {
       /* ignore mesh rotation errors */
     }
+    this._applyBowFacing?.(tokenEntry);
   } else if (mesh) {
     this._applyBillboardFacing(mesh, globalFlip);
   }
@@ -296,6 +386,30 @@ function _discardSelectionIndicator(tokenEntry) {
   }
 }
 
+// The selection and turn rings share one placement contract, so both are prepared here.
+export function prepareTokenIndicator(three, marker, baseY) {
+  marker.rotation.x = -Math.PI / 2;
+  marker.position.y = baseY;
+  marker.userData = marker.userData || {};
+  marker.userData.__ttBaseY = baseY;
+  if (typeof three.Box3 === 'function') {
+    marker.userData.__ttBodyBounds = {
+      bounds: new three.Box3(),
+      vertex: new three.Vector3(),
+      pose: [],
+      valid: false,
+    };
+  }
+  const flag = (node) => {
+    node.userData = node.userData || {};
+    node.userData.__ttTokenIndicator = true;
+  };
+  if (typeof marker.traverse === 'function') marker.traverse(flag);
+  else flag(marker);
+  marker.visible = false;
+  return marker;
+}
+
 async function _ensureSelectionIndicator(tokenEntry) {
   if (!tokenEntry || !tokenEntry.__threeMesh) return null;
   const mesh = tokenEntry.__threeMesh;
@@ -315,21 +429,8 @@ async function _ensureSelectionIndicator(tokenEntry) {
       depthWrite: false,
       side: three.DoubleSide,
     });
-    const ring = new three.Mesh(geometry, material);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.02;
-    ring.userData = ring.userData || {};
-    ring.userData.__ttBaseY = ring.position.y;
-    if (typeof three.Box3 === 'function') {
-      ring.userData.__ttBodyBounds = {
-        bounds: new three.Box3(),
-        vertex: new three.Vector3(),
-        pose: [],
-        valid: false,
-      };
-    }
+    const ring = prepareTokenIndicator(three, new three.Mesh(geometry, material), 0.02);
     ring.name = 'TokenSelectionIndicator';
-    ring.visible = false;
     if (typeof mesh.add === 'function') {
       mesh.add(ring);
     }
@@ -358,7 +459,9 @@ function getSelectionBodyCenter(mesh, marker, target) {
     cache.pose[index++] = value;
   };
   mesh.traverseVisible((child) => {
-    if (!child.isMesh || child === marker || child === mesh.userData.__ttSelectionCollider) return;
+    if (!child.isMesh || child.userData?.__ttTokenIndicator) return;
+    const materials = Array.isArray(child.material) ? child.material : [child.material];
+    if (!materials.some(materialRendersColor)) return;
     const position = child.geometry?.attributes?.position;
     if (!position) return;
     bodies.push(child);
@@ -393,8 +496,14 @@ function getSelectionBodyCenter(mesh, marker, target) {
 }
 
 function _updateSelectionIndicatorTransform(tokenEntry) {
+  placeIndicator.call(this, tokenEntry, tokenEntry?.__ttSelectionIndicator);
+  // The turn ring moves between creatures, so only place it on the mesh that holds it.
+  const turn = tokenEntry?.__ttTurnIndicator;
+  if (turn && turn.parent === tokenEntry.__threeMesh) placeIndicator.call(this, tokenEntry, turn);
+}
+
+function placeIndicator(tokenEntry, marker) {
   const mesh = tokenEntry?.__threeMesh;
-  const marker = tokenEntry?.__ttSelectionIndicator;
   if (!mesh || !marker) return;
   const baseY = marker.userData.__ttBaseY;
   const state = this._movementStates.get(tokenEntry);
@@ -544,6 +653,10 @@ function installSelectionMethods(prototype) {
   prototype.setHoverToken = setHoverToken;
   prototype.setSelectedToken = setSelectedToken;
   prototype.updateTokenOrientation = updateTokenOrientation;
+  prototype.previewCombatFacing = previewCombatFacing;
+  prototype.retainCombatFacing = retainCombatFacing;
+  prototype._rememberCombatFacing = _rememberCombatFacing;
+  prototype._getCombatRecoveryFacing = _getCombatRecoveryFacing;
   prototype._shouldDeferOrientation = _shouldDeferOrientation;
   prototype._applyPendingOrientation = _applyPendingOrientation;
   prototype._applyOrientationImmediate = _applyOrientationImmediate;

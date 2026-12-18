@@ -126,7 +126,13 @@ function actionCards(actions, context) {
   const { resources, customs, status, choices, editingLayout } = context;
   return actions
     .map((action, index) => {
-      const disabled = editingLayout || action.unavailableReason ? 'disabled' : '';
+      const disabled =
+        editingLayout ||
+        context.attackSeriesPlaying ||
+        context.rollingSelectedAttacks ||
+        action.unavailableReason
+          ? 'disabled'
+          : '';
       const attributes = `data-sheet-key="play:${escape(action.id)}" data-play-card="${escape(action.id)}"
         data-play-home="${action.home}" data-play-label="${escape(action.label)}"
         data-play-category-id="${actionCategory(action)}"`;
@@ -156,6 +162,7 @@ function actionCards(actions, context) {
       const choice = choices[action.id] || {};
       return `<article class="sheet-play-action" ${attributes}>${cardControls(action, context, index, actions.length)}
       <button type="button" data-sheet-action="use-action" data-action-id="${escape(action.id)}"
+        ${action.itemId ? `data-weapon-item-id="${escape(action.itemId)}"` : ''}
         aria-label="Use ${escape(action.label)}" title="${escape(action.unavailableReason || action.note || 'Resolve action effects manually')}" ${disabled}>
         <strong>${escape(action.label)}</strong><small>${escape(
           action.costLabel ||
@@ -236,10 +243,21 @@ function playSections(context, available, options) {
   const publicView = !!context.playerGameplay;
   const npcCombatView = combat && !!character.npcStatBlock;
   const ready = new Set(available.map((action) => action.id));
-  const definitions =
-    publicView || editingLayout || npcCombatView
+  const hasCarryAttacks =
+    combat && character.equipment.some(({ id }) => context.weaponUsesCarry?.(id));
+  const known =
+    publicView || editingLayout || npcCombatView || hasCarryAttacks
       ? characterActionOptions(library, token, options, snapshot)
       : available;
+  const definitions =
+    publicView || editingLayout || npcCombatView
+      ? known
+      : [
+          ...available,
+          ...known.filter(
+            (action) => !ready.has(action.id) && context.weaponAttackReason?.(action.itemId)
+          ),
+        ];
   const home = (action) =>
     action.npcLegendary
       ? 'legendary'
@@ -273,7 +291,11 @@ function playSections(context, available, options) {
           action.id !== 'reaction:manual' &&
           (combat
             ? home(action) &&
-              (publicView || editingLayout || status.active || npcCombatView) &&
+              (publicView ||
+                editingLayout ||
+                status.active ||
+                npcCombatView ||
+                context.weaponUsesCarry?.(action.itemId)) &&
               !action.id.startsWith('search-') &&
               !action.id.startsWith('study-')
             : useful(action))
@@ -281,12 +303,13 @@ function playSections(context, available, options) {
       .map((action) => {
         const available = ready.has(action.id);
         const unavailableReason =
-          npcCombatView && !publicView && !available
+          context.weaponAttackReason?.(action.itemId) ||
+          (npcCombatView && !publicView && !available
             ? (action.targeting && session.targeting?.availability(token, action).reason) ||
               (!status.active && action.requiresCombat
                 ? 'Combat only.'
                 : 'Unavailable: turn, costs, uses or conditions.')
-            : '';
+            : '');
         return {
           ...action,
           home: combat ? home(action) : 'utility',
@@ -457,10 +480,27 @@ export function renderPlayView(context) {
   const publicBudget = playerGameplay?.movementBudget(token);
   const playerState = playerGameplay?.commands.getState();
   const publicTurn = playerState?.gameplay.turn;
+  const tracker = playerGameplay ? playerState?.gameplay.tracker : session.tracker;
+  const awaitingInitiative = playerGameplay
+    ? !!tracker?.entries.some((entry) => entry.tokenId === token.id && entry.awaiting)
+    : session.isAwaitingInitiative(token);
+  const initiativePrompt =
+    combat && awaitingInitiative
+      ? `<p class="sheet-play-initiative" data-sheet-key="play-initiative">This creature needs an
+        initiative roll to take its place in the turn order.
+        <button type="button" data-sheet-action="roll" data-roll-kind="initiative"
+          data-sheet-key="play-initiative-roll" ${editingLayout ? 'disabled' : ''}>Roll initiative</button></p>`
+      : '';
   const endTurn = playerGameplay?.commands.availability('turn.end', token.id);
   const undo = playerGameplay?.commands.availability('action.undo', token.id);
-  const canUndo =
-    playerState?.gameplay.ownedTokens.find((actor) => actor.tokenId === token.id)?.canUndo === true;
+  const owned = playerState?.gameplay.ownedTokens.find((actor) => actor.tokenId === token.id);
+  const canUndo = owned?.canUndo === true;
+  const queued = status?.queuedAttacks ?? owned?.queuedAttacks ?? 0;
+  const finish = queued && playerGameplay?.commands.availability('attack.finish', token.id);
+  const showingAttacks = context.attackSeriesPlaying;
+  const damage =
+    !showingAttacks &&
+    (owned?.hitDamage?.length || (!playerGameplay && session.hasHitDamage(token)));
   const playContext = {
     ...context,
     choices,
@@ -495,10 +535,13 @@ export function renderPlayView(context) {
         ? `<p class="sheet-play-turn" role="status">${
             publicTurn?.tokenId === token.id
               ? 'Your turn'
-              : publicTurn
-                ? 'Waiting for your turn'
-                : 'No active turn'
+              : tracker?.phase === 'initiative'
+                ? 'Rolling initiative'
+                : publicTurn
+                  ? 'Waiting for your turn'
+                  : 'No active turn'
           }</p>
+      ${initiativePrompt}
       ${
         combat || canUndo
           ? `<div class="sheet-play-turn-controls">
@@ -506,7 +549,7 @@ export function renderPlayView(context) {
           combat
             ? `<button type="button" data-sheet-action="turn-end" aria-label="End turn"
           title="${escape(endTurn.reason || endTurn.code.replaceAll('-', ' '))}"
-          ${editingLayout || playerGameplay.commands.pending || !endTurn.allowed ? 'disabled' : ''}>End Turn</button>`
+          ${editingLayout || playerGameplay.commands.pending || context.rollingSelectedAttacks || !endTurn.allowed ? 'disabled' : ''}>End Turn</button>`
             : ''
         }
         ${
@@ -530,18 +573,26 @@ export function renderPlayView(context) {
       <div class="sheet-play-turn" role="status">${
         !status.active
           ? 'Free play'
-          : status.isTurn
-            ? 'Your turn'
-            : activeName
-              ? `${escape(activeName)} is taking a turn.`
-              : 'Between turns: choose the next creature and start its turn.'
+          : tracker?.phase === 'initiative'
+            ? awaitingInitiative
+              ? 'Rolling initiative: this creature has not rolled yet.'
+              : 'Rolling initiative: waiting for the other combatants.'
+            : status.isTurn
+              ? 'Your turn'
+              : activeName
+                ? `${escape(activeName)} is taking a turn.`
+                : tracker
+                  ? 'Between turns: use Next turn in the turn order.'
+                  : 'Between turns: choose the next creature and start its turn.'
       }</div>
+      ${initiativePrompt}
       <div class="sheet-play-turn-controls">
-        ${!session.activeToken ? `<button type="button" data-sheet-action="turn-start" aria-label="Start turn" ${editingLayout ? 'disabled' : ''}>Start Turn</button>` : ''}
-        ${session.activeToken ? `<button type="button" data-sheet-action="turn-end" aria-label="End turn" ${editingLayout || awaitingDefence ? 'disabled' : ''}>End ${status.isTurn ? 'Turn' : 'current turn'}</button>` : ''}
-        ${status.active ? `<button type="button" data-sheet-action="combat-end" ${editingLayout || awaitingDefence ? 'disabled' : ''}>End Combat / Free Play</button>` : ''}
-        ${status.canUndo ? `<button type="button" data-sheet-action="use-undo" ${status.busy || editingLayout ? 'disabled' : ''}>Undo last use</button>` : ''}
-        ${status.isTurn && status.attacksRemaining > 0 ? `<button type="button" data-sheet-action="attack-finish" ${editingLayout || awaitingDefence ? 'disabled' : ''}>Finish attack action (forfeit remaining attacks)</button>` : ''}
+        ${!session.activeToken && !tracker ? `<button type="button" data-sheet-action="turn-start" aria-label="Start turn" ${editingLayout ? 'disabled' : ''}>Start Turn</button>` : ''}
+        ${tracker?.phase === 'turns' && !status.isTurn ? `<button type="button" data-sheet-action="turn-jump" aria-label="Take turn now" title="Out of initiative order: ends any current turn and starts this creature's turn" ${editingLayout || awaitingDefence || showingAttacks || context.rollingSelectedAttacks ? 'disabled' : ''}>Take turn now</button>` : ''}
+        ${session.activeToken ? `<button type="button" data-sheet-action="turn-end" aria-label="End turn" ${awaitingDefence ? 'title="Resolve the pending defense first."' : ''} ${editingLayout || awaitingDefence || showingAttacks || context.rollingSelectedAttacks ? 'disabled' : ''}>End ${status.isTurn ? 'Turn' : 'current turn'}</button>` : ''}
+        ${status.active ? `<button type="button" data-sheet-action="combat-end" ${editingLayout || awaitingDefence || showingAttacks || context.rollingSelectedAttacks ? 'disabled' : ''}>End Combat / Free Play</button>` : ''}
+        ${status.canUndo ? `<button type="button" data-sheet-action="use-undo" ${status.busy || editingLayout || showingAttacks ? 'disabled' : ''}>Undo last use</button>` : ''}
+        ${status.isTurn && status.attacksRemaining > 0 ? `<button type="button" data-sheet-action="attack-finish" ${editingLayout || awaitingDefence || showingAttacks ? 'disabled' : ''}>Forfeit remaining attacks in this action</button>` : ''}
       </div>
       <div class="sheet-play-economy">
         <div><span>Action</span><output aria-label="Actions remaining">${status.actions}</output></div>
@@ -583,6 +634,20 @@ export function renderPlayView(context) {
           : `
       <p class="sheet-play-turn">${status.active ? 'Combat active' : 'Free play'}</p>`
     }
+    ${
+      queued || showingAttacks
+        ? `<section aria-label="Attack sequence">
+          ${
+            showingAttacks
+              ? '<p role="status">Playing attacks in roll order...</p>'
+              : `<p role="status">${queued} ${queued === 1 ? 'attack' : 'attacks'} queued. Roll another or finish to play them.</p>
+            <button type="button" data-sheet-action="attack-series-finish"
+              ${editingLayout || (playerGameplay ? playerGameplay.commands.pending || !finish?.allowed : status.busy || awaitingDefence) ? 'disabled' : ''}>Finish &amp; Play Attacks</button>`
+          }
+        </section>`
+        : ''
+    }
+    ${damage ? `<button type="button" data-sheet-action="attack-damage" ${editingLayout ? 'disabled' : ''}>Open Damage Window</button>` : ''}
     ${
       defences.length
         ? `<section aria-label="Incoming attack defence">

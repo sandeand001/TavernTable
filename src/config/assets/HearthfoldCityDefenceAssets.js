@@ -27,7 +27,7 @@ const guardUpperWindow = (side, z) => {
   };
 };
 const box = (name, min, max, options = {}) => ({ name, min, max, ...options });
-const portcullisBars = [
+export const HEARTHFOLD_PORTCULLIS_BARS = [
   ...Array.from({ length: 7 }, (_, index) => {
     const x = -1.66 + (index * 3.32) / 6;
     return { min: [x - 0.075, 0, -0.015], max: [x + 0.075, 4.38, 0.115] };
@@ -369,7 +369,7 @@ const definitions = {
       raisedMetres: 4.5,
       closedMetres: 0,
       facadeOffsetMetres: 0.25,
-      bars: portcullisBars,
+      bars: HEARTHFOLD_PORTCULLIS_BARS,
       controlModelKey: HEARTHFOLD_DEFENCE_SOURCE_MODELS.HF_Cas_Windlass_Capstan_01,
       controlBoundsMetres: { min: [-0.95, 0, -0.883884], max: [1.51, 1.54, 0.883884] },
     },

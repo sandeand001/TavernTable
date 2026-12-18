@@ -99,6 +99,50 @@ test('a Dexterity-range miss commits an arc-matched dodge without inventing a hi
   expect(JSON.stringify(result)).not.toMatch(/armorClass|abilities|hp|equipment/);
 });
 
+test('a thrown handaxe uses the selected weapon and only a Dexterity miss gets a dodge', () => {
+  const handaxe = library.add(actor.characterSheetId, 'item:handaxe', { equip: true });
+  const defender = library.get(target.characterSheetId);
+  library.edit(defender.id, { acBonus: 0, abilities: { ...defender.abilities, dexterity: 20 } });
+  const resolve = (natural) => {
+    const action = attack(natural, 14);
+    action.targetingSelection.mode = 'thrown';
+    action.itemId = handaxe;
+    action.visual = { actionId: 'combat-ranged-throw', animationKey: 'combatOverhandThrow' };
+    return resolveMeleeAttack({ action, library, actor, target }).defence;
+  };
+  expect(resolve(9)).toMatchObject({
+    projectile: 'thrown',
+    projectileWeapon: 'handaxe',
+    profile: 'upper',
+  });
+  expect(resolve(1)).toMatchObject({ projectileWeapon: 'handaxe', profile: 'whiff' });
+});
+
+test('a ranged spell release carries the damage type from its resource data', () => {
+  const action = {
+    ...attack(12, 17),
+    spellEntryId: 'spell:guiding-bolt',
+    visual: { actionId: 'action-cast-quick', animationKey: 'actionCastQuick' },
+  };
+  expect(resolveMeleeAttack({ action, library, actor, target }).contact).toMatchObject({
+    projectile: 'bolt',
+    damageType: 'radiant',
+  });
+});
+
+test('changing the equipped sword before final resolution cannot turn a light cut into axe contact', () => {
+  const attacker = library.get(actor.characterSheetId);
+  library.equip(attacker.id, attacker.equipment[0].id, false);
+  library.add(attacker.id, 'item:battleaxe', { equip: true });
+  const action = {
+    ...attack(12, 17),
+    visual: { actionId: 'combat-blade-light-a', animationKey: 'combatBladeLightA' },
+  };
+  expect(resolveMeleeAttack({ action, library, actor, target })).toEqual({
+    resolution: { targetId: target.id, result: 'hit' },
+  });
+});
+
 test.each(['armor', 'shield', 'magic', 'adjustment'])(
   'an %s-only AC contribution does not masquerade as an agile dodge',
   (source) => {
@@ -128,7 +172,9 @@ test.each(['armor', 'shield', 'magic', 'adjustment'])(
       effects,
     });
     expect(result.resolution.result).toBe('miss');
-    expect(result.defence.profile).toBe('whiff');
+    expect(result.defence.profile).toBe(
+      source === 'shield' ? 'shield' : source === 'magic' ? 'ward' : 'whiff'
+    );
   }
 );
 
@@ -151,7 +197,7 @@ test('Shield does not turn an AC-zero training target into an agile dodger', () 
     ],
   });
   expect(result.resolution).toEqual({ targetId: target.id, result: 'miss' });
-  expect(result.defence.profile).toBe('whiff');
+  expect(result.defence.profile).toBe('ward');
 });
 
 test.each(['prone', 'incapacitated', 'grappled', 'immobile'])(

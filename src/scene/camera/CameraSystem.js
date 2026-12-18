@@ -2,6 +2,7 @@
 // Extracted from ThreeSceneManager.js (Phase 6). Installed via mixin pattern.
 
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
+import { segmentIntersectsSolid } from '../../terrain/ConvexGeometry.js';
 import { captureCameraView } from '../SceneSnapshotReaders.js';
 
 const PERSPECTIVE_FOV = 35;
@@ -112,7 +113,73 @@ function getCameraTarget() {
   };
 }
 
+function fitExteriorExit(manager, view) {
+  const { campaignWorld: world, campaignMapId: mapId, spatial } = manager.gameManager;
+  if (!world || !mapId || !manager.camera?.isPerspectiveCamera || manager.degraded) return;
+  const { target, yaw } = view;
+  const tile = spatial.tileWorldSize;
+  const obstacles = world.getObstacles({ mapId });
+  // A tower can hide one side of the doorway while leaving the sprite's
+  // centreline clear. Probe the landing plane, not the masonry behind it.
+  const landing = (across, height) =>
+    world.toCampaignPosition(mapId, {
+      x: target.x + Math.sin(yaw) * across * tile,
+      y: target.y + height * tile,
+      z: target.z - Math.cos(yaw) * across * tile,
+    });
+  const points = [
+    landing(0, 0.05),
+    landing(0, 1),
+    landing(-0.5, 1.5),
+    landing(0.5, 1.5),
+    landing(0, 2),
+  ];
+  const blocked = (eye) => {
+    const end = world.toCampaignPosition(mapId, eye);
+    return points.some((start) =>
+      obstacles.some((solid) => segmentIntersectsSolid(start, end, solid))
+    );
+  };
+  if (!blocked(manager.camera.position)) return;
+
+  // Aim one tile above the landing. Move in along the outward bearing, keeping
+  // enough vertical space for the sprite and the arch, even under a low roof.
+  const tangent = Math.tan((PERSPECTIVE_FOV * Math.PI) / 360);
+  // In a narrow passage even the closest low view can be behind the
+  // opposite wall. Only then raise the eye, keeping the doorway bearing.
+  for (const pitch of [Math.atan(1 / 5), Math.PI / 6, Math.PI / 4, Math.PI / 3]) {
+    const baseRadius = manager._getPerspectiveRadius(pitch, yaw) * view.zoom;
+    for (const height of [4, 3.5, 3, 2.5]) {
+      const zoom = Math.min(manager._maxZoom, (2 * baseRadius * tangent) / (height * tile));
+      const eye = manager._computeIsoPosition({
+        isoPitch: pitch,
+        isoYaw: yaw,
+        cx: target.x,
+        cz: target.z,
+        radius: baseRadius / zoom,
+      });
+      eye.y += target.y + tile;
+      if (!blocked(eye)) {
+        manager._exitFrame = { mapId, zoom, pitch, lift: tile, view };
+        manager._isoPitch = pitch;
+        manager._zoom = manager._targetZoom = zoom;
+        manager.reframe();
+        return;
+      }
+      if (zoom === manager._maxZoom) break;
+    }
+  }
+}
+
+function releaseExitFrame(manager) {
+  const { zoom, pitch, view } = manager._exitFrame;
+  if (manager._targetZoom === zoom) manager._zoom = manager._targetZoom = view.zoom;
+  if (manager._isoPitch === pitch) manager._isoPitch = view.pitch;
+  manager._exitFrame = null;
+}
+
 function restoreView(view) {
+  this._exitFrame = null;
   this._isoMode = view.isometric;
   this._isoYaw = view.yaw;
   this._isoPitch = view.pitch;
@@ -125,6 +192,7 @@ function restoreView(view) {
   this._panCy = view.target.y;
   this._panCz = view.target.z;
   this.reframe();
+  if (view.frameExit && !view.topDown) fitExteriorExit(this, view);
 }
 
 function _getCameraFraming() {
@@ -199,6 +267,7 @@ function setTopDownView(enabled) {
   const matchesLens = next ? this.camera?.isOrthographicCamera : this.camera?.isPerspectiveCamera;
   if (this._topDownView === next && matchesLens) return;
   if (next && !this._topDownView) {
+    if (this._exitFrame) releaseExitFrame(this);
     this._savedOrbitView = {
       yaw: this._isoYaw,
       pitch: this._isoPitch,
@@ -381,6 +450,9 @@ function _applyCameraBase({ cx, cz, span }) {
   if (!this.camera || this.degraded) return;
   this._ensureCameraProjection();
   const target = this.getCameraTarget();
+  if (this._exitFrame && this._exitFrame.mapId !== this.gameManager.campaignMapId)
+    releaseExitFrame(this);
+  if (this._exitFrame) target.y += this._exitFrame.lift;
   cx = target.x;
   cz = target.z;
   if (this._isoMode) {
@@ -506,14 +578,14 @@ function _applyIsoCameraBase({ cx, cy = 0, cz }) {
 }
 
 /** Compute iso camera spherical placement and minY easing (extracted for prettier indentation sanity) */
-function _computeIsoPosition({ isoPitch, isoYaw, cx, cz }) {
+function _computeIsoPosition({ isoPitch, isoYaw, cx, cz, radius }) {
   const cols = this.gameManager?.cols || 25;
   const rows = this.gameManager?.rows || 25;
   const tileSize = this.gameManager?.spatial?.tileWorldSize || 1;
   const width = cols * tileSize;
   const depth = rows * tileSize;
   const halfDiag = 0.5 * Math.sqrt(width * width + depth * depth);
-  const radius = this.camera?.isPerspectiveCamera
+  radius ??= this.camera?.isPerspectiveCamera
     ? this._getPerspectiveRadius(isoPitch, isoYaw)
     : halfDiag * 1.08;
   const cosP = Math.cos(isoPitch);

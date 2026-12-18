@@ -44,10 +44,12 @@ import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
 import { playerCreatureVisibility } from './CreatureVisibility.js';
 import ServerTargeting from './ServerTargeting.js';
 import { getCharacterDefinition } from '../config/CharacterCatalog.js';
+import { stowedWeaponMount } from '../config/WeaponVisualCatalog.js';
 import { PLAYER_DICE_DEFAULT_COLOR } from '../config/PlayerDiceCatalog.js';
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { fallingDice } from '../rules/falling.js';
 import { ConnectionUnavailableError } from './CampaignConnections.js';
+import { doorwayView } from './CampaignConnectionGeometry.js';
 import {
   movementOccupants,
   navigationGeometry,
@@ -59,15 +61,18 @@ import {
 } from '../entities/creatures/movement/physicalFlightMovement.js';
 import {
   campaignLandingForSupport,
+  combatTargetMatchesScene,
+  receiptVisualPresentation,
   sceneActorPlacement,
 } from '../scene/token-adapter/SavedPlacements.js';
-import { getTokenCommand } from '../config/TokenCommandConfig.js';
+import { getManualAction } from '../config/HumanoidActionCatalog.js';
 import { nearbyDoors } from './CampaignDoors.js';
 import { findCoverWall, coverDestination } from './CampaignCover.js';
 import { COVER_POSES } from '../config/token-adapter/CoverMetrics.js';
 import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { combatVisualForUse } from '../entities/characters/combat/ActionVisuals.js';
+import { canReplayAttackFrom } from '../entities/characters/combat/AttackSeries.js';
 import {
   defenceRequestFor,
   pendingBladeDefence,
@@ -97,13 +102,19 @@ import { isOutdoorWalkReached } from './OutdoorWallAccess.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
-function followMovedCreature(scene, moved) {
+function followMovedCreature(scene, moved, doorway = undefined) {
   if (
     scene.version === 3 &&
     scene.view.focusTokenId === moved.id &&
     scene.view.mapId !== moved.mapId
   )
-    scene.view = focusCampaignSceneView(scene.view, moved.id, moved.mapId, moved.pose.world);
+    scene.view = focusCampaignSceneView(
+      scene.view,
+      moved.id,
+      moved.mapId,
+      moved.pose.world,
+      doorway
+    );
 }
 
 function canPlayerEmote(saved, character, library, world) {
@@ -172,6 +183,7 @@ function combatRuntime(scene, library, undo, getLocationId) {
       gridY: saved.gridY,
       world: { ...saved.pose.world },
       facingAngle: saved.facingAngle,
+      pose: saved.pose,
       movementSettings: { ...saved.movement },
       flightActive: saved.pose.kind === 'flight',
       swimActive: saved.pose.kind === 'swim',
@@ -185,6 +197,7 @@ function combatRuntime(scene, library, undo, getLocationId) {
   const combat = new CombatSession({
     library,
     hasToken: (actor) => actors.includes(actor),
+    getTokens: () => actors,
     getLocationId,
   });
   combat.restore(scene.combat, actors);
@@ -214,6 +227,28 @@ function playerMovementBudget(combat, actor, travelMode) {
       };
 }
 
+function playerTurnOrder(combat, owned, visibleIds) {
+  const status = combat.turnOrderStatus();
+  if (!status) return null;
+  return {
+    phase: status.phase,
+    round: status.round,
+    entries: status.entries
+      .filter(
+        ({ token, skipped }) =>
+          owned.has(token.characterSheetId) ||
+          (!skipped && (visibleIds === undefined || visibleIds.has(token.id)))
+      )
+      .map(({ token, initiative, current }) => ({
+        tokenId: token.id,
+        name: token.name,
+        ...(owned.has(token.characterSheetId) ? { own: true } : {}),
+        ...(initiative === null ? { awaiting: true } : {}),
+        ...(current ? { current: true } : {}),
+      })),
+  };
+}
+
 export function playerGameplayState(
   scene,
   library,
@@ -228,6 +263,7 @@ export function playerGameplayState(
       ownedTokens: [],
       defenceRequests: [],
       turn: null,
+      tracker: null,
     };
   const runtime = gameplayRuntime(scene, library, undo, world);
   const owned = new Set(ownedIds);
@@ -249,6 +285,7 @@ export function playerGameplayState(
             : null,
         }
       : null,
+    tracker: playerTurnOrder(runtime.combat, owned, observerSight?.tokenIds ?? visibleIds),
     ownedTokens: runtime.actors
       .filter(
         (actor) =>
@@ -271,6 +308,12 @@ export function playerGameplayState(
           connectedObserver: !observerSight || observerSight.tokenId === actor.id,
         });
         const status = runtime.combat.status(actor);
+        const attackRolls = runtime.combat.attackRolls(
+          actor,
+          observerSight?.tokenIds ?? visibleIds
+        );
+        const damage = runtime.combat.attackDamage(actor);
+        const hitDamage = runtime.combat.hitDamage(actor);
         const movement = playerMovementBudget(
           runtime.combat,
           actor,
@@ -287,6 +330,8 @@ export function playerGameplayState(
           runtime.world
         );
         const availableActions = runtime.combat.availableActions(actor);
+        const weapon = runtime.combat.weaponCarry(actor);
+        const carry = weapon && stowedWeaponMount(weapon.style) ? weapon : null;
         const standing = runtime.combat.standingAvailability(actor);
         const flightCharacter = runtime.combat.movementCharacter(
           actor,
@@ -392,7 +437,10 @@ export function playerGameplayState(
             ? { walkingMetric: 'physical' }
             : {}),
           mapId: actor.mapId,
+          ...(carry ? { weaponCarry: { itemId: carry.itemId, drawn: carry.drawn } } : {}),
           availability: {
+            'weapon.draw': runtime.combat.weaponCarryAvailability(actor, true),
+            'weapon.stow': runtime.combat.weaponCarryAvailability(actor, false),
             'action.undo': {
               allowed: status.canUndo && permittedTurn,
               code: status.canUndo && permittedTurn ? 'allowed' : 'undo-unavailable',
@@ -461,6 +509,7 @@ export function playerGameplayState(
                 'The host checks the authored wall, body clearance and declared climbing allowance',
             },
             roll: { allowed: true, code: 'allowed' },
+            'initiative.roll': { allowed: true, code: 'allowed' },
             'flight.takeoff': {
               visible: !flying && movementSpeed(flightCharacter, 'fly') > 0,
               allowed: canTakeOff,
@@ -518,6 +567,19 @@ export function playerGameplayState(
                 : status.isTurn && !status.busy
                   ? 'allowed'
                   : 'not-your-turn',
+              ...(status.queuedAttacks
+                ? { reason: 'End your turn and play the resolved attacks.' }
+                : {}),
+            },
+            'attack.finish': {
+              allowed: status.isTurn && !!status.queuedAttacks && !status.busy && !defencePending,
+              code: defencePending
+                ? 'defence-pending'
+                : status.queuedAttacks
+                  ? status.busy
+                    ? 'busy'
+                    : 'allowed'
+                  : 'no-attacks',
             },
             remove: {
               allowed:
@@ -550,6 +612,10 @@ export function playerGameplayState(
             availableActions.map((action) => runtime.combat.targeting.publicAction(actor, action))
           ),
           canUndo: status.canUndo,
+          ...(status.queuedAttacks ? { queuedAttacks: status.queuedAttacks } : {}),
+          ...(attackRolls.length ? { attackRolls } : {}),
+          ...(damage.length ? { attackDamage: damage } : {}),
+          ...(hitDamage.length ? { hitDamage } : {}),
           armorClass: runtime.combat.effectiveArmorClass(actor),
           movement: {
             spentFeet: movement.spent,
@@ -1953,6 +2019,25 @@ export async function executePlayerCommand(
       };
     return result;
   }
+  if (command.kind === 'weapon.draw' || command.kind === 'weapon.stow') {
+    if (
+      !actor?.characterSheetId ||
+      !ownedIds.includes(actor.characterSheetId) ||
+      actor.id !== command.observerTokenId
+    )
+      throw gameplayError(
+        'Choose an active assigned character before handling a weapon',
+        'actor-forbidden',
+        403
+      );
+    const draw = command.kind === 'weapon.draw';
+    const availability = runtime.combat.weaponCarryAvailability(actor, draw);
+    if (!availability.allowed) throw gameplayError(availability.reason, availability.code);
+    runtime.combat.setWeaponDrawn(actor, draw);
+    const next = { ...scene, combat: runtime.combat.snapshot() };
+    encodeScene(next, { ruleset: library.ruleset, library });
+    return { scene: next, receipt: { type: command.kind, tokenId: actor.id } };
+  }
   if (command.kind === 'action.undo') {
     const status = runtime.combat.status(actor);
     if (!status.canUndo || (status.active && !status.isTurn))
@@ -1969,12 +2054,13 @@ export async function executePlayerCommand(
     };
   }
   if (command.kind === 'emote') {
-    const action = getTokenCommand(command.payload.actionId);
+    const { actionId } = command.payload;
+    const action = getManualAction(actionId);
     const saved = scene.creatures.find((entry) => entry.id === actor.id);
     const character = library.get(actor.characterSheetId);
     if (
       !action ||
-      !['emotes', 'actions'].includes(action.group) ||
+      action.id !== actionId ||
       !canPlayerEmote(saved, character, library, runtime.world)
     )
       throw gameplayError(
@@ -1982,7 +2068,8 @@ export async function executePlayerCommand(
         'emote-unavailable'
       );
     const animationKey =
-      action.animation?.key || action.choices?.find((key) => key === command.payload.animationKey);
+      action.animation?.key ||
+      ('choices' in action && action.choices?.find((key) => key === command.payload.animationKey));
     if (!animationKey || (action.animation && command.payload.animationKey !== undefined))
       throw gameplayError('Choose a canonical visual animation', 'invalid-emote');
     let next = scene;
@@ -2157,7 +2244,8 @@ export async function executePlayerCommand(
     else delete actor.surfaceHold;
     if (costFeet > 0) runtime.combat.completeFreeMovement(actor);
     next.combat = runtime.combat.snapshot();
-    followMovedCreature(next, moved);
+    const doorway = doorwayView(plan);
+    followMovedCreature(next, moved, doorway);
     encodeScene(next, { ruleset: library.ruleset, library });
     return {
       scene: next,
@@ -2167,6 +2255,7 @@ export async function executePlayerCommand(
         costFeet,
         routeFeet: plan.routeFeet,
         placement: sceneActorPlacement(next, moved),
+        ...doorway,
         ...(plan.outdoorAccess?.points.length
           ? {
               route: outdoorAccessRoute(
@@ -2535,7 +2624,8 @@ export async function executePlayerCommand(
       ).slice(0, 10000),
       targetRolls.length > 1 ? null : roll?.summary || null,
       selection,
-      targetRolls
+      targetRolls,
+      { queueAttack: command.payload.queueAttack }
     );
     await library.flush();
     const next = copy(scene);
@@ -2557,10 +2647,19 @@ export async function executePlayerCommand(
         sequence: result.sequence,
         ...(visual ? { visual } : {}),
         ...(result.attackResponse ? { attackResponse: result.attackResponse } : {}),
+        ...(result.visualDeferred ? { visualDeferred: true } : {}),
         ...(roll ? { roll, rolls } : {}),
       },
       undoReceipts: copy(runtime.combat.states.get(actor).undo),
     };
+  }
+  if (command.kind === 'attack.finish') {
+    const finished = runtime.combat.finishAttackSeries(actor);
+    const next = copy(scene);
+    next.combat = runtime.combat.snapshot();
+    encodeScene(next, { ruleset: library.ruleset, library });
+    const attackVisuals = queuedAttackVisuals(next, actor, finished);
+    return { scene: next, receipt: { type: 'attack.finish', tokenId: actor.id, attackVisuals } };
   }
   if (command.kind === 'roll') {
     const targeting = new ServerTargeting({
@@ -2571,13 +2670,31 @@ export async function executePlayerCommand(
       ownedIds: [actor.characterSheetId],
     });
     const scope = runtime.combat.captureRoll(actor);
-    const roll = await dice.roll(command.payload, targeting.rollContext());
+    const damage = command.payload.attackDamage;
+    const request = damage
+      ? {
+          ...(damage.bonus
+            ? runtime.combat.bonusDamageRequest(actor, damage.sequence, damage.bonus)
+            : runtime.combat.attackDamageRequest(actor, damage.sequence, damage.part)),
+          mode: 'normal',
+          diceColor: command.payload.diceColor,
+        }
+      : command.payload;
+    const roll = await dice.roll(request, targeting.rollContext());
     roll.mapId = actor.mapId;
+    if (damage && roll.rerollRequired)
+      return { scene, receipt: { type: 'roll', tokenId: actor.id, roll, rerollRequired: true } };
     await runtime.combat.recordRoll(scope, {
       label: roll.label,
       expression: roll.expression,
       rollText: roll.text,
       ...(roll.summary ? { rollResult: roll.summary } : {}),
+      ...(damage
+        ? {
+            parentSequence: damage.sequence,
+            ...(damage.bonus ? { bonusDamage: true } : { parentPart: damage.part }),
+          }
+        : {}),
     });
     await library.flush();
     const next = copy(scene);
@@ -2595,16 +2712,91 @@ export async function executePlayerCommand(
     encodeScene(next, { ruleset: library.ruleset, library });
     return { scene: next, receipt: { type: 'stand', tokenId: actor.id } };
   }
+  if (command.kind === 'initiative.roll') {
+    const { expression, label } = runtime.combat.initiativeRequest(actor);
+    const targeting = new ServerTargeting({
+      runtime,
+      scene,
+      library,
+      actor,
+      ownedIds: [actor.characterSheetId],
+    });
+    const scope = runtime.combat.captureRoll(actor);
+    const roll = await dice.roll(
+      {
+        expression,
+        label,
+        mode: command.payload.mode,
+        ...(command.payload.diceColor ? { diceColor: command.payload.diceColor } : {}),
+      },
+      targeting.rollContext()
+    );
+    roll.mapId = actor.mapId;
+    if (roll.rerollRequired)
+      return {
+        scene,
+        receipt: { type: 'initiative.roll', tokenId: actor.id, roll, rerollRequired: true },
+      };
+    const recorded = runtime.combat.recordInitiative(scope, {
+      label: roll.label,
+      expression: roll.expression,
+      rollText: roll.text,
+      ...(roll.summary ? { rollResult: roll.summary } : {}),
+    });
+    if (recorded.initiativeApplied) {
+      try {
+        await runtime.combat.beginTurns();
+      } catch {
+        // A busy combat keeps the completed order; the DM workspace begins it once settled.
+      }
+    }
+    await library.flush();
+    const next = copy(scene);
+    next.combat = runtime.combat.snapshot();
+    encodeScene(next, { ruleset: library.ruleset, library });
+    return { scene: next, receipt: { type: 'initiative.roll', tokenId: actor.id, roll } };
+  }
   if (command.kind !== 'turn.end')
     throw gameplayError('This player command is not supported', 'unsupported-command', 400);
   if (runtime.combat.activeToken !== actor)
     throw gameplayError('Only your own active turn can be ended', 'not-your-turn');
-  await runtime.combat.endTurn();
+  const finished = await runtime.combat.endTurn();
   await library.flush();
   const next = copy(scene);
   next.combat = runtime.combat.snapshot();
   encodeScene(next, { ruleset: library.ruleset, library });
-  return { scene: next, receipt: { type: 'turn.end', tokenId: actor.id } };
+  return {
+    scene: next,
+    receipt: {
+      type: 'turn.end',
+      tokenId: actor.id,
+      ...(finished.length ? { attackVisuals: queuedAttackVisuals(next, actor, finished) } : {}),
+    },
+  };
+}
+
+function queuedAttackVisuals(scene, actor, finished) {
+  const saved = scene.creatures.find((entry) => entry.id === actor.id);
+  if (saved.pose.kind !== 'ground' || getTokenConditions(actor).includes('prone')) return [];
+  const batch = finished.at(-1)?.sequence;
+  return finished.flatMap((attack, index) => {
+    const { sequence, visual, defenceCancelled } = attack;
+    if (
+      !visual ||
+      defenceCancelled ||
+      !canReplayAttackFrom(attack, actor) ||
+      !combatTargetMatchesScene(scene, visual)
+    )
+      return [];
+    const entry = receiptVisualPresentation(
+      sequence,
+      { kind: 'action.use', tokenId: actor.id, visual },
+      scene
+    );
+    return entry
+      ? [{ ...entry, attackSeries: true, combo: { batch, index, size: finished.length } }]
+      : [];
+  });
 }
 
 function placePlayerCharacter(scene, library, payload, grant) {

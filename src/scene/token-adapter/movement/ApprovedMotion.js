@@ -141,10 +141,13 @@ function beginSegment(adapter, job) {
   const start = { ...token.world };
   const world = adapter.gameManager.campaignWorld;
   const targetWorld = job.furnitureApproaches?.get(job.index)?.nativeWorld ?? target.pose.world;
-  const endpoint =
-    target.mapId === token.mapId
-      ? targetWorld
-      : world.toMapPosition(token.mapId, world.toCampaignPosition(target.mapId, targetWorld));
+  // Separate locations have unrelated origins. Keep the actor at the threshold
+  // until the waypoint switches maps instead of walking the offset between them.
+  job.locationTransfer =
+    target.mapId !== token.mapId && world?.sharesLocation(token.mapId, target.mapId) === false;
+  const endpoint = job.locationTransfer
+    ? start
+    : mapPoint(adapter, targetWorld, target.mapId, token.mapId);
   const data = adapter._tokenAnimationData.get(token);
   const dx = endpoint.x - start.x;
   const dy = endpoint.y - start.y;
@@ -734,8 +737,11 @@ function advanceApprovedMovement(delta) {
         token.world = { ...target.pose.world };
         job.sourceKind = target.pose.kind;
         job.sourcePose = target.pose;
-        this._positionMesh(token.__threeMesh, token);
-        this._applyOrientationImmediate(token, target.facingAngle);
+        if (job.locationTransfer) token.__threeMesh.visible = this.isTokenProjectionVisible(token);
+        if (token.__threeMesh.visible) {
+          this._positionMesh(token.__threeMesh, token);
+          this._applyOrientationImmediate(token, target.facingAngle);
+        }
         if (job.index === job.route.length) {
           if (job.continuing) {
             job.waitingForContinuation = 0;
@@ -769,10 +775,15 @@ function advanceApprovedMovement(delta) {
   }
 }
 
-async function playApprovedVisual(token, entry) {
+async function playApprovedVisual(token, entry, flow) {
   validatePlayerVisual(entry);
   if (!this.gameManager.placedTokens.includes(token) || entry.tokenId !== token.id)
     throw new Error('The approved visual action does not match this current creature');
+  const starting = this._playingSeriesVisuals?.get(entry.commandId);
+  if (starting) {
+    await starting;
+    return { completed: false, reason: 'duplicate-presentation' };
+  }
   this._playedVisuals ??= new Set();
   if (this._playedVisuals.has(entry.commandId))
     return { completed: false, reason: 'duplicate-presentation' };
@@ -785,28 +796,42 @@ async function playApprovedVisual(token, entry) {
   this._playedVisuals.add(entry.commandId);
   while (this._playedVisuals.size > 256)
     this._playedVisuals.delete(this._playedVisuals.values().next().value);
-  try {
-    await token.__threeMeshPromise;
-    if (!this.gameManager.placedTokens.includes(token))
-      return { completed: false, reason: 'presentation-replaced' };
-    if (entry.from) {
-      const state = this._ensureMovementState(token);
-      this._syncTokenAndMeshWorld(state, { ...entry.from.pose.world });
-      token.facingAngle = entry.from.facingAngle;
-      this._applyOrientationImmediate(token, entry.from.facingAngle);
+  const playback = (async () => {
+    try {
+      await token.__threeMeshPromise;
+      if (!this.gameManager.placedTokens.includes(token))
+        return { completed: false, reason: 'presentation-replaced' };
+      if (entry.from) {
+        const state = this._ensureMovementState(token);
+        this._syncTokenAndMeshWorld(state, { ...entry.from.pose.world });
+        token.facingAngle = entry.from.facingAngle;
+        this._applyOrientationImmediate(token, entry.from.facingAngle);
+      }
+      const completed = await this.playTokenAction(token, entry.actionId, {
+        animationKey: entry.animationKey,
+        approved: true,
+        ...(entry.contact ? { contact: entry.contact } : {}),
+        ...(entry.defence ? { defence: entry.defence } : {}),
+        ...(entry.resolution ? { resolution: entry.resolution } : {}),
+        ...(entry.from ? { approvedDestination: entry.placement } : {}),
+        ...(entry.attackSeries ? { waitForFinish: true } : {}),
+        ...(flow ? { flow } : {}),
+      });
+      if (completed === false) return { completed: false, reason: 'presentation-replaced' };
+      return { completed: true };
+    } catch (error) {
+      this._playedVisuals.delete(entry.commandId);
+      throw error;
     }
-    await this.playTokenAction(token, entry.actionId, {
-      animationKey: entry.animationKey,
-      approved: true,
-      ...(entry.contact ? { contact: entry.contact } : {}),
-      ...(entry.defence ? { defence: entry.defence } : {}),
-      ...(entry.resolution ? { resolution: entry.resolution } : {}),
-      ...(entry.from ? { approvedDestination: entry.placement } : {}),
-    });
-    return { completed: true };
-  } catch (error) {
-    this._playedVisuals.delete(entry.commandId);
-    throw error;
+  })();
+  if (!entry.attackSeries) return playback;
+  // The host updates and command receipt may carry the same strike concurrently.
+  this._playingSeriesVisuals ??= new Map();
+  this._playingSeriesVisuals.set(entry.commandId, playback);
+  try {
+    return await playback;
+  } finally {
+    this._playingSeriesVisuals.delete(entry.commandId);
   }
 }
 

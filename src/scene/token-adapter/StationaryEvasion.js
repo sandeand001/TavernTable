@@ -1,12 +1,28 @@
 import { getManualAction } from '../../config/HumanoidActionCatalog.js';
+import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
+import { aimChild, chestFrame, combatArmRig, reachWithLimb } from './LimbPose.js';
+import { makeWard, releaseCombatProp, seatShieldOnHand } from './CombatProps.js';
 
 const smooth = (value) => {
   const t = Math.max(0, Math.min(1, value));
   return t * t * (3 - 2 * t);
 };
 const hopFrames = [9, 15, 24, 33, 39]; // Load, takeoff, tuck, touchdown, absorb.
+const HOP_HEIGHTS = [0.35, 0.5, 0.6];
+const HOP_LANDING_SETTLE = 0.16;
+const halfHop = (tiles) => Math.sqrt((2 * tiles) / (32.174 / 5));
+export const QUICK_HOP_RECOVERY = halfHop(HOP_HEIGHTS[0]) + HOP_LANDING_SETTLE;
+const SWAY_RECOVERY = 0.22;
 const hopPoses = new WeakMap();
 const arms = /^mixamorig(?:Left|Right)(?:Shoulder|Arm|ForeArm|Hand)/;
+
+export function allowsActiveEvasion(attacker, target) {
+  return ![attacker, target].some((token) =>
+    getTokenConditions(token).some((condition) =>
+      ['incapacitated', 'stunned', 'restrained', 'grappled'].includes(condition)
+    )
+  );
+}
 
 export function captureBonePose(root) {
   const pose = [];
@@ -92,18 +108,6 @@ function legJoints(root) {
   );
 }
 
-function aimChild(joint, child, goal, three) {
-  const parent = joint.parent;
-  const start = joint.position;
-  const from = parent
-    .worldToLocal(child.getWorldPosition(new three.Vector3()))
-    .sub(start)
-    .normalize();
-  const to = parent.worldToLocal(goal.clone()).sub(start).normalize();
-  joint.quaternion.premultiply(new three.Quaternion().setFromUnitVectors(from, to));
-  joint.updateWorldMatrix(false, true);
-}
-
 function plantedLoad(preview, away, tile, three) {
   const anchors = legJoints(preview).map(([thigh, knee, foot, toe]) => {
     const start = thigh.getWorldPosition(new three.Vector3());
@@ -167,26 +171,243 @@ function plantedLoad(preview, away, tile, three) {
   };
 }
 
+function poseRecoilSpine(root, axis, up, lean, turn, three) {
+  for (const [name, bending, twist] of [
+    ['Spine', 0.58, 0.24],
+    ['Spine1', 0.28, 0.33],
+    ['Spine2', 0.14, 0.43],
+  ]) {
+    const bone = root.getObjectByName(`mixamorig${name}`);
+    rotateInWorld(bone, axis, lean * bending, three);
+    rotateInWorld(bone, up, turn * twist, three);
+  }
+}
+
+export function prepareBladeRecoil(plan, kind, tile, three) {
+  const { origin } = plan.contact;
+  const away = new three.Vector3(
+    origin.x - plan.attackerWorld.x,
+    0,
+    origin.z - plan.attackerWorld.z
+  ).normalize();
+  const up = new three.Vector3(0, 1, 0);
+  const side = kind === 'left' ? -1 : kind === 'right' ? 1 : 0;
+  const direction = away
+    .clone()
+    .addScaledVector(new three.Vector3(-away.z, 0, away.x), side * 0.45)
+    .normalize();
+  const axis = up.clone().cross(direction);
+  const load = plantedLoad(plan.combo.targetSample, away, tile, three);
+  const bend = kind === 'body' ? 0.35 : kind === 'head' ? 0.45 : 0.52;
+  const absorb = kind === 'body' ? 1.65 : kind === 'head' ? 0.95 : 1.25;
+  const snap = kind === 'head' ? 0.5 : 0.24;
+  return (root, weight) => {
+    load(root, weight * absorb);
+    poseRecoilSpine(root, axis, up, bend * weight, side * 0.32 * weight, three);
+    rotateInWorld(root.getObjectByName('mixamorigHead'), axis, snap * weight, three);
+  };
+}
+
+export function prepareUnarmedRecoil(plan, tile, three) {
+  const { limb, origin } = plan.contact;
+  const knee = limb === 'right-knee';
+  const kick = limb === 'right-foot';
+  const uppercut = limb === 'left-hand' && plan.combo.authored === 'unarmed';
+  const lowCross = limb === 'right-hand' && plan.combo.authored === 'unarmed';
+  const body = knee || lowCross;
+  const away = new three.Vector3(
+    origin.x - plan.attackerWorld.x,
+    0,
+    origin.z - plan.attackerWorld.z
+  ).normalize();
+  const up = new three.Vector3(0, 1, 0);
+  const side = limb === 'left-hand' ? -1 : 1;
+  const direction = away
+    .clone()
+    .addScaledVector(
+      new three.Vector3(-away.z, 0, away.x),
+      side * (knee ? 0.08 : lowCross ? 0.48 : 0.38)
+    )
+    .normalize();
+  const axis = up.clone().cross(direction);
+  const load = plantedLoad(plan.combo.targetSample, away, tile, three);
+  const lean = knee ? -0.83 : lowCross ? -0.66 : kick ? 0.61 : uppercut ? 0.44 : -0.54;
+  const turn = side * (knee ? 0.14 : lowCross ? 0.52 : kick ? 0.42 : 0.9);
+  const absorb = knee ? 2.45 : lowCross ? 2.15 : kick ? 1.75 : uppercut ? 1.25 : 1.65;
+  const head = uppercut ? 0.8 : knee ? -0.32 : lowCross ? -0.28 : kick ? 0.2 : 0.24;
+  const freeArms =
+    !plan.targetMesh.getObjectByName('EquippedWeapon') &&
+    !plan.targetMesh.getObjectByName('EquippedShield');
+  let impactSide = 0;
+  if (freeArms) {
+    const guard = chestFrame(combatArmRig(plan.combo.targetSample), three);
+    if (!(guard.halfWidth > 0)) throw new Error('Unarmed recoil needs distinct shoulder joints');
+    impactSide = three.MathUtils.clamp(
+      plan.hitPoint.clone().sub(guard.center).dot(guard.side) / guard.halfWidth,
+      -1,
+      1
+    );
+  }
+  return (root, weight) => {
+    load(root, weight * absorb);
+    poseRecoilSpine(root, axis, up, lean * weight, turn * weight, three);
+    const neck = root.getObjectByName('mixamorigNeck');
+    const skull = root.getObjectByName('mixamorigHead');
+    if (uppercut || !body) rotateInWorld(neck, axis, head * 0.5 * weight, three);
+    rotateInWorld(skull, axis, head * weight, three);
+    if (!freeArms) return;
+    const rig = combatArmRig(root);
+    const across = chestFrame(rig, three).side;
+    for (const [[arm, , hand], sign] of [
+      [rig.left, 1],
+      [rig.right, -1],
+    ]) {
+      const shoulder = arm.getWorldPosition(new three.Vector3());
+      const reach = hand.getWorldPosition(new three.Vector3()).sub(shoulder);
+      const length = reach.length();
+      const open = across
+        .clone()
+        .multiplyScalar(sign)
+        .addScaledVector(up, -0.85)
+        .addScaledVector(away, 0.3)
+        .normalize();
+      // Yield out of the strike lane without straightening the elbow into a parry.
+      const give = weight * (0.6 + sign * impactSide * 0.15);
+      reach.normalize().lerp(open, give).normalize().multiplyScalar(length).add(shoulder);
+      aimChild(arm, hand, reach, three);
+    }
+  };
+}
+
+function shieldResponse(adapter, plan, definition, preview, base, hipOrigin, away, three) {
+  const ward = plan.contact.profile === 'ward';
+  const live = plan.targetMesh.getObjectByName('EquippedShield');
+  const hand = (root) => root.getObjectByName('mixamorigLeftHand');
+  if (!ward && (!live || !hand(preview)?.isBone || live.parent !== hand(plan.targetMesh)))
+    throw new Error('The shield contributing to this miss is not ready to block');
+  if (!ward) hand(preview).add(live.clone(true));
+  const neutral = live?.position.clone();
+  const neutralRotation = live?.quaternion.clone();
+  const neutralFront = live
+    ? new three.Vector3(0, 0, 1).applyQuaternion(live.getWorldQuaternion(new three.Quaternion()))
+    : null;
+  const tile = adapter.gameManager.spatial.tileWorldSize;
+  const load = plantedLoad(preview, away, tile, three);
+  const front = away.clone().negate();
+  const guard = new three.Quaternion().setFromUnitVectors(new three.Vector3(0, 0, 1), front);
+  const preparation = Math.max(definition.playback.prepareDuration ?? 0, 0.18 - plan.impactTime);
+  const peak = preparation + plan.impactTime;
+  const settle = Math.max(peak + 0.075, preparation + plan.recoveryStart);
+  const endAt = Math.min(settle + 0.2, preparation + plan.duration);
+  const weightAt = (elapsed) =>
+    elapsed <= peak
+      ? smooth((elapsed - peak + 0.18) / 0.18)
+      : elapsed >= endAt
+        ? 0
+        : 1 - smooth((elapsed - settle) / Math.max(0.001, endAt - settle));
+  const restore = (root) => {
+    restoreBonePose(root, base);
+    if (ward) {
+      releaseCombatProp(root.getObjectByName('CombatWard'));
+      root.updateMatrixWorld(true);
+      return;
+    }
+    const shield = root.getObjectByName('EquippedShield');
+    if (shield) {
+      shield.position.copy(neutral);
+      shield.quaternion.copy(neutralRotation);
+    }
+    root.updateMatrixWorld(true);
+    return shield;
+  };
+  return {
+    kind: ward ? 'ward' : 'shield',
+    preparation,
+    peak,
+    settle,
+    endAt,
+    preview,
+    hipOrigin,
+    pose(root, elapsed) {
+      const weight = weightAt(elapsed);
+      const goal = new three.Vector3(
+        plan.contact.origin.x,
+        Math.min(hipOrigin.y + tile * 0.2, Math.max(hipOrigin.y - tile * 0.18, plan.strikeHeight)),
+        plan.contact.origin.z
+      ).addScaledVector(front, tile * 0.34);
+      if (ward) {
+        let field = root.getObjectByName('CombatWard');
+        if (!weight) {
+          if (field) field.visible = false;
+          return;
+        }
+        if (!field) {
+          field = makeWard(tile);
+          field.scale.divideScalar(root.getWorldScale(new three.Vector3()).y);
+          root.add(field);
+        }
+        field.visible = true;
+        field.position.copy(root.worldToLocal(goal));
+        field.quaternion.copy(
+          root.getWorldQuaternion(new three.Quaternion()).invert().multiply(guard)
+        );
+        field.updateMatrixWorld(true);
+        return;
+      }
+      const shield = restore(root);
+      if (!shield) throw new Error('The defender removed its shield during playback');
+      if (!weight) return;
+      load(root, weight);
+      const rig = combatArmRig(root);
+      const [upper, forearm, wrist] = rig.left;
+      const body = chestFrame(rig, three);
+      const plateTravel = goal.sub(shield.getWorldPosition(new three.Vector3()));
+      reachWithLimb(
+        upper,
+        forearm,
+        wrist,
+        wrist.getWorldPosition(new three.Vector3()).addScaledVector(plateTravel, weight),
+        three,
+        body.side.addScaledVector(body.front, 1).addScaledVector(body.up, -0.5)
+      );
+      seatShieldOnHand(
+        shield,
+        new three.Vector3(0, 0, 1).applyQuaternion(
+          new three.Quaternion()
+            .setFromUnitVectors(new three.Vector3(0, 0, 1), neutralFront)
+            .slerp(guard, weight)
+        )
+      );
+      root.updateMatrixWorld(true);
+    },
+    poseKey: weightAt,
+    restore,
+  };
+}
+
 export async function stationaryEvasionOptions(adapter, plan, definition, three) {
   const profile = plan.contact.profile ?? definition.strike.evasion;
-  if (!['upper', 'low', 'whiff'].includes(profile))
+  if (!['upper', 'low', 'shield', 'ward', 'whiff'].includes(profile))
     throw new Error('The committed strike has no stationary evasion profile');
-  const sourcePoses = profile === 'whiff' ? [] : await loadHopPoses(adapter, plan, three);
-  adapter._neutralizeRootMotion(plan.target);
-  plan.targetMesh.updateMatrixWorld(true);
-  const base = captureBonePose(plan.targetMesh);
+  const sourcePoses = ['upper', 'low'].includes(profile)
+    ? await loadHopPoses(adapter, plan, three)
+    : [];
+  if (!plan.detached) adapter._neutralizeRootMotion(plan.target);
+  const targetSample = plan.combo?.targetSample ?? plan.targetMesh;
+  targetSample.updateMatrixWorld(true);
+  const base = plan.combo?.targetPose ?? captureBonePose(plan.targetMesh);
   const preview = new three.Group();
   const model = await adapter._cloneTemplate(plan.targetData.templateRoot);
   if (!model) throw new Error('The defender cannot be sampled for stationary evasion');
-  plan.targetMesh.updateWorldMatrix(true, true);
-  plan.targetMesh.matrixWorld.decompose(preview.position, preview.quaternion, preview.scale);
+  targetSample.updateWorldMatrix(true, true);
+  targetSample.matrixWorld.decompose(preview.position, preview.quaternion, preview.scale);
   preview.add(model);
   restoreBonePose(preview, base);
   preview.updateMatrixWorld(true);
   const originalHip = preview.getObjectByName('mixamorigHips');
   if (!originalHip?.isBone) throw new Error('Stationary evasion requires a humanoid motion root');
   const hipOrigin = originalHip.getWorldPosition(new three.Vector3());
-  const liveHip = plan.targetMesh
+  const liveHip = targetSample
     .getObjectByName('mixamorigHips')
     .getWorldPosition(new three.Vector3());
   if (hipOrigin.distanceTo(liveHip) > adapter.gameManager.spatial.tileWorldSize * 0.00001)
@@ -197,6 +418,8 @@ export async function stationaryEvasionOptions(adapter, plan, definition, three)
     0,
     plan.contact.origin.z - plan.attackerWorld.z
   ).normalize();
+  if (profile === 'shield' || profile === 'ward')
+    return [shieldResponse(adapter, plan, definition, preview, base, hipOrigin, away, three)];
   const side = new three.Vector3(-away.z, 0, away.x);
   const up = new three.Vector3(0, 1, 0);
   const spine = preview.getObjectByName('mixamorigSpine');
@@ -230,32 +453,53 @@ export async function stationaryEvasionOptions(adapter, plan, definition, three)
   });
   const crosswise = plan.strikeTravel?.dot(side) ?? 0;
   const turn = Math.abs(crosswise) > tile * 0.025 ? Math.sign(crosswise) : 0;
+  const wideMiss = profile === 'whiff';
   const sway = (bias, back, angle) => ({
     kind: back >= 1 ? 'sway-back' : bias > 0 ? 'sway-left' : 'sway-right',
     direction: away.clone().multiplyScalar(back).addScaledVector(side, bias).normalize(),
     angle,
-    twist: (Math.sign(bias) || turn || 1) * (back >= 1 ? 0.25 : 0.38),
+    twist: (Math.sign(bias) || turn || 1) * (back >= 1 ? 0.25 : 0.38) * (wideMiss ? 0.65 : 1),
   });
-  const sways = [Math.PI / 4, Math.PI * 0.3].flatMap((angle) =>
+  const swayAngles = wideMiss ? [Math.PI * 0.14, Math.PI * 0.19] : [Math.PI / 4, Math.PI * 0.3];
+  const sways = swayAngles.flatMap((angle) =>
     turn
       ? [sway(turn, 0.55, angle), sway(turn * 0.24, 1, angle), sway(0, 1, angle)]
-      : [sway(0, 1, angle), sway(1, 0.55, angle), sway(-1, 0.55, angle)]
+      : plan.contact.projectile === 'thrown'
+        ? [sway(1, 0.55, angle), sway(-1, 0.55, angle), sway(0, 1, angle)]
+        : [sway(0, 1, angle), sway(1, 0.55, angle), sway(-1, 0.55, angle)]
   );
   const backSway = sways.find((choice) => choice.kind === 'sway-back');
   let loadLegs;
-  const hops = [0.35, 0.5, 0.6].map((height) => ({ kind: 'hop', lift: tile * height }));
+  const hops = HOP_HEIGHTS.map((height) => ({ kind: 'hop', lift: tile * height }));
   // For a nominally high cut, try a planted sway before escalating to a taller hop.
   const lowChoices =
     profile === 'upper'
       ? [hops[0], backSway, ...hops.slice(1), ...sways.filter((choice) => choice !== backSway)]
       : [...hops, ...sways];
-  const choices =
-    profile === 'whiff' ? [{ kind: 'whiff' }] : low ? lowChoices : [...sways, ...hops];
-  return choices.map((choice) => {
+  const choices = wideMiss
+    ? allowsActiveEvasion(plan.attacker, plan.target)
+      ? sways
+      : [{ kind: 'whiff' }]
+    : low
+      ? lowChoices
+      : [...sways, ...hops];
+  const linkedEntry = plan.combo?.authored && plan.combo.frame.pose;
+  const compact = (plan.combo?.authored || plan.combo?.compactRecovery) && plan.combo.keepReach;
+  return choices.flatMap((choice) => {
     const hopping = choice.kind === 'hop';
     const lift = choice.lift ?? 0;
-    const halfFlight = Math.sqrt((2 * lift) / ((32.174 * tile) / 5));
-    const anticipation = choice.kind === 'whiff' ? 0 : hopping ? halfFlight + 0.13 : 0.23;
+    const halfFlight = halfHop(lift / tile);
+    const usualLead = wideMiss ? 0.18 : 0.23;
+    const authoredLead = (definition.playback.prepareDuration ?? 0) + plan.impactTime - 0.03;
+    if (linkedEntry && hopping && halfFlight + 0.13 > authoredLead) return [];
+    const anticipation =
+      choice.kind === 'whiff'
+        ? 0
+        : hopping
+          ? halfFlight + 0.13
+          : linkedEntry
+            ? Math.min(usualLead, Math.max(0.08, authoredLead))
+            : usualLead;
     const preparation = Math.max(
       definition.playback.prepareDuration ?? 0,
       anticipation + 0.03 - plan.impactTime
@@ -264,14 +508,18 @@ export async function stationaryEvasionOptions(adapter, plan, definition, three)
     const takeoff = peak - halfFlight;
     const landing = peak + halfFlight;
     const startAt = peak - anticipation;
-    const recovery = Math.max(peak + 0.08, preparation + plan.recoveryStart);
+    const recovery = compact
+      ? peak + Math.min(0.06, Math.max(0, plan.duration - plan.impactTime - 0.13))
+      : Math.max(peak + 0.08, preparation + plan.recoveryStart);
     const settle = hopping ? landing + 0.065 : recovery;
     const endAt =
       choice.kind === 'whiff'
         ? preparation + plan.duration
         : hopping
-          ? landing + 0.16
-          : recovery + 0.22;
+          ? landing + HOP_LANDING_SETTLE
+          : compact
+            ? Math.min(recovery + SWAY_RECOVERY, preparation + plan.duration)
+            : recovery + SWAY_RECOVERY;
     const hopTimes = [startAt, takeoff - 0.05, takeoff, peak, landing, settle, endAt];
     const hopKeys = [base, ...hopBody, base];
     const weightAt = (elapsed) =>
@@ -315,24 +563,26 @@ export async function stationaryEvasionOptions(adapter, plan, definition, three)
       root.updateMatrixWorld(true);
     };
     if (!hopping && choice.kind !== 'whiff') loadLegs ??= plantedLoad(preview, away, tile, three);
-    return {
-      kind: choice.kind,
-      preparation,
-      peak,
-      settle,
-      endAt,
-      preview,
-      hipOrigin,
-      pose,
-      poseKey: (elapsed) => {
-        if (choice.kind === 'whiff') return 0;
-        if (!hopping) return weightAt(elapsed);
-        return elapsed > startAt && elapsed < endAt ? elapsed : 0;
+    return [
+      {
+        kind: choice.kind,
+        preparation,
+        peak,
+        settle,
+        endAt,
+        preview,
+        hipOrigin,
+        pose,
+        poseKey: (elapsed) => {
+          if (choice.kind === 'whiff') return 0;
+          if (!hopping) return weightAt(elapsed);
+          return elapsed > startAt && elapsed < endAt ? elapsed : 0;
+        },
+        restore: (root) => {
+          restoreBonePose(root, base);
+          root.updateMatrixWorld(true);
+        },
       },
-      restore: (root) => {
-        restoreBonePose(root, base);
-        root.updateMatrixWorld(true);
-      },
-    };
+    ];
   });
 }

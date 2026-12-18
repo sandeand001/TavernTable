@@ -1476,6 +1476,55 @@ test(
 );
 
 test(
+  'hosted weapon readiness gates attacks and survives a new participant checkpoint',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t, { cleanup: true, weapon: 'item:longsword' });
+    const member = await f.openMember();
+    const checkpoint = (await member.next()).value.checkpoint;
+    const owned = checkpoint.state.gameplay.ownedTokens[0];
+    assert.equal(owned.weaponCarry.drawn, false);
+    const connection = f.track(
+      new CloudPlayerSessionConnection({
+        store: f.member.client,
+        campaignId: f.campaign.id,
+        access: f.grant.access,
+        sessionId: f.live.sessionId,
+      })
+    );
+    await connection.open({ observerTokenId: 'token-1', mapId: 'map-main' });
+    const base = playerMove(f, checkpoint).command;
+    await assert.rejects(
+      connection.call('playerCommand', [
+        f.campaign.id,
+        {
+          ...base,
+          kind: 'action.use',
+          payload: { actionId: `attack:${owned.weaponCarry.itemId}` },
+        },
+      ]),
+      { code: 'weapon-not-drawn', message: /Draw the weapon/ }
+    );
+    const result = await connection.call('playerCommand', [
+      f.campaign.id,
+      {
+        ...base,
+        commandId: randomUUID(),
+        kind: 'weapon.draw',
+        payload: {},
+      },
+    ]);
+    assert.equal(result.receipt.kind, 'weapon.draw');
+    assert.deepEqual(result.state.gameplay.ownedTokens[0].economy, owned.economy);
+    const rejoined = await f.openMember();
+    const state = (await rejoined.next()).value.checkpoint.state;
+    assert.equal(state.publicScene.actors.find(({ id }) => id === 'token-1').weaponDrawn, true);
+    assert.equal(state.gameplay.ownedTokens[0].weaponCarry.itemId, owned.weaponCarry.itemId);
+    assert.deepEqual(state.publicScene.updates, []);
+  }
+);
+
+test(
   'an accepted cloud visual action reaches live owner and player presentation feeds but never replays from a checkpoint',
   { timeout: 60000 },
   async (t) => {
@@ -3113,6 +3162,7 @@ for (const ruleset of ['2014', '2024']) {
       assert.deepEqual(await f.owner.client.readCharacters(f.campaign.id), before);
       const freeplay = JSON.parse(before.scene);
       freeplay.combat = { ...freeplay.combat, active: false, activeTokenId: null, states: [] };
+      delete freeplay.combat.weaponCarry;
       await f.owner.client.commitScene(f.campaign.id, {
         ruleset,
         revision: before.sceneRevision,

@@ -9,6 +9,8 @@ import {
 } from '../../helpers/connectedTravelBoard.js';
 import { createOpeningsTravelScene } from '../../../src/campaigns/examples/ConnectedOpeningsExample.js';
 import { getConnectionTravelOption } from '../../../src/campaigns/CampaignTravel.js';
+import { logicalPassageEndpoint } from '../../../src/campaigns/CampaignLogicalPassageTravel.js';
+import { mapFeetToLocalWorld } from '../../../src/campaigns/CampaignCoordinates.js';
 import { createTwoFloorTravelScene } from '../../../src/campaigns/examples/ConnectedTravelExample.js';
 import { createStructure, structureVolumes } from '../../../src/terrain/ConstructionBlueprints.js';
 import { createHearthfoldCityWall } from '../../../src/terrain/HearthfoldCityWalls.js';
@@ -470,7 +472,7 @@ test('a native exterior wall top accepts a real pointer click and DM focus witho
 });
 
 test.each(['physical', 'logical'])(
-  'the DM can view through a closed %s door without moving a creature',
+  'the DM can view through a closed %s door from the arrival side without moving a creature',
   async (kind) => {
     const gm = await createConnectedTravelBoard();
     let doorId = 'building-door';
@@ -513,6 +515,12 @@ test.each(['physical', 'logical'])(
       world: { ...token.world },
     }));
     gm.campaignView.focus(null);
+    const sourceMapId = gm.campaignMapId;
+    const sourceCamera = { ...gm.threeSceneManager.snapshotView(), yaw: 2.8 };
+    gm.threeSceneManager.restoreView(sourceCamera);
+    gm.campaignView.showMap(destination);
+    gm.campaignView.setCamera({ ...sourceCamera, yaw: sourceCamera.yaw + Math.PI });
+    gm.campaignView.showMap(sourceMapId);
     const selected = jest.spyOn(gm.token3DAdapter, 'getSelectedToken').mockReturnValue(null);
     const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
     try {
@@ -522,6 +530,7 @@ test.each(['physical', 'logical'])(
       popup.confirm.click();
       await popup.ready;
       expect(gm.campaignMapId).toBe(destination);
+      expect(gm.threeSceneManager.snapshotView().yaw).toBeCloseTo(sourceCamera.yaw);
       expect(
         gm.placedTokens.map((token) => ({
           id: token.id,
@@ -534,6 +543,20 @@ test.each(['physical', 'logical'])(
           ? gm.campaignWorld.getLogicalPassages().find(({ id }) => id === doorId)
           : gm.campaignWorld.getConnections().find(({ id }) => id === doorId);
       expect(door).toMatchObject({ open: false, locked: true });
+      const end = door.ends.find(({ mapId }) => mapId === destination);
+      const map = gm.campaignWorld.getMap(destination);
+      expect(gm.threeSceneManager.snapshotView().target).toEqual(
+        kind === 'logical'
+          ? logicalPassageEndpoint(map, end).world
+          : mapFeetToLocalWorld(map, end.positionFeet)
+      );
+      popup.open(doorId);
+      popup.confirm.click();
+      await popup.ready;
+      expect(gm.campaignMapId).toBe(sourceMapId);
+      const outsideYaw = gm.threeSceneManager.snapshotView().yaw;
+      if (kind === 'physical') expect(Math.cos(outsideYaw)).toBeCloseTo(-1);
+      else expect(outsideYaw).toBeCloseTo(sourceCamera.yaw);
     } finally {
       selected.mockRestore();
       popup.dispose();

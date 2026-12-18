@@ -54,14 +54,25 @@ function sightFootprint(points) {
 
 // -- Polygon clipping --
 
+function component(vertex, key, attribute, offset) {
+  return vertex.values
+    ? vertex.values[key][offset]
+    : attribute.array[vertex.index * attribute.itemSize + offset];
+}
+
 function interpolate(a, b, ratio) {
   return {
     point: a.point.clone().lerp(b.point, ratio),
+    attributes: a.attributes,
     values: Object.fromEntries(
-      Object.entries(a.values).map(([key, values]) => [
-        key,
-        values.map((value, index) => value + (b.values[key][index] - value) * ratio),
-      ])
+      a.attributes.map(([key, attribute]) => {
+        const values = [];
+        for (let i = 0; i < attribute.itemSize; i++) {
+          const start = component(a, key, attribute, i);
+          values.push(start + (component(b, key, attribute, i) - start) * ratio);
+        }
+        return [key, values];
+      })
     ),
   };
 }
@@ -105,8 +116,27 @@ function subtractShadow(polygon, planes) {
 
 // -- Sight masks --
 
+function indexExclusions(three, solids) {
+  if (solids.length === 0) return null;
+  return new FootprintIndex(
+    solids.map((solid) => ({
+      ...solid,
+      clippingPlanes: (solid.planes ?? boxPlanes(solid)).map(({ normal, distance }) => ({
+        normal: new three.Vector3(normal.x, normal.y, normal.z),
+        distance: distance + 1e-4,
+      })),
+    }))
+  );
+}
+
 export default class TerrainSightMask {
-  constructor({ three, observerFeet = null, obstacles = [], unrestricted = false }) {
+  constructor({
+    three,
+    observerFeet = null,
+    obstacles = [],
+    unrestricted = false,
+    excludeSolids = [],
+  }) {
     if (
       !three ||
       !Array.isArray(obstacles) ||
@@ -119,6 +149,7 @@ export default class TerrainSightMask {
       ? null
       : new three.Vector3(observerFeet.x, observerFeet.y + 4, observerFeet.z);
     this.shadows = new Map();
+    this.exclusionIndex = indexExclusions(three, excludeSolids);
     this.setObstacles(obstacles);
   }
 
@@ -188,7 +219,7 @@ export default class TerrainSightMask {
       allowBackfacesFor = null,
       ignoreObstaclesFor = null,
       ignoreSolid = null,
-      excludeSolids = [],
+      excludeSolids = null,
       excludeSolidsForTriangle = null,
       clipPlanes = [],
       maxTriangles = Infinity,
@@ -230,14 +261,9 @@ export default class TerrainSightMask {
       normal: new three.Vector3(normal.x, normal.y, normal.z),
       distance,
     }));
-    const exclusions = excludeSolids.map((solid) => ({
-      ...solid,
-      clippingPlanes: (solid.planes ?? boxPlanes(solid)).map(({ normal, distance }) => ({
-        normal: new three.Vector3(normal.x, normal.y, normal.z),
-        distance: distance + 1e-4,
-      })),
-    }));
-    const exclusionIndex = new FootprintIndex(exclusions);
+    const exclusionIndex = excludeSolids
+      ? indexExclusions(three, excludeSolids)
+      : this.exclusionIndex;
     const attributes = Object.entries(geometry.attributes);
     const output = Object.fromEntries(attributes.map(([key]) => [key, []]));
     const positions = geometry.getAttribute('position');
@@ -245,35 +271,25 @@ export default class TerrainSightMask {
     const normal = new three.Vector3(),
       edge = new three.Vector3(),
       towardEye = new three.Vector3();
+    // The mask clips in campaign space, but outputs the source attributes.
+    // Only new edge crossings need their own interpolated values.
+    const points = [new three.Vector3(), new three.Vector3(), new three.Vector3()];
+    const polygon = points.map((point) => ({ point, attributes, index: 0 }));
+    const faceBounds = new three.Box3();
     let triangleCount = 0;
     for (let start = 0; start < positions.count; start += 3) {
       if (acceptTriangle && !acceptTriangle(start)) continue;
-      const points = [0, 1, 2].map((offset) =>
-        new three.Vector3().fromBufferAttribute(positions, start + offset).applyMatrix4(transform)
-      );
+      for (let i = 0; i < 3; i++) {
+        polygon[i].index = start + i;
+        points[i].fromBufferAttribute(positions, start + i).applyMatrix4(transform);
+      }
       if (
         clippingPlanes.some((plane) =>
           points.every((point) => plane.normal.dot(point) > plane.distance)
         )
       )
         continue;
-      const polygon = points.map((point, offset) => ({
-        point,
-        values: Object.fromEntries(
-          attributes.map(([key, attribute]) => [
-            key,
-            Array.from(
-              attribute.array.slice(
-                (start + offset) * attribute.itemSize,
-                (start + offset + 1) * attribute.itemSize
-              )
-            ),
-          ])
-        ),
-      }));
-      normal
-        .subVectors(polygon[1].point, polygon[0].point)
-        .cross(edge.subVectors(polygon[2].point, polygon[0].point));
+      normal.subVectors(points[1], points[0]).cross(edge.subVectors(points[2], points[0]));
       const backfacesAllowed =
         allowBackfacesFor !== null && geometry.getAttribute(allowBackfacesFor)?.getX(start) === 1;
       const ignoresObstacles =
@@ -282,18 +298,9 @@ export default class TerrainSightMask {
         normal.lengthSq() < EPSILON ** 4 ||
         (!backfacesAllowed &&
           this.eye &&
-          normal.dot(towardEye.subVectors(this.eye, polygon[0].point)) <= 0)
+          normal.dot(towardEye.subVectors(this.eye, points[0])) <= 0)
       )
         continue;
-      const faceBounds = {
-        min: { x: Infinity, y: Infinity, z: Infinity },
-        max: { x: -Infinity, y: -Infinity, z: -Infinity },
-      };
-      for (const { point } of polygon)
-        for (const axis of ['x', 'y', 'z']) {
-          faceBounds.min[axis] = Math.min(faceBounds.min[axis], point[axis]);
-          faceBounds.max[axis] = Math.max(faceBounds.max[axis], point[axis]);
-        }
       let visible = [polygon];
       for (const plane of clippingPlanes) {
         visible = visible.flatMap((part) => {
@@ -303,13 +310,18 @@ export default class TerrainSightMask {
         if (!visible.length) break;
       }
       if (!visible.length) continue;
-      if (!excludeSolidsForTriangle || excludeSolidsForTriangle(start, normal))
+      if (
+        exclusionIndex &&
+        (!excludeSolidsForTriangle || excludeSolidsForTriangle(start, normal))
+      ) {
+        faceBounds.setFromPoints(points);
         for (const solid of exclusionIndex.inBounds(faceBounds)) {
           if (solid.max.y < faceBounds.min.y - EPSILON || solid.min.y > faceBounds.max.y + EPSILON)
             continue;
           visible = visible.flatMap((part) => subtractShadow(part, solid.clippingPlanes));
           if (!visible.length) break;
         }
+      }
       if (!visible.length) continue;
       if (this.eye && !ignoresObstacles) {
         const candidates = visible.flat();
@@ -341,8 +353,10 @@ export default class TerrainSightMask {
           if (normal.lengthSq() < EPSILON ** 4) continue;
           if (++triangleCount > maxTriangles)
             throw new Error('Terrain sight is too complex to publish safely');
-          for (const vertex of triangle)
-            for (const [key] of attributes) output[key].push(...vertex.values[key]);
+          for (const [key, attribute] of attributes)
+            for (const vertex of triangle)
+              for (let i = 0; i < attribute.itemSize; i++)
+                output[key].push(component(vertex, key, attribute, i));
         }
     }
     const result = new three.BufferGeometry();
@@ -353,7 +367,7 @@ export default class TerrainSightMask {
     return result;
   }
 
-  _nearbySolids(polygon) {
+  *_nearbySolids(polygon) {
     const footprint = sightFootprint([this.eye, ...polygon.map((vertex) => vertex.point)]);
     let minZ = Infinity,
       maxZ = -Infinity;
@@ -361,7 +375,8 @@ export default class TerrainSightMask {
       minZ = Math.min(minZ, point.z);
       maxZ = Math.max(maxZ, point.z);
     }
-    const nearby = new Set();
+    // Preserve blocker order but stop scanning rows once the face is hidden.
+    const seen = new Set();
     const first = Math.max(this.index.minZ, Math.floor(minZ / 5));
     const last = Math.min(this.index.maxZ, Math.floor(maxZ / 5));
     for (let row = first; row <= last; row++) {
@@ -387,10 +402,12 @@ export default class TerrainSightMask {
       for (const solid of this.index.inBounds({
         min: { x: minX, y: 0, z: z0 },
         max: { x: maxX, y: 0, z: z1 - EPSILON },
-      }))
-        nearby.add(solid);
+      })) {
+        if (seen.has(solid)) continue;
+        seen.add(solid);
+        yield solid;
+      }
     }
-    return nearby;
   }
 
   _shadow(solid) {

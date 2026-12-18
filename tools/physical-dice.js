@@ -53,11 +53,12 @@ class PhysicalDice {
   }
 
   async _load() {
-    const [three, { GLTFLoader }, state, dynamics] = await Promise.all([
+    const [three, { GLTFLoader }, state, dynamics, board] = await Promise.all([
       import('three'),
       import('three/examples/jsm/loaders/GLTFLoader.js'),
       import(pathToFileURL(path.join(this.root, 'src', 'systems', 'dice', 'DiceState.js')).href),
       import(pathToFileURL(path.join(this.root, 'src', 'systems', 'dice', 'D20Dynamics.js')).href),
+      import(pathToFileURL(path.join(this.root, 'src', 'systems', 'dice', 'DiceBoard.js')).href),
     ]);
     const bytes = await fs.readFile(path.join(this.root, 'assets', 'Items', 'd20-gold.glb'));
     const loaded = await new GLTFLoader().parseAsync(geometryOnlyGLB(bytes), '');
@@ -69,6 +70,7 @@ class PhysicalDice {
       three,
       state,
       dynamics,
+      board,
       model,
       geometry,
       geometryKey: createHash('sha256').update(bytes).digest('hex'),
@@ -86,11 +88,12 @@ class PhysicalDice {
   }
 
   async _loadPlayer() {
-    const [three, { GLTFLoader }, state, dynamics, catalog] = await Promise.all([
+    const [three, { GLTFLoader }, state, dynamics, board, catalog] = await Promise.all([
       import('three'),
       import('three/examples/jsm/loaders/GLTFLoader.js'),
       import(pathToFileURL(path.join(this.root, 'src', 'systems', 'dice', 'DiceState.js')).href),
       import(pathToFileURL(path.join(this.root, 'src', 'systems', 'dice', 'D20Dynamics.js')).href),
+      import(pathToFileURL(path.join(this.root, 'src', 'systems', 'dice', 'DiceBoard.js')).href),
       import(pathToFileURL(path.join(this.root, 'src', 'config', 'PlayerDiceCatalog.js')).href),
     ]);
     const bytes = await fs.readFile(
@@ -113,6 +116,7 @@ class PhysicalDice {
       three,
       state,
       dynamics,
+      board,
       catalog,
       models,
       geometry,
@@ -120,124 +124,78 @@ class PhysicalDice {
     };
   }
 
-  async d20({ metrics, groundHeights, obstacles = [] }) {
+  async d20(context) {
     const asset = await this.load();
-    const scale = Math.min(
-      asset.state.DEFAULT_SCALE,
-      (Math.min(metrics.cols, metrics.rows) * metrics.tileSize * 0.4) / asset.geometry.radius
-    );
-    const simulation = asset.dynamics.createD20Simulation({
-      geometry: asset.geometry,
-      scale,
-      metrics,
-      groundHeights,
-      obstacles,
-      random: this.random,
-    });
-    const frames = [];
-    const capture = () =>
-      frames.push({
-        timeSeconds: simulation.world.time,
-        position: {
-          x: simulation.body.position.x,
-          y: simulation.body.position.y,
-          z: simulation.body.position.z,
-        },
-        quaternion: {
-          x: simulation.body.quaternion.x,
-          y: simulation.body.quaternion.y,
-          z: simulation.body.quaternion.z,
-          w: simulation.body.quaternion.w,
-        },
-      });
-    capture();
-    while (!simulation.finished) {
-      simulation.advance(asset.dynamics.D20_FIXED_STEP);
-      capture();
-    }
-    let face = null;
-    if (!simulation.cocked) {
-      const model = asset.model.clone(true);
-      model.position.copy(simulation.body.position);
-      model.quaternion.copy(simulation.body.quaternion);
-      model.scale.setScalar(scale);
-      model.updateMatrixWorld(true);
-      face = asset.state.resolveUpFacingFace(model, asset.three);
-      if (!Number.isInteger(face?.value) || face.value < 1 || face.value > 20)
-        throw new Error('The physical d20 has no readable settled face');
-    }
-    return {
-      version: 1,
+    return this._throwDie(asset, context, {
       type: 'physical-d20',
-      geometryKey: asset.geometryKey,
-      scale,
-      frames,
-      cocked: simulation.cocked,
-      value: face?.value ?? null,
-      faceIndex: face?.faceIndex ?? null,
-    };
+      geometry: asset.geometry,
+      model: asset.model,
+      maximum: 20,
+      scale: asset.state.DEFAULT_SCALE,
+      resolveFace: (model) => asset.state.resolveUpFacingFace(model, asset.three),
+    });
   }
 
-  async playerDie({ sides, color, metrics, groundHeights, obstacles = [] }) {
+  async playerDie({ sides, color, ...context }) {
     const asset = await this.loadPlayer();
     const definition = asset.catalog.getPlayerDiceDefinition(sides);
     if (!asset.catalog.getPlayerDiceColor(color))
       throw new Error('Choose a supported player dice color');
-    const scale = Math.min(
-      0.82 * metrics.tileSize,
-      (Math.min(metrics.cols, metrics.rows) * metrics.tileSize * 0.4) / asset.geometry[sides].radius
+    return {
+      ...this._throwDie(asset, context, {
+        type: 'physical-die',
+        geometry: asset.geometry[sides],
+        model: asset.models[sides],
+        maximum: sides,
+        scale: 0.82,
+        resolveFace: (model) => asset.state.resolvePlayerDiceFace(model, definition, asset.three),
+      }),
+      sides,
+      color,
+    };
+  }
+
+  _throwDie(
+    asset,
+    context,
+    { type, geometry, model, maximum, scale: requestedScale, resolveFace }
+  ) {
+    const region = asset.board.diceRegion(asset.board.diceBoardPolygon(context.metrics));
+    if (!region) throw new Error('The roll has no valid grid');
+    const scale = asset.board.fitDiceScale(
+      requestedScale * context.metrics.tileSize,
+      geometry.radius,
+      region
     );
     const simulation = asset.dynamics.createDieSimulation({
-      geometry: asset.geometry[sides],
+      ...context,
+      region,
+      geometry,
       scale,
-      metrics,
-      groundHeights,
-      obstacles,
       random: this.random,
     });
-    const frames = [];
-    const capture = () =>
-      frames.push({
-        timeSeconds: simulation.world.time,
-        position: {
-          x: simulation.body.position.x,
-          y: simulation.body.position.y,
-          z: simulation.body.position.z,
-        },
-        quaternion: {
-          x: simulation.body.quaternion.x,
-          y: simulation.body.quaternion.y,
-          z: simulation.body.quaternion.z,
-          w: simulation.body.quaternion.w,
-        },
-      });
-    capture();
+    const trace = asset.dynamics.createDiceTrace(simulation, scale);
+    trace.capture();
     while (!simulation.finished) {
       simulation.advance(asset.dynamics.D20_FIXED_STEP);
-      capture();
+      trace.capture();
     }
     let face = null;
     if (!simulation.cocked) {
-      const model = asset.models[sides].clone(true);
-      model.position.copy(simulation.body.position);
-      model.quaternion.copy(simulation.body.quaternion);
-      model.scale.setScalar(scale);
-      model.updateMatrixWorld(true);
-      face = asset.state.resolvePlayerDiceFace(model, definition, asset.three);
-      if (!Number.isInteger(face?.value) || face.value < 1 || face.value > sides)
-        throw new Error(`The physical d${sides} has no readable settled face`);
+      const mesh = model.clone(true);
+      mesh.position.copy(simulation.body.position);
+      mesh.quaternion.copy(simulation.body.quaternion);
+      mesh.scale.setScalar(scale);
+      mesh.updateMatrixWorld(true);
+      face = resolveFace(mesh);
+      if (!Number.isInteger(face?.value) || face.value < 1 || face.value > maximum)
+        throw new Error(`The physical d${maximum} has no readable settled face`);
     }
     return {
       version: 1,
-      type: 'physical-die',
-      sides,
-      color,
+      type,
       geometryKey: asset.geometryKey,
-      scale,
-      frames,
-      cocked: simulation.cocked,
-      value: face?.value ?? null,
-      faceIndex: face?.faceIndex ?? null,
+      ...trace.result(face),
     };
   }
 

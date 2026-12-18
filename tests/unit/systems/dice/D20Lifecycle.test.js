@@ -8,7 +8,7 @@ import {
 } from '../../../../src/systems/dice/DiceModelManager.js';
 import { ensurePlayerDie } from '../../../../src/systems/dice/PlayerDiceModelManager.js';
 import { scheduleRollAnimation } from '../../../../src/systems/dice/DiceAnimationScheduler.js';
-import { playD20RollOnGrid, playPlayerDieRollOnGrid } from '../../../../src/systems/dice/dice3d.js';
+import { playD20Roll, playPlayerDieRoll } from '../../../../src/systems/dice/dice3d.js';
 
 jest.mock('../../../../src/systems/dice/DiceModelManager.js', () => ({
   ensureThreeNamespace: jest.fn(),
@@ -36,7 +36,6 @@ describe('Physical d20 completion and cleanup', () => {
     diceState.threeNamespace = three;
     manager = {
       scene: new three.Scene(),
-      gameManager: { cols: 25, rows: 25, spatial: { tileWorldSize: 1 } },
     };
     window.gameManager = { threeSceneManager: manager };
     ensureThreeNamespace.mockResolvedValue(three);
@@ -49,7 +48,7 @@ describe('Physical d20 completion and cleanup', () => {
       mesh.add(new three.Mesh(new three.IcosahedronGeometry(), material));
       return mesh;
     });
-    scheduleRollAnimation.mockImplementation(async (_, mesh, __, options) => {
+    scheduleRollAnimation.mockImplementation(async (_, mesh, options) => {
       hooks = options;
       controller = {
         dispose: jest.fn(() => {
@@ -67,7 +66,7 @@ describe('Physical d20 completion and cleanup', () => {
   });
 
   async function start(options = {}) {
-    const result = playD20RollOnGrid({ dismissOnClick: false, ...options });
+    const result = playD20Roll({ dismissOnClick: false, ...options });
     for (let i = 0; i < 6; i += 1) await Promise.resolve();
     return { result };
   }
@@ -81,7 +80,7 @@ describe('Physical d20 completion and cleanup', () => {
     expect((await result).value).toBe(17);
     expect(applyCriticalRollTint).toHaveBeenCalledTimes(1);
     expect(applyCriticalRollTint).toHaveBeenCalledWith(mesh, 17);
-    expect(manager.scene.children).toContain(mesh);
+    expect(mesh.parent).toBe(manager.scene);
   });
 
   test('cancellation resolves the pending roll rather than leaving controls waiting', async () => {
@@ -111,7 +110,7 @@ describe('Physical d20 completion and cleanup', () => {
     hooks.onCocked({ mesh });
 
     expect(await result).toEqual({ success: false, value: null, reason: 'cocked' });
-    expect(manager.scene.children).toContain(mesh);
+    expect(mesh.parent).toBe(manager.scene);
     expect(applyCriticalRollTint).not.toHaveBeenCalled();
   });
 
@@ -127,7 +126,7 @@ describe('Physical d20 completion and cleanup', () => {
 
   test('renders and settles every die in a multiple-player-dice roll', async () => {
     const schedules = [];
-    scheduleRollAnimation.mockImplementation(async (_, mesh, __, options) => {
+    scheduleRollAnimation.mockImplementation(async (_, mesh, options) => {
       schedules.push({ mesh, options });
       return {
         dispose: jest.fn(() => {
@@ -136,7 +135,7 @@ describe('Physical d20 completion and cleanup', () => {
       };
     });
 
-    const result = playPlayerDieRollOnGrid({
+    const result = playPlayerDieRoll({
       sides: 6,
       diceCount: 3,
       color: 'emerald',
@@ -160,7 +159,7 @@ describe('Physical d20 completion and cleanup', () => {
     expect(manager.scene.children).toContain(diceState.activeDieState.mesh);
   });
 
-  test('click dismissal uses the active camera after switching lenses', async () => {
+  test('click dismissal follows the active map camera after switching lenses', async () => {
     const canvas = document.createElement('canvas');
     canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 });
     manager.renderer = { domElement: canvas };
@@ -169,7 +168,6 @@ describe('Physical d20 completion and cleanup', () => {
     manager.camera.lookAt(20, 0, 20);
     manager.camera.updateMatrixWorld(true);
     const { result } = await start({ dismissOnClick: true });
-
     manager.camera = new three.PerspectiveCamera(40, 800 / 600, 0.1, 1000);
     manager.camera.position.set(0, 12, 10);
     manager.camera.lookAt(0, 0, 0);

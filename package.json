@@ -35,6 +35,8 @@
     "typecheck:contracts": "tsc -p tsconfig.checkjs.json",
     "lint:all": "npm run lint && npm run lint:layers",
     "resources:sync": "node tools/sync-resources.js",
+    "resources:motion": "node tools/animations/prepare-humanoid-motion.js --write",
+    "resources:motion:check": "node tools/animations/prepare-humanoid-motion.js --check",
     "resources:cover": "node tools/measure-cover-poses.js --write",
     "resources:cover:check": "node tools/measure-cover-poses.js --check",
     "serve": "node tools/local-host.js --dev --port 3000",

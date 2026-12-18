@@ -4,8 +4,8 @@
 import { BIOME_GROUPS } from '../../config/biome/BiomeConstants.js';
 import {
   refreshLocalLighting,
-  startUndergroundLighting,
-  stopUndergroundLighting,
+  startLocalLighting,
+  stopLocalLighting,
 } from './UndergroundLighting.js';
 
 const UNDERGROUND_BIOMES = new Set(BIOME_GROUPS.Underground.map(({ key }) => key));
@@ -126,12 +126,15 @@ function setSceneLightingBiome(biomeKey) {
     throw new TypeError('Scene lighting requires a biome key or null');
   this._sceneLightingBiome = biomeKey;
   this._undergroundLighting = UNDERGROUND_BIOMES.has(biomeKey);
+  const gm = this.gameManager;
+  const map =
+    biomeKey === 'castle' && gm?.campaignMapId ? gm.campaignWorld?.getMap(gm.campaignMapId) : null;
+  this._castleFixtureLighting =
+    map?.castleRoom === true && map.terrain.richShading.castleFixtureLighting === true;
   if (this._sunLight) this._sunLight.visible = !this._undergroundLighting;
-  if (this._undergroundLighting) startUndergroundLighting(this);
-  else {
-    stopUndergroundLighting(this);
-    this._applySunAzimuth();
-  }
+  if (this._undergroundLighting || this._castleFixtureLighting) startLocalLighting(this);
+  else stopLocalLighting(this);
+  if (!this._undergroundLighting) this._applySunAzimuth();
   this._applyTimeOfDayProfile(this.getTimeOfDayProfile(this.getSunTimeMinutes()), { force: true });
 }
 
@@ -770,7 +773,7 @@ export function installLightingMethods(prototype) {
   prototype.getSceneLightingProfile = getSceneLightingProfile;
   prototype.refreshLocalLighting = refreshLocalLighting;
   prototype.disposeLocalLighting = function () {
-    stopUndergroundLighting(this);
+    stopLocalLighting(this);
   };
   prototype.setSunAzimuthDegrees = setSunAzimuthDegrees;
   prototype.getSunAzimuthDegrees = getSunAzimuthDegrees;

@@ -6,6 +6,7 @@
 import { TERRAIN_CONFIG } from '../../config/terrain/TerrainConstants.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GRID_CONFIG } from '../../config/GameConstants.js';
+import { castleSolidPrefix } from '../../config/assets/HearthfoldCastleMaps.js';
 import { getBiomeColorWithHydrology } from '../../config/biome/BiomePalettes.js';
 import { TerrainVolumeMeshBuilder } from './TerrainVolumeMeshBuilder.js';
 import { interiorFootprint, clipPlannedInteriorFace } from './InteriorFootprint.js';
@@ -44,6 +45,7 @@ import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { isHearthfoldBuilding } from '../../terrain/generation/HearthfoldCottage.js';
 import { isHearthfoldCityWall } from '../../terrain/HearthfoldCityWalls.js';
 import { hearthfoldBuildingInteriorSpec } from '../../campaigns/HearthfoldBuildingView.js';
+import { alderGateModels } from '../../campaigns/HearthfoldAlderFittings.js';
 import { buildConstructionDetails } from './ConstructionDetails.js';
 import { updateLogicalPassageMarkers } from './LogicalPassageMarkers.js';
 import {
@@ -319,14 +321,15 @@ export class TerrainRebuilder {
     for (const spec of specs)
       if (spec.id.includes(':shape:detail:') || spec.id.startsWith('exterior:wall:'))
         dungeonBoundary?.structureIds.add(spec.id);
+    const portcullises =
+      activeMap?.terrain.portcullises ?? alderGateModels(gm.campaignWorld, activeMap?.id);
     const assets = this._prepareConstructionAssets({
       scene,
       specs,
+      portcullises,
       three: threeNs,
       worldUnitsPerFoot:
-        specs.length ||
-        activeMap?.terrain.portcullises?.length ||
-        activeMap?.terrain.roofCutaways?.length
+        specs.length || portcullises.length || activeMap?.terrain.roofCutaways?.length
           ? gm.spatial.tileWorldSize / 5
           : null,
       visibleLayers: gm.terrainEngine?.visibleLayers ?? null,
@@ -352,6 +355,10 @@ export class TerrainRebuilder {
       publicNativeBuildingModelsReady(activeMap, gm.placeableMeshPool)
         ? new Set(activeMap?.terrain.nativeBuildingVolumeIds ?? [])
         : new Set();
+    const nativePrefix = activeMap && castleSolidPrefix(activeMap.id);
+    const exteriorSolids = activeMap?.terrain.geometry?.volumes.some(({ id }) =>
+      id.startsWith(nativePrefix)
+    );
     const caveClimbVertices = [];
     const nativeStairVertices = [];
     const smithyFixtureVertices = [];
@@ -374,10 +381,15 @@ export class TerrainRebuilder {
       nativeChapelFloorReady ||
       nativeVillageReady ||
       publicNativeVolumes.size ||
+      exteriorSolids ||
       stairOpenings.length ||
       footprint ||
       tileCoverage.size
         ? (source, points) => {
+            if (exteriorSolids && source?.id?.startsWith(nativePrefix)) {
+              preservePicking(points, villagePickingVertices);
+              return [];
+            }
             if (publicNativeVolumes.has(source?.id)) {
               preservePicking(points, villagePickingVertices);
               return [];
@@ -921,14 +933,13 @@ export class TerrainRebuilder {
   _prepareConstructionAssets({
     scene,
     specs,
+    portcullises = [],
     three,
     worldUnitsPerFoot,
     visibleLayers,
     modelAssetCache,
   }) {
     const gm = this.gameManager;
-    const portcullises =
-      gm.campaignWorld?.getMapSnapshot?.(gm.campaignMapId)?.terrain.portcullises || [];
     const roofCutaways = (
       gm.campaignWorld?.getMapSnapshot?.(gm.campaignMapId)?.terrain.roofCutaways || []
     ).map((roof) => ({

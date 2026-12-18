@@ -3,6 +3,7 @@ import { SHAPED_CAVERN_NATURAL_WALL_VERSION } from '../../terrain/generation/Cav
 import { interiorAreaContains } from '../../campaigns/InteriorAreaShape.js';
 import {
   getHearthfoldAsset,
+  HEARTHFOLD_CHAPEL_KIT,
   HEARTHFOLD_INTERIOR_WINDOWS,
   HEARTHFOLD_WALL_MOUNTED_FURNISHINGS,
 } from '../../config/assets/HearthfoldAssets.js';
@@ -18,10 +19,12 @@ const FLOOR_SAMPLES = [
 ];
 const EPSILON = 1e-8;
 const TOP_DOWN_DIRECTION_Y = -Math.sin((80 * Math.PI) / 180);
-const CASTLE_WALL = /:wall:\d+(?::(?:header|sill|glazing))?$/;
+const CASTLE_WALL =
+  /:(?:wall:\d+(?::(?:header|sill|glazing|casement-(?:header|left|right|blind|lining-(?:sill|head|left|right))))?|hall:window:\d+:(?:surround|pane))$/;
 const CASTLE_PIER = /:pier:[^:]+:[^:]+$/;
 const CASTLE_LIVERY = /:livery:\d+(?::gilt)?$/;
-const CASTLE_WALL_ART = /^HF_(?:Cas_(?:Heraldic_Crest_Wall|Tapestry_)|Int_Coat_Pegs_)/;
+const CASTLE_WALL_ART =
+  /^HF_(?:Cas_(?:Heraldic_Crest_Wall|Tapestry_)|Int_(?:Coat_Pegs_|Lantern_Wall_Bracket_)|Fur_(?:Sconce_Wall_|Rack_Utensils_))/;
 
 function segmentIntersectsBounds(segment, bounds) {
   let first = 0;
@@ -541,6 +544,7 @@ export class BoundaryWallCutaway {
         if (this.mountCell)
           return (
             HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey) ||
+            modelKey === HEARTHFOLD_CHAPEL_KIT.roseWindow ||
             HEARTHFOLD_WALL_MOUNTED_FURNISHINGS.includes(modelKey) ||
             CASTLE_WALL_ART.test(getHearthfoldAsset(modelKey)?.source ?? '')
           );

@@ -1,3 +1,4 @@
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 
 import { createStructure, structureVolumes } from '../../../src/terrain/ConstructionBlueprints.js';
@@ -93,6 +94,7 @@ import {
   HEARTHFOLD_CHAPEL_KIT,
   HEARTHFOLD_CHAPEL_VERSION,
   HEARTHFOLD_COTTAGE_KIT,
+  HEARTHFOLD_DECOR_KIT,
   HEARTHFOLD_HERBALIST_KIT,
   HEARTHFOLD_INN_KIT,
   HEARTHFOLD_LOG_HOME_KIT,
@@ -1521,6 +1523,16 @@ test('the gated overview maps every registered façade window to its correspondi
   const model = new three.Group();
   model.scale.setScalar(0.1);
   model.add(new three.Mesh(new three.BoxGeometry(1, 1, 1), new three.MeshBasicMaterial()));
+  // Staging requires a separate flame component with a tip on the palette's flame swatch.
+  const candles = model.clone(true);
+  const flame = new three.BoxGeometry(0.12, 0.16, 0.12).translate(0, 0.42, 0);
+  const uv = flame.getAttribute('uv');
+  for (let i = 0; i < 3; i++) uv.setXY(flame.index.getX(i), 0.19, 0.572);
+  candles.children[0].geometry = mergeGeometries([
+    new three.BoxGeometry(1, 0.8, 1).translate(0, -0.1, 0),
+    flame,
+  ]);
+  candles.children[0].material = new three.MeshStandardMaterial({ map: new three.Texture() });
   const tall = new three.Group();
   tall.scale.setScalar(0.5);
   tall.add(
@@ -1531,11 +1543,13 @@ test('the gated overview maps every registered façade window to its correspondi
   );
   const gameManager = {
     modelAssetCache: {
-      getModel: async (key) =>
-        ([HEARTHFOLD_CHAPEL_KIT.gableSource, HEARTHFOLD_SMITHY_KIT.source].includes(key)
-          ? tall
-          : model
-        ).clone(true),
+      getModel: async (key) => {
+        if (key === HEARTHFOLD_DECOR_KIT.candles) return candles.clone(true);
+        const large = [HEARTHFOLD_CHAPEL_KIT.gableSource, HEARTHFOLD_SMITHY_KIT.source].includes(
+          key
+        );
+        return (large ? tall : model).clone(true);
+      },
     },
     spatial: { tileWorldSize: 1, elevationUnit: 0.3, gridToWorld: (x, z) => ({ x, y: 0, z }) },
     threeSceneManager: { three },
@@ -1761,7 +1775,7 @@ test('a building doorway connects an exterior to a larger opaque interior in bot
     building: { ownerMapId: outside.id, structureId: inn.id },
     ends: [
       { mapId: outside.id, side: 'north', offsetFeet: 50, wallFeet: 62, heightFeet: 1.5 },
-      { mapId: insideId, side: 'south', offsetFeet: 30, wallFeet: 40, heightFeet: 0 },
+      { mapId: insideId, side: 'east', offsetFeet: 30, wallFeet: 60, heightFeet: 0 },
     ],
   };
   assembled.logicalPassages = [door];
@@ -1777,15 +1791,21 @@ test('a building doorway connects an exterior to a larger opaque interior in bot
   const porch = { ...source, y: 0.15 };
   expect(() => world.planLogicalPassage(door.id, outside.id, porch)).toThrow(/closed/i);
   world.setDoorState(door.id, { open: true });
-  expect(world.planLogicalPassage(door.id, outside.id, porch)).toMatchObject({
+  const outward = world.planLogicalPassage(door.id, outside.id, porch);
+  expect(outward).toMatchObject({
     targetMapId: insideId,
     costFeet: 5,
   });
-  expect(world.planLogicalPassage(door.id, insideId, destination)).toMatchObject({
+  expect(outward.doorwayTurn).toBeCloseTo(-Math.PI / 2);
+  const returning = world.planLogicalPassage(door.id, insideId, destination);
+  expect(returning).toMatchObject({
     targetMapId: outside.id,
     costFeet: 5,
     targetWorld: { ...source, y: 0.15 },
   });
+  expect(returning.doorwayTurn).toBeUndefined();
+  expect(returning.targetFacingAngle).toBeCloseTo(-Math.PI / 2);
+  expect(returning.doorwayYaw).toBeCloseTo(Math.PI / 2);
   const flyingIn = world.planLogicalPassage(
     door.id,
     outside.id,

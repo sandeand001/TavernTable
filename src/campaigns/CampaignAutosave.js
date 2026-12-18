@@ -12,6 +12,7 @@ import {
   sceneActorPlacement,
 } from '../scene/token-adapter/SavedPlacements.js';
 import { notifyCreatureNames } from '../entities/creatures/CreatureNames.js';
+import { insertByInitiative } from '../entities/characters/combat/TurnOrder.js';
 import { GameErrors } from '../utils/error/ErrorHandler.js';
 import CampaignWorld from './CampaignWorld.js';
 import { applyBuildingScene } from './CampaignBuildingEditor.js';
@@ -24,6 +25,10 @@ const SHARED_ACTION_SAVE_DELAY = 100;
 const SHARED_MOVEMENT_SAVE_DELAY = 2000;
 const MAX_SAVE_WAIT = 10000;
 const RETRY_DELAY = 100;
+const COMBAT_CHANGES = ['combat', 'combat turn'];
+
+const turnFields = ({ active, turn, activeTokenId, tracker } = {}) =>
+  JSON.stringify({ active, turn, activeTokenId, tracker });
 
 function sameMovementWorld(left, right) {
   if (left?.version !== right?.version) return false;
@@ -58,36 +63,84 @@ function mergeThreeWay(base, local, remote, reason) {
   throw conflict(reason);
 }
 
-function mergeCombatSnapshots(base, local, remote, movedActorIds) {
+function mergeKeyed(base = [], local = [], remote = [], key, reason) {
+  const rows = (source) => new Map(source.map((row) => [row[key], row]));
+  const before = rows(base);
+  const own = rows(local);
+  const shared = rows(remote);
+  const merged = [];
+  for (const id of new Set([...shared.keys(), ...own.keys(), ...before.keys()])) {
+    const row = mergeThreeWay(before.get(id), own.get(id), shared.get(id), reason(id));
+    if (row) merged.push(row);
+  }
+  return merged;
+}
+
+function mergeTurnOrders(base, local, remote) {
+  if (sameJson(local, base)) return copyJson(remote);
+  if (sameJson(remote, base) || sameJson(local, remote)) return copyJson(local);
+  if (!base || !local || !remote) throw conflict('The shared turn order changed concurrently');
+  const outline = ({ phase, round, cursorTokenId, entries }) => ({
+    phase,
+    round,
+    cursorTokenId,
+    tokenIds: entries.map(({ tokenId }) => tokenId).sort(),
+  });
+  const merged = mergeThreeWay(
+    outline(base),
+    outline(local),
+    outline(remote),
+    'The shared turn order changed concurrently'
+  );
+  const value = (order, tokenId) => {
+    const entry = order.entries.find((candidate) => candidate.tokenId === tokenId);
+    return entry && { initiative: entry.initiative, modifier: entry.modifier };
+  };
+  const participants = new Set(merged.tokenIds);
+  let entries = local.entries.filter(({ tokenId }) => participants.has(tokenId));
+  for (const tokenId of merged.tokenIds) {
+    const next = mergeThreeWay(
+      value(base, tokenId),
+      value(local, tokenId),
+      value(remote, tokenId),
+      `The shared initiative changed concurrently: ${tokenId}`
+    ) ?? { initiative: null, modifier: null };
+    if (sameJson(next, value(local, tokenId))) continue;
+    entries = insertByInitiative(
+      entries.filter((entry) => entry.tokenId !== tokenId),
+      { tokenId, ...next }
+    );
+  }
+  return {
+    phase: merged.phase,
+    round: merged.round,
+    cursorTokenId: merged.cursorTokenId,
+    entries,
+  };
+}
+
+function mergeCombatSnapshots(base, local, remote) {
   if (sameJson(local, base)) return copyJson(remote);
   if (sameJson(local, remote)) return copyJson(local);
   for (const field of ['version', 'active', 'turn', 'activeTokenId', 'effects']) {
     if (!sameJson(local?.[field], base?.[field]))
       mergeThreeWay(base?.[field], local[field], remote?.[field], `The shared ${field} changed`);
   }
-  if (!sameJson(local?.histories, base?.histories))
-    throw conflict('The local combat history changed during the shared update');
-  const mergeStates = (source) =>
-    new Map((source?.states || []).map((state) => [state.tokenId, state]));
-  const before = mergeStates(base);
-  const own = mergeStates(local);
-  const shared = mergeStates(remote);
-  const ids = new Set([...before.keys(), ...own.keys(), ...shared.keys()]);
-  const states = [];
-  for (const id of ids) {
-    const old = before.get(id);
-    const current = own.get(id);
-    const canonical = shared.get(id);
-    if (!sameJson(current, old) && !movedActorIds.has(id))
-      throw conflict(`The shared combat actor changed locally: ${id}`);
-    const state = mergeThreeWay(
-      old,
-      current,
-      canonical,
-      `The shared actor changed concurrently: ${id}`
-    );
-    if (state) states.push(state);
-  }
+  const states = mergeKeyed(
+    base?.states,
+    local.states,
+    remote?.states,
+    'tokenId',
+    (id) => `The shared actor changed concurrently: ${id}`
+  );
+  const histories = mergeKeyed(
+    base?.histories,
+    local.histories,
+    remote?.histories,
+    'characterId',
+    (id) => `The shared roll history changed concurrently: ${id}`
+  );
+  const tracker = mergeTurnOrders(base?.tracker, local.tracker, remote?.tracker);
   const global = mergeThreeWay(
     {
       version: base.version,
@@ -112,10 +165,34 @@ function mergeCombatSnapshots(base, local, remote, movedActorIds) {
     },
     'The shared combat turn changed concurrently'
   );
+  const carryRows = (snapshot) =>
+    new Map((snapshot.weaponCarry?.drawn ?? []).map((row) => [row.tokenId, row]));
+  const baseCarry = carryRows(base);
+  const localCarry = carryRows(local);
+  const remoteCarry = carryRows(remote);
+  const drawn = [...new Set([...baseCarry.keys(), ...localCarry.keys(), ...remoteCarry.keys()])]
+    .sort()
+    .flatMap((id) => {
+      const row = mergeThreeWay(
+        baseCarry.get(id),
+        localCarry.get(id),
+        remoteCarry.get(id),
+        `The drawn weapon changed concurrently for ${id}`
+      );
+      return row ? [row] : [];
+    });
+  const combatants = mergeThreeWay(
+    base.weaponCarry?.combatants ?? [],
+    local.weaponCarry?.combatants ?? [],
+    remote.weaponCarry?.combatants ?? [],
+    'The weapon carry combatants changed concurrently'
+  );
   return {
     ...global,
     states,
-    histories: copyJson(remote.histories),
+    histories,
+    ...(tracker ? { tracker } : {}),
+    ...(drawn.length || combatants.length ? { weaponCarry: { combatants, drawn } } : {}),
   };
 }
 
@@ -201,13 +278,17 @@ export default class CampaignAutosave {
         saved: (captured) => this._saved(captured),
       });
       this.disposers.push(this.gameManager.terrainEngine.onChanged(() => this.changed('terrain')));
-      let combatSnapshot = JSON.stringify(this.combat.snapshot());
+      let combatSnapshot = this.combat.snapshot();
+      let combatText = JSON.stringify(combatSnapshot);
       this.disposers.push(
         this.combat.subscribe(() => {
-          const next = JSON.stringify(this.combat.snapshot());
-          if (next === combatSnapshot) return;
-          combatSnapshot = next;
-          this.changed('combat');
+          const snapshot = this.combat.snapshot();
+          const text = JSON.stringify(snapshot);
+          if (text === combatText) return;
+          const turnChanged = turnFields(snapshot) !== turnFields(combatSnapshot);
+          combatSnapshot = snapshot;
+          combatText = text;
+          this.changed(turnChanged ? 'combat turn' : 'combat');
         })
       );
       const hidden = () => {
@@ -340,6 +421,12 @@ export default class CampaignAutosave {
   }
 
   canRebaseSharedUpdate({ allowMovementInProgress = false } = {}) {
+    const kinds = [...this.changeKinds];
+    const combatOnly = kinds.length > 0 && kinds.every((kind) => COMBAT_CHANGES.includes(kind));
+    const movement =
+      this.changeKinds.has('movement checkpoint') &&
+      kinds.every((kind) => ['movement checkpoint', ...COMBAT_CHANGES].includes(kind)) &&
+      this.gameManager.token3DAdapter.hasSharedActorPatches?.();
     return !!(
       this.dirty &&
       this.ready &&
@@ -351,9 +438,7 @@ export default class CampaignAutosave {
       !isCampaignActionInProgress(this.gameManager, {
         allowMovementCheckpoint: allowMovementInProgress,
       }) &&
-      this.changeKinds.has('movement checkpoint') &&
-      [...this.changeKinds].every((kind) => ['movement checkpoint', 'combat'].includes(kind)) &&
-      this.gameManager.token3DAdapter.hasSharedActorPatches?.()
+      (combatOnly || movement)
     );
   }
 
@@ -423,47 +508,54 @@ export default class CampaignAutosave {
       !sameMovementWorld(captured.scene, remote)
     )
       conflict('The physical world changed while the local creature was moving');
-    const patches = this.gameManager.token3DAdapter.getSharedActorPatches(captured.scene);
-    if (!patches.length) conflict('No exact local actor patch is available');
+    const movementRebase = this.changeKinds.has('movement checkpoint');
+    const rebasedChange = movementRebase
+      ? 'movement checkpoint'
+      : this.changeKinds.has('combat turn')
+        ? 'combat turn'
+        : 'combat';
+    const patches = this.gameManager.token3DAdapter.getSharedActorPatches?.(captured.scene) ?? [];
+    if (movementRebase && !patches.length) conflict('No exact local actor patch is available');
     const base = decodeScene(this.library.savedScene, {
       ruleset: this.library.ruleset,
       library: this.library,
     });
-    remote.combat = mergeCombatSnapshots(
-      base.combat,
-      captured.scene.combat,
-      remote.combat,
-      new Set(patches.map(({ tokenId }) => tokenId))
-    );
-    for (const patch of patches) {
-      const local = captured.scene.creatures.find(({ id }) => id === patch.tokenId);
-      const remoteIndex = remote.creatures.findIndex(({ id }) => id === patch.tokenId);
-      const canonical = remote.creatures[remoteIndex];
-      if (
-        !local ||
-        !canonical ||
-        !samePlacement(sceneActorPlacement(remote, canonical), patch.from) ||
-        Math.abs(canonical.facingAngle - patch.from.facingAngle) >= 1e-6 ||
-        !samePlacement(sceneActorPlacement(captured.scene, local), patch.placement) ||
-        Math.abs(local.facingAngle - patch.placement.facingAngle) >= 1e-6
-      )
-        conflict(`The shared actor changed concurrently: ${patch.tokenId}`);
-      remote.creatures[remoteIndex] = {
-        ...canonical,
-        ...(remote.version === 3 ? { mapId: patch.placement.mapId } : {}),
-        gridX: patch.placement.gridX,
-        gridY: patch.placement.gridY,
-        facingAngle: patch.placement.facingAngle,
-        pose: JSON.parse(JSON.stringify(patch.placement.pose)),
+    let merged;
+    try {
+      remote.combat = mergeCombatSnapshots(base.combat, captured.scene.combat, remote.combat);
+      for (const patch of patches) {
+        const local = captured.scene.creatures.find(({ id }) => id === patch.tokenId);
+        const remoteIndex = remote.creatures.findIndex(({ id }) => id === patch.tokenId);
+        const canonical = remote.creatures[remoteIndex];
+        if (
+          !local ||
+          !canonical ||
+          !samePlacement(sceneActorPlacement(remote, canonical), patch.from) ||
+          Math.abs(canonical.facingAngle - patch.from.facingAngle) >= 1e-6 ||
+          !samePlacement(sceneActorPlacement(captured.scene, local), patch.placement) ||
+          Math.abs(local.facingAngle - patch.placement.facingAngle) >= 1e-6
+        )
+          conflict(`The shared actor changed concurrently: ${patch.tokenId}`);
+        remote.creatures[remoteIndex] = {
+          ...canonical,
+          ...(remote.version === 3 ? { mapId: patch.placement.mapId } : {}),
+          gridX: patch.placement.gridX,
+          gridY: patch.placement.gridY,
+          facingAngle: patch.placement.facingAngle,
+          pose: JSON.parse(JSON.stringify(patch.placement.pose)),
+        };
+      }
+      merged = {
+        ...state,
+        scene: encodeScene(remote, {
+          ruleset: this.library.ruleset,
+          library: this.library,
+        }),
       };
+    } catch (error) {
+      if (error === this.sharedConflict) throw error;
+      conflict(error.message);
     }
-    const merged = {
-      ...state,
-      scene: encodeScene(remote, {
-        ruleset: this.library.ruleset,
-        library: this.library,
-      }),
-    };
     const expectedGeneration = this.generation;
     await this.reconcile(merged, {
       discardLocal: true,
@@ -472,7 +564,7 @@ export default class CampaignAutosave {
       preserveMovingActors: allowMovementInProgress,
     });
     this.library.savedScene = state.scene;
-    this.changed('movement checkpoint');
+    this.changed(rebasedChange);
     return merged;
   }
 
@@ -572,7 +664,8 @@ export default class CampaignAutosave {
       shared &&
       (this.changeKinds.has('movement checkpoint') ||
         this.changeKinds.has('visual action') ||
-        this.changeKinds.has('dice roll'));
+        this.changeKinds.has('dice roll') ||
+        this.changeKinds.has('combat turn'));
     const movingSharedCheckpoint =
       moving && sharedAction && this.changeKinds.has('movement checkpoint');
     const delay = movingSharedCheckpoint

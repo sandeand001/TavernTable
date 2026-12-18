@@ -20,6 +20,91 @@ beforeEach(() => {
   session = new CombatSession({ library });
 });
 
+test('only the exact drawn item can attack; a weapon carry change does not spend the turn', () => {
+  const first = library.add(token.characterSheetId, 'item:longsword', { equip: true });
+  const second = library.add(token.characterSheetId, 'item:longsword', { equip: true });
+  const actions = () => session.availableActions(token).map(({ id }) => id);
+  expect(actions()).not.toContain(`attack:${first}`);
+  expect(actions()).toContain('attack:unarmed');
+  expect(() => session.prepareAction(token, `attack:${first}`)).toThrow('Draw Longsword');
+  session.setWeaponDrawn(token, true);
+  expect(actions()).toContain(`attack:${first}`);
+  expect(actions()).not.toContain(`attack:${second}`);
+  expect(() => session.prepareAction(token, `attack:${second}`)).toThrow('Stow the drawn weapon');
+  session.startTurn(token);
+  const before = session.status(token);
+  session.setWeaponDrawn(token, false);
+  expect(actions()).not.toContain(`opportunity:${first}`);
+  expect(session.status(token)).toEqual(before);
+  session.endTurn();
+  session.startTurn(token);
+  expect(actions()).not.toContain(`attack:${first}`);
+  session.setWeaponDrawn(token, true);
+  session.endCombat();
+  expect(actions()).not.toContain(`attack:${first}`);
+});
+
+test('a bow needs no separate draw and discards its obsolete saved carry state', () => {
+  const itemId = library.add(token.characterSheetId, 'item:shortbow', { equip: true });
+  const available = () => session.availableActions(token).map(({ id }) => id);
+  expect(available()).toContain(`attack:${itemId}`);
+  session.restore(
+    {
+      ...session.snapshot(),
+      weaponCarry: {
+        combatants: [],
+        drawn: [{ tokenId: token.id, characterId: token.characterSheetId, itemId }],
+      },
+    },
+    [token]
+  );
+  expect(session.snapshot().weaponCarry).toBeUndefined();
+  expect(session.weaponCarryAvailability(token, true)).toMatchObject({
+    allowed: false,
+    code: 'no-carried-weapon',
+  });
+  expect(available()).toContain(`attack:${itemId}`);
+});
+
+test('initiative setup does not draw; the first turn and later enrollment draw only members', () => {
+  const second = { id: 'second', characterSheetId: library.create('Second combatant') };
+  const spectator = { id: 'spectator', characterSheetId: library.create('Spectator') };
+  for (const actor of [token, second, spectator])
+    library.add(actor.characterSheetId, 'item:longsword', { equip: true });
+  session = new CombatSession({ library, getTokens: () => [token, second, spectator] });
+  session.active = true;
+  session.tracker = { phase: 'initiative', entries: [{ token }] };
+  session._publish();
+  expect(session.weaponCarry(token).drawn).toBe(false);
+  session.tracker = { ...session.tracker, phase: 'turns' };
+  session.startTurn(token);
+  expect(session.weaponCarry(token).drawn).toBe(true);
+  expect(session.weaponCarry(second).drawn).toBe(false);
+  session.tracker = { ...session.tracker, entries: [{ token }, { token: second }] };
+  session._publish();
+  expect(session.weaponCarry(second).drawn).toBe(true);
+  expect(session.weaponCarry(spectator).drawn).toBe(false);
+  expect(() => session.setWeaponDrawn(second, false)).toThrow("this creature's turn");
+  session.tracker = { ...session.tracker, entries: [{ token }] };
+  session._publish();
+  expect(session.weaponCarry(second).drawn).toBe(false);
+});
+
+test('saved free-play readiness restores and an unequipped item no longer restores as drawn', () => {
+  const dagger = library.add(token.characterSheetId, 'item:dagger', { equip: true });
+  session.setWeaponDrawn(token, true);
+  const saved = session.snapshot();
+  const recreated = { ...token };
+  const restored = new CombatSession({ library });
+  restored.restore(saved, [recreated]);
+  expect(restored.weaponCarry(recreated)).toMatchObject({ itemId: dagger, drawn: true });
+  library.equip(token.characterSheetId, dagger, false);
+  expect(restored.snapshot().weaponCarry).toBeUndefined();
+  library.equip(token.characterSheetId, dagger, true);
+  restored.restore({ ...saved, weaponCarry: undefined }, [recreated]);
+  expect(restored.weaponCarry(recreated).drawn).toBe(false);
+});
+
 function npcCombat(name) {
   const entry = npcPack.entries.find(
     (candidate) => candidate.kind === 'monster' && candidate.name === name
@@ -747,6 +832,40 @@ test('Flurry spends one bonus action and Ki for exactly two follow-up strikes, n
   expect(session.status(token)).toMatchObject({ reactions: 0, attacksRemaining: 0 });
 });
 
+test('Extra Attack and Flurry use their normal budget and play as one manual turn sequence', () => {
+  library.edit(token.characterSheetId, { classId: 'monk', level: 5 });
+  session.startTurn(token);
+  const roll = (id) =>
+    session.commitAction(
+      session.prepareAction(token, id),
+      'Natural 14',
+      { label: 'Unarmed strike', total: 17, naturalD20: 14, breakdown: '1d20+3 [14] = 17' },
+      { manual: false, mode: 'melee', targets: [{ tokenId: 'target', count: 1, name: 'Target' }] },
+      [],
+      { queueAttack: true }
+    );
+  const first = roll('attack:unarmed');
+  const second = roll('attack:unarmed');
+  session.useAction(token, 'ability:flurry');
+  const flurryFirst = roll('bonus:flurry-strike');
+  const flurrySecond = roll('bonus:flurry-strike');
+  expect([first, second, flurryFirst, flurrySecond].every((entry) => entry.visualDeferred)).toBe(
+    true
+  );
+  expect(session.status(token)).toMatchObject({
+    queuedAttacks: 4,
+    attacksRemaining: 0,
+    bonusAttacksRemaining: 0,
+  });
+  expect(session.finishAttackSeries(token).map(({ sequence }) => sequence)).toEqual([
+    first.sequence,
+    second.sequence,
+    flurryFirst.sequence,
+    flurrySecond.sequence,
+  ]);
+  expect(session.attackDamage(token)).toEqual([]);
+});
+
 test('a no-action turn-limited feature refreshes on each creature turn, not each view or End Turn', () => {
   const custom = library.actions.upsert(token.characterSheetId, {
     name: 'Once per turn',
@@ -825,4 +944,193 @@ test('combat cannot begin or change turns while a free-play route or forced scen
   moving = false;
   session.endCombat();
   expect(session.active).toBe(false);
+});
+
+function initiativeRoll(total) {
+  return {
+    label: 'Initiative',
+    expression: '1d20',
+    rollText: `Initiative = ${total}`,
+    rollResult: { label: 'Initiative', total, breakdown: `1d20 = ${total}` },
+  };
+}
+
+test('a turn order waits for every initiative and orders tied creatures by initiative modifier', () => {
+  const quick = { id: 'quick', characterSheetId: library.create('Quick') };
+  const slow = { id: 'slow', characterSheetId: library.create('Slow') };
+  library.edit(quick.characterSheetId, { initiativeBonus: 3 });
+  session.startCombat([token, quick, slow]);
+  expect(session.status(token)).toMatchObject({ active: true, isTurn: false });
+  expect(() => session.startTurn(token)).toThrow('initiative');
+  expect(() => session.nextTurn()).toThrow('initiative value');
+  expect(session.recordInitiative(session.captureRoll(token), initiativeRoll(12))).toMatchObject({
+    initiativeApplied: true,
+  });
+  expect(session.recordInitiative(session.captureRoll(token), initiativeRoll(19))).toMatchObject({
+    initiativeApplied: false,
+  });
+  expect(session.history(token).map(({ rollText }) => rollText)).toEqual([
+    'Initiative = 19',
+    'Initiative = 12',
+  ]);
+  session.setInitiative(slow, 12);
+  expect(session.beginTurns()).toBeNull();
+  session.setInitiative(quick, 12);
+  expect(
+    session.turnOrderStatus().entries.map(({ token: entry, initiative }) => [entry.id, initiative])
+  ).toEqual([
+    ['quick', 12],
+    ['hero', 12],
+    ['slow', 12],
+  ]);
+  session.beginTurns();
+  expect(session.activeToken).toBe(quick);
+  expect(session.turnOrderStatus()).toMatchObject({ phase: 'turns', round: 1, next: token });
+});
+
+test('ending a turn starts the next combatant, wrapping rounds and skipping only downed NPCs', () => {
+  const goblin = {
+    id: 'goblin',
+    characterSheetId: library.create('Goblin', { characterKind: 'npc' }),
+  };
+  const ally = { id: 'ally', characterSheetId: library.create('Ally') };
+  session.startCombat([token, goblin, ally]);
+  session.setInitiative(goblin, 18);
+  session.setInitiative(token, 12);
+  session.setInitiative(ally, 5);
+  session.beginTurns();
+  expect(session.activeToken).toBe(goblin);
+  session.endTurn();
+  expect(session.activeToken).toBe(token);
+  library.edit(goblin.characterSheetId, { hp: { current: 0 } });
+  library.edit(ally.characterSheetId, { hp: { current: 0 } });
+  session.endTurn();
+  expect(session.activeToken).toBe(ally);
+  expect(session.turnOrderStatus().entries[0]).toMatchObject({ skipped: true, downed: true });
+  session.endTurn();
+  expect(session.activeToken).toBe(token);
+  expect(session.turnOrderStatus().round).toBe(2);
+});
+
+test('a DM out-of-order turn moves the tracker while late joiners and removals keep the round', () => {
+  const second = { id: 'second', characterSheetId: library.create('Second') };
+  const third = { id: 'third', characterSheetId: library.create('Third') };
+  const late = { id: 'late', characterSheetId: library.create('Late') };
+  const stranger = { id: 'stranger', characterSheetId: library.create('Stranger') };
+  session.startCombat([token, second, third]);
+  session.setInitiative(token, 20);
+  session.setInitiative(second, 15);
+  session.setInitiative(third, 10);
+  session.beginTurns();
+  session.jumpToTurn(third);
+  expect(session.activeToken).toBe(third);
+  session.addCombatants([late]);
+  session.endTurn();
+  expect(session.activeToken).toBe(token);
+  expect(session.turnOrderStatus().round).toBe(2);
+  session.setInitiative(late, 17);
+  expect(() => session.removeCombatant(token)).toThrow("End this creature's turn");
+  session.endTurn();
+  expect(session.activeToken).toBe(late);
+  session.forget(late);
+  session.nextTurn();
+  expect(session.activeToken).toBe(second);
+  session.jumpToTurn(stranger);
+  expect(session.turnOrderStatus().entries.at(-1)).toMatchObject({
+    token: stranger,
+    initiative: null,
+    current: true,
+  });
+  session.endTurn();
+  expect(session.activeToken).toBe(third);
+  expect(session.turnOrderStatus().round).toBe(2);
+});
+
+test('a turn that cannot start automatically leaves a notice and starts from Next once ready', () => {
+  let blocked = null;
+  session = new CombatSession({ library, isMoving: (candidate) => candidate === blocked });
+  const other = { id: 'other', characterSheetId: library.create('Other') };
+  session.startCombat([token, other]);
+  session.setInitiative(token, 15);
+  session.setInitiative(other, 5);
+  session.beginTurns();
+  blocked = other;
+  expect(session.endTurn()).toEqual([]);
+  expect(session.activeToken).toBeNull();
+  expect(session.turnOrderStatus().notice).toMatch('Finish movement');
+  blocked = null;
+  session.nextTurn();
+  expect(session.activeToken).toBe(other);
+  expect(session.turnOrderStatus()).toMatchObject({ round: 1, notice: null });
+});
+
+test('auto-advance waits for a persisted NPC turn reset and saves its tracker position atomically', async () => {
+  const {
+    library: npcLibrary,
+    token: dragon,
+    session: dragonSession,
+  } = npcCombat('Adult Red Dragon');
+  dragonSession.endTurn();
+  const hero = { id: 'hero', characterSheetId: npcLibrary.create('Nora') };
+  dragonSession.startCombat([hero, dragon]);
+  dragonSession.setInitiative(hero, 20);
+  dragonSession.setInitiative(dragon, 10);
+  dragonSession.beginTurns();
+  const tail = dragonSession
+    .availableActions(dragon)
+    .find((entry) => entry.label === 'Tail Attack');
+  dragonSession.useAction(dragon, tail.id);
+  let staged;
+  npcLibrary.withCombatSnapshot = (factory, operation) => {
+    const result = operation();
+    staged = factory(npcLibrary);
+    return Promise.resolve(result);
+  };
+
+  const ending = dragonSession.endTurn();
+
+  expect(dragonSession.activeToken).toBeNull();
+  expect(staged.snapshot().tracker).toMatchObject({ round: 1, cursorTokenId: dragon.id });
+  expect(staged.activeToken).toBe(dragon);
+  await expect(ending).resolves.toEqual([]);
+  expect(dragonSession.activeToken).toBe(dragon);
+  expect(
+    npcLibrary.rest
+      .status(dragon.characterSheetId)
+      .resources.find((entry) => entry.name === 'Legendary actions').remaining
+  ).toBe(3);
+});
+
+test('turn order snapshots are optional, round-trip exactly and reject inconsistent order data', () => {
+  expect(session.snapshot()).not.toHaveProperty('tracker');
+  const other = { id: 'other', characterSheetId: library.create('Other') };
+  session.startCombat([token, other]);
+  session.setInitiative(other, 14);
+  session.setInitiative(token, 9);
+  session.beginTurns();
+  const saved = session.snapshot();
+  expect(saved.tracker).toEqual({
+    phase: 'turns',
+    round: 1,
+    cursorTokenId: 'other',
+    entries: [
+      { tokenId: 'other', initiative: 14, modifier: 0 },
+      { tokenId: 'hero', initiative: 9, modifier: 0 },
+    ],
+  });
+  const tokens = [{ ...token }, { ...other }];
+  const restored = new CombatSession({ library });
+  restored.restore(saved, tokens);
+  expect(restored.snapshot()).toEqual(saved);
+  const invalid = (change) => {
+    const data = JSON.parse(JSON.stringify(saved));
+    change(data);
+    return () => new CombatSession({ library }).restore(data, tokens);
+  };
+  expect(invalid((data) => data.tracker.entries.reverse())).toThrow('turn order');
+  expect(invalid((data) => (data.tracker.entries[0].initiative = null))).toThrow('turn order');
+  expect(invalid((data) => (data.tracker.cursorTokenId = 'missing'))).toThrow('turn order');
+  expect(invalid((data) => (data.tracker.phase = 'initiative'))).toThrow('turn order');
+  session.endCombat();
+  expect(session.snapshot()).not.toHaveProperty('tracker');
 });

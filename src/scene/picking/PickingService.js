@@ -15,6 +15,17 @@ import {
 import { MAX_STEP_HEIGHT_FEET } from '../../config/TokenMovementConfig.js';
 import { movementMetricFor } from '../../entities/creatures/movement/movementRules.js';
 import { volumeIntervalAt } from '../../terrain/TerrainVolumeShape.js';
+import { isVisibleInScene, pickVisibleTokenHit, visibleHitOpacity } from './VisibleHits.js';
+
+const BOARD_SURFACES = new Set([
+  'TerrainMesh',
+  'MapInteriorWalls',
+  'MapPhysicalFloors',
+  'MapProjectionTerrain',
+  'MapDoors',
+  'ConstructionAssets',
+  'AuthorizedLogicalScenery',
+]);
 
 function openRoofMovementHit(gm, hit, normal) {
   if (!hit.point || !normal || Math.abs(normal.y) < 0.45) return false;
@@ -62,6 +73,7 @@ export class PickingService {
     this._layers = [];
     this._metrics = { raycasts: 0, lastMs: 0 };
     this._terrainIntersections = [];
+    this._visibleIntersections = [];
   }
 
   // ── Three.js Initialization ──────────────────────────────────────
@@ -143,21 +155,70 @@ export class PickingService {
       throw new Error('Picking requires finite pointer coordinates');
 
     const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width ? canvas.width / rect.width : 1;
-    const scaleY = canvas.height ? canvas.height / rect.height : 1;
-    const width = canvas.width || rect.width || 0;
-    const height = canvas.height || rect.height || 0;
-    if (!width || !height) return false;
+    if (!(rect.width > 0 && rect.height > 0)) return false;
+    const x = (clientX - rect.left) / rect.width;
+    const y = (clientY - rect.top) / rect.height;
+    if (x < 0 || y < 0 || x > 1 || y > 1) return false;
 
-    const canvasX = (clientX - rect.left) * scaleX;
-    const canvasY = (clientY - rect.top) * scaleY;
-    if (canvasX < 0 || canvasY < 0 || canvasX > width || canvasY > height) return false;
-
-    const ndcX = (canvasX / width) * 2 - 1;
-    const ndcY = -(canvasY / height) * 2 + 1;
-    this._v2.set(ndcX, ndcY);
+    this._v2.set(2 * x - 1, 1 - 2 * y);
+    if (cam.layers) this._raycaster.layers.mask = cam.layers.mask;
     this._raycaster.setFromCamera(this._v2, cam);
     return true;
+  }
+
+  _boardOccludes(three, distance, epsilon) {
+    const scene = this.gameManager.threeSceneManager?.scene;
+    const raycaster = this._raycaster;
+    const hits = this._visibleIntersections;
+    const far = raycaster.far;
+    raycaster.far = Math.min(far, distance - epsilon);
+    const obscures = (object, boardSurface = false) => {
+      if (
+        !object ||
+        object.visible === false ||
+        object.userData?.accessIndicator ||
+        object.userData?.accessHitTarget ||
+        object.userData?.logicalTargetId ||
+        object.userData?.__tt3DToken ||
+        object.userData?.__ttTacticalToken
+      )
+        return false;
+      const onBoard =
+        boardSurface ||
+        object.userData?.authorizedLogicalTerrain ||
+        BOARD_SURFACES.has(object.name) ||
+        object.name?.startsWith('Placeables:');
+      if (onBoard && object.isMesh && object.layers.test(raycaster.layers)) {
+        hits.length = 0;
+        // Some authored surfaces render without participating in ground/navigation raycasts.
+        const mesh = object.isInstancedMesh ? three.InstancedMesh : three.Mesh;
+        mesh.prototype.raycast.call(object, raycaster, hits);
+        if (hits.some((hit) => visibleHitOpacity(hit, raycaster) >= 1)) return true;
+      }
+      return object.children?.some((child) => obscures(child, onBoard)) ?? false;
+    };
+    try {
+      return obscures(scene);
+    } finally {
+      hits.length = 0;
+      raycaster.far = far;
+    }
+  }
+
+  _pickLogicalModel() {
+    const { logicalGlimpses, logicalActorRoot } = this.gameManager.publicPlayerPresentation || {};
+    const scene = this.gameManager.threeSceneManager?.scene;
+    if (!logicalGlimpses?.visible || !logicalActorRoot || !isVisibleInScene(logicalGlimpses, scene))
+      return null;
+    let nearest = null;
+    for (const model of logicalActorRoot.children) {
+      const id = model.userData.logicalTargetId;
+      if (typeof id !== 'string') continue;
+      const hit = pickVisibleTokenHit(this._raycaster, model, this._visibleIntersections, scene);
+      if (hit && (!nearest || hit.distance < nearest.distance))
+        nearest = { id, distance: hit.distance };
+    }
+    return nearest;
   }
 
   _executeGroundPick(three, clientX, clientY, targetElement = null) {
@@ -272,18 +333,17 @@ export class PickingService {
       this._terrainIntersections.length = 0;
     }
 
-    const adapter = gm?.token3DAdapter;
-    let tokenResult = adapter?.pickTokenByRay
-      ? surface || !usedTerrainMesh
-        ? adapter.pickTokenByRay(this._raycaster, { precise: true })
-        : adapter.pickTokenByRay(this._raycaster)
-      : null;
-    if (
-      surface &&
-      !adapter?.isTacticalOverview?.() &&
-      tokenResult?.distance > terrainDistance + tileSize * 1e-4
-    )
-      tokenResult = null;
+    const adapter = gm.token3DAdapter;
+    let tokenResult = adapter?.pickTokenByRay?.(this._raycaster) ?? null;
+    const overlaysBoard = tokenResult?.overlaysBoard;
+    if (tokenResult && !overlaysBoard) {
+      const logical = this._pickLogicalModel();
+      if (
+        (logical && logical.distance < tokenResult.distance) ||
+        this._boardOccludes(three, tokenResult.distance, safeTileSize * 1e-4)
+      )
+        tokenResult = null;
+    }
     const tokenOnlyPick = () => {
       if (!tokenResult?.token) return null;
       const token = tokenResult.token;
@@ -312,13 +372,10 @@ export class PickingService {
       };
     };
     const furniture = gm.placeableMeshPool?.pickFurnitureByRay?.(this._raycaster);
-    if (furniture && tokenResult && usedTerrainMesh && !surface && !adapter?.isTacticalOverview?.())
-      tokenResult = adapter.pickTokenByRay(this._raycaster, { precise: true });
     if (
       furniture &&
       furniture.distance <= terrainDistance + tileSize * 1e-4 &&
-      (!tokenResult ||
-        (!adapter?.isTacticalOverview?.() && furniture.distance < tokenResult.distance))
+      (!tokenResult || (!overlaysBoard && furniture.distance < tokenResult.distance))
     ) {
       const point = furniture.target.floor;
       const cell = gm.spatial.worldToGrid(point.x, point.z);
@@ -469,6 +526,11 @@ export class PickingService {
       const connections = world.getConnections(mapId);
       const markers = gm.threeSceneManager.scene.getObjectByName('LogicalPassageMarkers');
       const hitTargets = gm.threeSceneManager.scene.getObjectByName('LogicalPassageHitTargets');
+      const doors = gm.threeSceneManager.scene.getObjectByName('MapDoors');
+      const passages = new Map(connections.map((connection) => [connection.id, connection]));
+      if (markers?.visible || hitTargets?.visible || doors?.visible)
+        for (const passage of world.getLogicalPassages?.(mapId) || [])
+          passages.set(passage.id, passage);
       const hidden = gm.threeSceneManager._boundaryWallCutaway?.hidden;
       const hiddenWindows = new Set(
         (hitTargets?.children || [])
@@ -495,12 +557,6 @@ export class PickingService {
         }
       }
       if (markers?.visible || hitTargets?.visible) {
-        const passages = new Map(
-          [...connections, ...(world.getLogicalPassages?.(mapId) || [])].map((passage) => [
-            passage.id,
-            passage,
-          ])
-        );
         const targets = [
           ...(markers?.visible ? markers.children : []),
           ...(hitTargets?.visible ? hitTargets.children : []),
@@ -524,16 +580,12 @@ export class PickingService {
             };
         }
       }
-      const doors = gm.threeSceneManager.scene.getObjectByName('MapDoors');
       if (doors?.visible) {
-        const doorConnections = new Map(
-          connections.map((connection) => [connection.id, connection])
-        );
         for (const hit of this._raycaster.intersectObjects(
           doors.children.filter((object) => object.visible),
           false
         )) {
-          const connection = doorConnections.get(hit.object.userData.connectionId);
+          const connection = passages.get(hit.object.userData.connectionId);
           if (connection && (!closest || hit.distance < closest.distance))
             closest = {
               connection,
@@ -582,39 +634,28 @@ export class PickingService {
           }
         }
       }
-      const tokenHit = gm.token3DAdapter?.pickTokenByRay(this._raycaster, { precise: true });
-      if (tokenHit?.token && tokenHit.distance <= closest.distance + epsilon) return null;
-      const surfaces = new Set([
-        'TerrainMesh',
-        'MapInteriorWalls',
-        'MapProjectionTerrain',
-        'MapDoors',
-      ]);
-      const occluders = [];
-      gm.threeSceneManager.scene.traverseVisible((object) => {
-        if (!object.isMesh || object.userData.accessHitTarget) return;
-        for (let ancestor = object; ancestor; ancestor = ancestor.parent) {
-          if (surfaces.has(ancestor.name) || ancestor.name.startsWith('Placeables:')) {
-            occluders.push(object);
-            break;
-          }
-        }
-      });
-      const terrainHit = this._raycaster.intersectObjects(occluders, false)[0];
-      const stepSurfaces = ['HearthfoldNativeBuildingSurfaces', 'HearthfoldTownhouseStairSurfaces']
+      const tokenHit = gm.token3DAdapter?.pickTokenByRay?.(this._raycaster);
+      if (
+        tokenHit?.token &&
+        (tokenHit.overlaysBoard || tokenHit.distance <= closest.distance + epsilon)
+      )
+        return null;
+      // Native treads are hidden picking meshes, not rendered board surfaces.
+      const steps = ['HearthfoldNativeBuildingSurfaces', 'HearthfoldTownhouseStairSurfaces']
         .map((name) => gm.threeSceneManager.scene.getObjectByName(name))
         .filter(Boolean);
-      const stepHit = this._raycaster.intersectObjects(stepSurfaces, false).find((hit) => {
+      for (const hit of this._raycaster.intersectObjects(steps, false)) {
+        if (hit.distance >= closest.distance - epsilon) break;
         const normal = this._extractWorldFaceNormal(hit);
-        return (
+        if (
           normal?.y > 0.9 ||
           (normal &&
             Math.abs(normal.y) < 0.45 &&
             this._stairSurfaceFromRiser(hit.point, normal, gm.campaignMapId))
-        );
-      });
-      const obstruction = Math.min(terrainHit?.distance ?? Infinity, stepHit?.distance ?? Infinity);
-      return obstruction < closest.distance - epsilon ? null : closest;
+        )
+          return null;
+      }
+      return this._boardOccludes(three, closest.distance, epsilon) ? null : closest;
     } catch (error) {
       GameErrors.input(error, {
         component: 'PickingService',
@@ -766,52 +807,30 @@ export class PickingService {
   }
 
   pickLogicalTargetSync(clientX, clientY, targetElement = null) {
-    const three = this._getThreeSync();
-    const scene = this.gameManager?.threeSceneManager?.scene;
-    const group = this.gameManager?.publicPlayerPresentation?.logicalGlimpses;
-    if (
-      !scene?.visible ||
-      !group?.visible ||
-      !this._preparePointerRay(three, clientX, clientY, targetElement)
-    )
+    try {
+      const gm = this.gameManager;
+      const three = this._getThreeSync();
+      if (
+        !gm?.publicPlayerPresentation?.logicalActorRoot ||
+        !this._preparePointerRay(three, clientX, clientY, targetElement)
+      )
+        return null;
+      gm.threeSceneManager._boundaryWallCutaway?.update(gm.threeSceneManager.camera);
+      const logical = this._pickLogicalModel();
+      if (!logical) return null;
+      const local = gm.token3DAdapter?.pickTokenByRay?.(this._raycaster);
+      if (local && (local.overlaysBoard || local.distance <= logical.distance)) return null;
+      const epsilon = (gm.spatial?.tileWorldSize || 1) * 1e-4;
+      return this._boardOccludes(three, logical.distance, epsilon) ? null : logical.id;
+    } catch (error) {
+      GameErrors.input(error, {
+        component: 'PickingService',
+        operation: 'pickLogicalTargetSync',
+        clientX,
+        clientY,
+      });
       return null;
-    const markers = group.children.filter(
-      (object) => typeof object.userData.logicalTargetId === 'string'
-    );
-    const models = this.gameManager.publicPlayerPresentation.logicalActorRoot?.children || [];
-    const targetId = (hit) => {
-      let object = hit.object;
-      let id = null;
-      let visible = true;
-      while (object) {
-        if (object.visible === false) visible = false;
-        id ||= object.userData.logicalTargetId || null;
-        object = object.parent;
-      }
-      return visible ? id : null;
-    };
-    for (const hit of this._raycaster.intersectObjects(markers, false)) {
-      const id = targetId(hit);
-      if (id) return id;
     }
-    let nearest =
-      this.gameManager.token3DAdapter?.pickTokenByRay?.(this._raycaster, {
-        precise: true,
-      })?.distance ?? Infinity;
-    for (const name of ['TerrainMesh', 'MapInteriorWalls', 'MapPhysicalFloors']) {
-      const surface = scene.getObjectByName(name);
-      if (!surface?.visible) continue;
-      const hit = this._raycaster
-        .intersectObject(surface, true)
-        .find(({ object }) => !object.userData.accessIndicator && !object.userData.accessHitTarget);
-      if (hit) nearest = Math.min(nearest, hit.distance);
-    }
-    const epsilon = (this.gameManager.spatial?.tileWorldSize || 1) * 1e-4;
-    for (const hit of this._raycaster.intersectObjects(models, true)) {
-      const id = targetId(hit);
-      if (id && hit.distance <= nearest + epsilon) return id;
-    }
-    return null;
   }
 
   async pickAll(clientX, clientY, opts = {}) {
@@ -830,19 +849,8 @@ export class PickingService {
   }
 
   async pickTokens(clientX, clientY, opts = {}) {
-    const gm = this.gameManager;
-    if (!gm) return [];
     const ground = await this.pickGround(clientX, clientY, opts.targetElement);
-    if (!ground || !ground.grid) return [];
-    const gx = Math.round(ground.grid.gx);
-    const gy = Math.round(ground.grid.gy);
-    if (!Number.isFinite(gx) || !Number.isFinite(gy)) return [];
-    try {
-      const tokens = gm.placedTokens || [];
-      return tokens.filter((t) => t.gridX === gx && t.gridY === gy);
-    } catch (_) {
-      return [];
-    }
+    return ground?.token ? [ground.token] : [];
   }
 
   async pickFirstToken(clientX, clientY, opts = {}) {

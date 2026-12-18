@@ -7,6 +7,7 @@ import { createCampaignBoard } from '../../helpers/campaignBoard.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
+import { ThreeSceneManager } from '../../../src/scene/ThreeSceneManager.js';
 import { reconcileCavernScene } from '../../../src/campaigns/CavernAssembly.js';
 import { reconcileBuildingScene } from '../../../src/campaigns/BuildingAssembly.js';
 import { prepareDungeonInteriorScene } from '../../../src/campaigns/InteriorDungeonAssembly.js';
@@ -115,7 +116,10 @@ test('a failed walking-rule save restores the previous rule instead of reporting
 
 test('ordinary save notifications refresh controls without cloning the full campaign again', () => {
   const save = jest.spyOn(gm.campaignWorld, 'save');
-  for (let index = 0; index < 10; index++) controls.render();
+  for (let index = 0; index < 10; index++) {
+    controls.render();
+    creation.render();
+  }
   expect(save).not.toHaveBeenCalled();
   expect(controls.focus.value).toBe('token-1');
 });
@@ -471,6 +475,14 @@ test('focusing and selecting creatures consistently open their canonical maps', 
   expect(selector.value).toBe('token-1');
 });
 
+test('the focus list names a creature without a map suffix when it has no map', () => {
+  delete gm.placedTokens[0].mapId;
+  controls.render();
+  const labels = [...controls.focus.options].map((option) => option.textContent);
+  expect(labels.join('|')).not.toContain('undefined');
+  expect(labels).toContain('Inside Scout - Interior');
+});
+
 test.each(['token-1', 'token-2'])(
   'DM view detaches %s while preserving its map, camera and creature state',
   async (tokenId) => {
@@ -549,16 +561,58 @@ test('a failed single-map DM view save restores character selection and reports 
   }
 });
 
-test('the DM view switch is unavailable to players', () => {
+test('the DM view switch and map centering are unavailable to players', () => {
   gm.characterServices.sessionRole = 'player';
   controls.render();
-  const button = controls.root.querySelector('[aria-label="Switch to DM view"]');
-  expect(button).not.toBeNull();
-  expect(button.hidden).toBe(true);
-  expect(button.disabled).toBe(true);
-  button.click();
+  for (const label of ['Switch to DM view', 'Center map']) {
+    const button = controls.root.querySelector(`[aria-label="${label}"]`);
+    expect(button.hidden).toBe(true);
+    expect(button.disabled).toBe(true);
+    button.click();
+  }
   expect(gm.campaignView.focusTokenId).toBe('token-1');
 });
+
+test.each([false, true])(
+  'Center map pans to the scaled midpoint of the current area without changing focus (focused=%s)',
+  async (focused) => {
+    const scene = gm.campaignWorld.save();
+    const inside = scene.maps.find(({ id }) => id === 'inside');
+    inside.grid = { cols: 8, rows: 6, tileWorldSize: 2 };
+    inside.terrain.heights = Array.from({ length: 6 }, () => Array(8).fill(0));
+    const scout = scene.creatures.find(({ mapId }) => mapId === 'inside');
+    scout.pose.world = { x: 7, y: 0, z: 5 };
+    const { library, combat } = gm.characterServices;
+    await restoreCampaignScene(gm, scene, library, combat);
+    await controls.change(focused ? { focusTokenId: scout.id } : { mapId: 'inside' });
+    const original = gm.threeSceneManager;
+    const camera = new ThreeSceneManager(gm);
+    camera.three = original.three;
+    camera.scene = original.scene;
+    gm.threeSceneManager = camera;
+    camera.restoreView({
+      ...original.snapshotView(),
+      target: { x: 1, y: 3, z: 2 },
+      yaw: 1.2,
+      pitch: 0.45,
+      zoom: 1.6,
+    });
+    const before = camera.snapshotView();
+    const selected = gm.token3DAdapter.getSelectedToken();
+    gm.sceneAutosave = { ready: true, changed: jest.fn() };
+    const button = controls.root.querySelector('[aria-label="Center map"]');
+    expect(button.disabled).toBe(false);
+    button.click();
+    await settle();
+
+    expect(controls.error).toBeNull();
+    expect(camera.snapshotView()).toEqual({ ...before, target: { x: 8, y: 0, z: 6 } });
+    expect(gm.campaignMapId).toBe('inside');
+    expect(gm.campaignView.focusTokenId).toBe(focused ? scout.id : null);
+    expect(gm.token3DAdapter.getSelectedToken()).toBe(selected);
+    expect(gm.sceneAutosave.changed).not.toHaveBeenCalled();
+  }
+);
 
 test.each(['token-1', 'token-2'])(
   'Center selected creature centers %s even without viewing focus',

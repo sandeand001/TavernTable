@@ -22,6 +22,10 @@ import { postureChangeAvailability } from '../../entities/creatures/movement/pos
 
 const pendingCharacters = new WeakMap();
 
+export function notifyCombatChanged(gameManager) {
+  window.dispatchEvent(new CustomEvent('taverntable:combatChanged', { detail: { gameManager } }));
+}
+
 export function connectCharacterServices(gameManager, services) {
   if (
     !services?.library?.ruleset ||
@@ -62,6 +66,10 @@ export function connectCharacterServices(gameManager, services) {
       postureChangeAvailability(gameManager, token, { standing: true, character }),
     getLocationId: (token) => gameManager.campaignWorld?.getLocationId(token.mapId) ?? null,
     hasToken: (token) => gameManager.placedTokens.includes(token),
+    getTokens: () => gameManager.placedTokens,
+    canHandleWeapon: (token) =>
+      !gameManager.token3DAdapter?.isWallAttached?.(token) &&
+      !gameManager.token3DAdapter?._getManualAnimationState?.(token)?.furniturePlacement,
     isMoving: (token) =>
       gameManager.campaignViewBusy ||
       !!gameManager.campaignMapFailure ||
@@ -103,7 +111,7 @@ export function connectCharacterServices(gameManager, services) {
     gameManager.campaignRequests?.flush();
     // Reservations publish before their playback job is installed.
     if (gameManager.token3DAdapter) gameManager.token3DAdapter._movementRangeDirty = true;
-    window.dispatchEvent(new CustomEvent('taverntable:combatChanged', { detail: { gameManager } }));
+    notifyCombatChanged(gameManager);
     connected.defencePrompt?.refresh();
   });
   connected.defencePrompt = new DefencePrompt({

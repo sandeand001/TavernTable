@@ -1065,6 +1065,33 @@ test('native nearby-door controls serialize the host mutation and reveal only it
   await app.destroy();
 });
 
+test('a visible traversal control follows DM lock changes and disappears when withdrawn', async () => {
+  const { app, state, requests } = fixture();
+  state.doors = [{ id: 'gate', name: 'Courtyard gate', open: false, locked: true }];
+  try {
+    await app.start();
+    const popup = app.traversalPopup;
+    popup.open('gate', { controlOnly: true });
+    const open = () => popup.root.querySelector('[data-door-action="open"]');
+    expect(open().disabled).toBe(true);
+    for (const locked of [false, true]) {
+      state.sceneRevision++;
+      state.doors[0].locked = locked;
+      await app.showState(state);
+      expect(popup.root.hidden).toBe(false);
+      expect(open().disabled).toBe(locked);
+      expect(popup.root.querySelector('[data-door-action="unlock"]')).toBeNull();
+    }
+    state.sceneRevision++;
+    state.doors = [];
+    await app.showState(state);
+    expect(popup.root.hidden).toBe(true);
+    expect(requests).toEqual([]);
+  } finally {
+    await app.destroy();
+  }
+});
+
 test('native doors reject locked, unknown and uncertain requests without changing the observer or making a host call', async () => {
   const { app, state, requests, gameManager } = fixture();
   state.doors = [{ id: 'locked', name: 'Gate', open: false, locked: true }];
@@ -1387,6 +1414,74 @@ test('a changed authorized map scope applies the host destination without replay
   await app.destroy();
 });
 
+test.each([
+  [false, { doorwayTurn: -Math.PI / 2 }, Math.PI / 2],
+  [true, { doorwayTurn: -Math.PI / 2 }, Math.PI / 2],
+  [false, { doorwayYaw: -Math.PI / 2 }, -Math.PI / 2],
+  [true, { doorwayYaw: -Math.PI / 2 }, -Math.PI / 2],
+])(
+  'an authorized doorway frames the observer once (already rendered: %s, view: %j)',
+  async (roomAlreadyRendered, doorway, yaw) => {
+    const { app, state, gameManager } = fixture();
+    try {
+      await app.start();
+      const manager = gameManager.threeSceneManager;
+      const camera = { ...manager.snapshotView(), yaw: Math.PI, zoom: 1.7 };
+      manager.restoreView(camera);
+      const next = copy(state);
+      next.sceneRevision++;
+      next.maps = [{ id: 'room', name: 'Room' }];
+      next.observers[0].mapId = 'room';
+      next.gameplay.ownedTokens[0].mapId = 'room';
+      next.publicScene.assetKey = 'room-assets';
+      const map = next.publicScene.assets.maps[0];
+      Object.assign(map, next.maps[0]);
+      next.publicScene.presentation.mapId = 'room';
+      const arrival = next.publicScene.actors[0];
+      Object.assign(arrival, {
+        mapId: 'room',
+        gridX: 2,
+        facingAngle: Math.PI / 2,
+        pose: { kind: 'ground', world: { x: 2.5, y: 0, z: 1.5 } },
+      });
+      if (roomAlreadyRendered) await app.showState(next);
+      const crossing = {
+        state: next,
+        outcome: 'applied',
+        applied: { sceneRevision: next.sceneRevision, charactersRevision: next.revision },
+        receipt: { kind: 'traverse', tokenId: state.observerTokenId, ...doorway },
+      };
+      const context = {
+        animate: !roomAlreadyRendered,
+        command: {
+          kind: 'traverse',
+          tokenId: state.observerTokenId,
+          observerTokenId: state.observerTokenId,
+          view: { mapId: state.publicScene.presentation.mapId },
+        },
+      };
+      await app.receiveReceipt(crossing, context);
+      expect(gameManager.placedTokens[0]).toMatchObject({
+        mapId: 'room',
+        facingAngle: Math.PI / 2,
+      });
+      expect(manager.snapshotView()).toMatchObject({
+        yaw,
+        zoom: camera.zoom,
+        target: arrival.pose.world,
+      });
+      manager.restoreView({ ...manager.snapshotView(), yaw: 0.6 });
+      await app.receiveReceipt(
+        { ...crossing, outcome: 'duplicate' },
+        { ...context, animate: false }
+      );
+      expect(manager.snapshotView().yaw).toBeCloseTo(0.6);
+    } finally {
+      await app.destroy();
+    }
+  }
+);
+
 test('a rebased receipt animates when the assigned actor origin and destination still match', async () => {
   const { app, state, gameManager } = fixture();
   await app.start();
@@ -1544,6 +1639,145 @@ test('a finalized missed attack forwards its committed defender response to nati
       expect.objectContaining({ defence, resolution: visual.resolution })
     );
   } finally {
+    await app.destroy();
+  }
+});
+
+test('a queued attack presents its dice first and a finished series waits for each preceding motion', async () => {
+  const { app, state, gameManager } = fixture();
+  await app.start();
+  const tokenId = state.observerTokenId;
+  const actor = state.publicScene.actors[0];
+  const next = copy(state);
+  next.publicScene.assets = null;
+  next.sceneRevision++;
+  const applied = { sceneRevision: next.sceneRevision, charactersRevision: next.revision };
+  const play = jest
+    .spyOn(gameManager.token3DAdapter, 'playApprovedVisual')
+    .mockResolvedValue({ completed: true });
+  const dice = jest.spyOn(app.dice, 'play').mockResolvedValue({ completed: true });
+  const command = { commandId: 'manual-attack-series', tokenId, observerTokenId: tokenId };
+  const visuals = [
+    { actionId: 'combat-unarmed-hook', animationKey: 'combatUnarmedHook' },
+    { actionId: 'combat-unarmed-kick', animationKey: 'combatUnarmedKick' },
+  ].map((visual, index) => ({
+    ...visual,
+    kind: 'emote',
+    commandId: `series-motion-${index}`,
+    tokenId,
+    attackSeries: true,
+    placement: {
+      mapId: actor.mapId,
+      gridX: actor.gridX,
+      gridY: actor.gridY,
+      facingAngle: actor.facingAngle,
+      pose: actor.pose,
+    },
+  }));
+  try {
+    await app.receiveReceipt(
+      {
+        state: next,
+        applied,
+        receipt: {
+          kind: 'action.use',
+          tokenId,
+          visualDeferred: true,
+          visual: { actionId: 'combat-unarmed-hook', animationKey: 'combatUnarmedHook' },
+          roll: {
+            version: 1,
+            expression: '1d20',
+            values: [14],
+            total: 14,
+            summary: 'd20 14',
+            text: '14',
+          },
+        },
+      },
+      { animate: true, command: { ...command, kind: 'action.use' } }
+    );
+    expect(dice).toHaveBeenCalledTimes(1);
+    expect(play).not.toHaveBeenCalled();
+    let started;
+    let recover;
+    const firstStarted = new Promise((resolve) => (started = resolve));
+    const recovered = new Promise((resolve) => (recover = resolve));
+    play.mockImplementationOnce(() => {
+      started();
+      return recovered;
+    });
+    const receipt = {
+      state: next,
+      applied,
+      receipt: { kind: 'attack.finish', tokenId, attackVisuals: visuals },
+    };
+    const playing = app.receiveReceipt(receipt, {
+      animate: true,
+      command: { ...command, kind: 'attack.finish' },
+    });
+    await firstStarted;
+    expect(play.mock.calls.map(([, visual]) => visual.actionId)).toEqual(['combat-unarmed-hook']);
+    recover({ completed: true });
+    await playing;
+    expect(play.mock.calls.map(([, visual]) => visual.actionId)).toEqual([
+      'combat-unarmed-hook',
+      'combat-unarmed-kick',
+    ]);
+    await app.receiveReceipt(receipt, {
+      animate: false,
+      command: { ...command, kind: 'attack.finish' },
+    });
+    expect(play).toHaveBeenCalledTimes(2);
+  } finally {
+    await app.destroy();
+  }
+});
+
+test('ending combat releases a visible weapon only after the final queued attack plays', async () => {
+  const { app, state, gameManager } = fixture();
+  const [actor] = state.publicScene.actors;
+  actor.weaponVisual = 'sword';
+  actor.weaponDrawn = true;
+  const next = copy(state);
+  next.sceneRevision++;
+  next.gameplay.turn = null;
+  next.publicScene.actors[0].weaponDrawn = false;
+  next.publicScene.updates.push({
+    commandId: 'final-queued-cut',
+    tokenId: actor.id,
+    kind: 'emote',
+    sceneRevision: next.sceneRevision,
+    charactersRevision: next.revision,
+    actionId: 'combat-blade-cycle-a',
+    animationKey: 'combatBladeCycleStep',
+    attackSeries: true,
+    placement: {
+      mapId: actor.mapId,
+      gridX: actor.gridX,
+      gridY: actor.gridY,
+      facingAngle: actor.facingAngle,
+      pose: actor.pose,
+    },
+  });
+  const adapter = gameManager.token3DAdapter;
+  const release = jest.fn();
+  const hold = jest.spyOn(adapter, 'holdWeaponDrawn').mockReturnValueOnce(release);
+  let recover;
+  const recovering = new Promise((resolve) => (recover = resolve));
+  const play = jest.spyOn(adapter, 'playApprovedVisual').mockReturnValue(recovering);
+  try {
+    await app.start();
+    const result = await app.showState(next);
+    expect(result.applied).toBe(true);
+    await waitFor(() => play.mock.calls.length > 0);
+    expect(hold).toHaveBeenNthCalledWith(1, [actor.id]);
+    expect(release).not.toHaveBeenCalled();
+    expect(gameManager.placedTokens[0].publicWeaponDrawn).toBe(false);
+    recover({ completed: true });
+    await result.presentation;
+    expect(release).toHaveBeenCalledTimes(1);
+  } finally {
+    recover({ completed: false });
     await app.destroy();
   }
 });
@@ -1903,6 +2137,49 @@ test('the interactive player application keeps the shared game UI and opens owne
   expect(document.querySelector('[aria-label="Active character"]').value).toBe('canonical-scout');
   expect(gameManager.placedTokens.map(({ id }) => id)).toEqual(['canonical-scout']);
   await app.destroy();
+});
+
+test('a host turn update enables attacks on the already-open player combat sheet', async () => {
+  const { app, state, gameManager } = fixture();
+  state.gameplay.turn = null;
+  state.gameplay.commands.push('action.use', 'turn.end');
+  const own = state.gameplay.ownedTokens[0];
+  own.availability['action.use'] = { allowed: false, code: 'action-unavailable' };
+  own.availability['turn.end'] = { allowed: false, code: 'not-your-turn' };
+  own.economy.attacksAvailable = 0;
+  await app.start();
+  const token = gameManager.placedTokens[0];
+  const sheet = new CharacterSheetWindow({ gameManager }).attach();
+  const turnLabel = () => sheet.root.querySelector('.sheet-play-turn').textContent.trim();
+  const attack = () => sheet.root.querySelector('[data-action-id="attack:unarmed"]');
+  const endTurn = () => sheet.root.querySelector('[data-sheet-action="turn-end"]');
+  try {
+    await sheet.open(token);
+    sheet.root.querySelector('[data-sheet-section="combat"]').click();
+    expect(turnLabel()).toBe('No active turn');
+    expect(attack().disabled).toBe(true);
+
+    const started = copy(state);
+    started.sceneRevision++;
+    started.publicScene.assets = null;
+    started.gameplay.turn = { active: true, number: 1, tokenId: token.id };
+    const current = started.gameplay.ownedTokens[0];
+    current.availability['action.use'] = { allowed: true, code: 'allowed' };
+    current.availability['turn.end'] = { allowed: true, code: 'allowed' };
+    current.economy.attacksAvailable = 1;
+    current.availableActions = characterActionOptions(app.sheets.library, token).filter(
+      ({ id }) => id === 'attack:unarmed'
+    );
+    await expect(app.showState(started)).resolves.toMatchObject({ applied: true });
+
+    expect(gameManager.placedTokens[0]).toBe(token);
+    expect(turnLabel()).toBe('Your turn');
+    expect(attack().disabled).toBe(false);
+    expect(endTurn().disabled).toBe(false);
+  } finally {
+    sheet.destroy();
+    await app.destroy();
+  }
 });
 
 test('the native owned sheet ends only its advertised active turn and preserves actor, camera and focused draft references', async () => {

@@ -20,6 +20,11 @@ export const testedHumanoidTypes = CHARACTER_DEFINITIONS.filter(
 ).map(({ id }) => id);
 
 export function installHumanoidAssetFiles() {
+  const subtle = Object.getOwnPropertyDescriptor(globalThis.crypto, 'subtle');
+  Object.defineProperty(globalThis.crypto, 'subtle', {
+    value: webcrypto.subtle,
+    configurable: true,
+  });
   const decoder = globalThis.TextDecoder;
   const encoder = globalThis.TextEncoder;
   const createObjectURL = window.URL.createObjectURL;
@@ -57,6 +62,8 @@ export function installHumanoidAssetFiles() {
   return () => {
     files.mockRestore();
     textures.mockRestore();
+    if (subtle) Object.defineProperty(globalThis.crypto, 'subtle', subtle);
+    else delete globalThis.crypto.subtle;
     if (decoder === undefined) delete globalThis.TextDecoder;
     else globalThis.TextDecoder = decoder;
     if (encoder === undefined) delete globalThis.TextEncoder;

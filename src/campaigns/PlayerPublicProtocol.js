@@ -1,17 +1,25 @@
 // @ts-check
 import { validateMapBoard, freezeSceneData } from './CampaignScene.js';
 import { validateConnections } from './CampaignConnections.js';
-import { COMPACT_STAIR_PROFILE } from './CampaignConnectionGeometry.js';
+import {
+  COMPACT_STAIR_PROFILE,
+  doorwayView,
+  validDoorwayView,
+} from './CampaignConnectionGeometry.js';
+import { HATCH_HINGE_SIDES } from './HearthfoldCellarHatch.js';
 import { validateSavedPlacement, samePlacement } from '../scene/token-adapter/SavedPlacements.js';
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
+import { ALDER_GRATE_FIT } from '../config/assets/HearthfoldAlderTurretAssets.js';
+import { isCastleExterior } from '../config/assets/HearthfoldCastleMaps.js';
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
-import { getTokenCommand } from '../config/TokenCommandConfig.js';
 import { isAttackResponse, isCombatVisual } from '../entities/characters/combat/ActionVisuals.js';
-import { isWeaponVisual } from '../config/WeaponVisualCatalog.js';
+import { MAX_QUEUED_ATTACKS } from '../entities/characters/combat/AttackSeries.js';
+import { isManualBonusDamage } from '../entities/characters/combat/HitDamage.js';
+import { isWeaponVisual, stowedWeaponMount } from '../config/WeaponVisualCatalog.js';
 import { isDefenceRequest } from '../entities/characters/combat/DefensiveDecisions.js';
-import { COMBAT_STANCES } from '../config/HumanoidActionCatalog.js';
+import { COMBAT_STANCES, getManualAction } from '../config/HumanoidActionCatalog.js';
 import {
   CAVERN_SIDES,
   SHAPED_CAVERN_RECIPE_VERSION,
@@ -214,18 +222,25 @@ export function validatePlayerAssets(assets) {
             'positionFeet',
             'angleRadians',
             'scaleFeet',
+            'heightScale',
             'dropFeet',
             'center',
           ]) ||
           !id(gate.id) ||
           gates.has(gate.id) ||
-          gate.modelKey !== 'hearthfold-defences-portcullis-large-01' ||
+          !['hearthfold-defences-portcullis-large-01', ALDER_GRATE_FIT.modelKey].includes(
+            gate.modelKey
+          ) ||
           !point(gate.positionFeet) ||
           !point(gate.center) ||
           !Number.isFinite(gate.angleRadians) ||
           !Number.isFinite(gate.scaleFeet) ||
           gate.scaleFeet <= 0 ||
           gate.scaleFeet > 1000000 ||
+          (gate.heightScale !== undefined &&
+            (!Number.isFinite(gate.heightScale) ||
+              gate.heightScale <= 0 ||
+              gate.heightScale > 2)) ||
           !Number.isFinite(gate.dropFeet) ||
           gate.dropFeet <= 0 ||
           gate.dropFeet > 1000000
@@ -459,7 +474,7 @@ export function validatePlayerAssets(assets) {
   }
   for (const door of assets.doorPanels || []) {
     if (
-      !only(door, ['id', 'mapIds', 'cells', 'render', 'hallDoor']) ||
+      !only(door, ['id', 'mapIds', 'cells', 'render', 'hallDoor', 'turretDoor', 'hatch']) ||
       (door.render !== undefined && typeof door.render !== 'boolean') ||
       !id(door.id) ||
       doorIds.has(door.id) ||
@@ -474,21 +489,53 @@ export function validatePlayerAssets(assets) {
     )
       invalid('The public door panel is invalid');
     const hallDoor = door.hallDoor;
+    const fittedDoor = hallDoor ?? door.turretDoor;
     if (
-      hallDoor !== undefined &&
-      (!only(hallDoor, ['pointFeet', 'angleRadians', 'widthFeet', 'heightFeet', 'open']) ||
-        door.mapIds.some((mapId) => !maps.get(mapId).castleRoom) ||
-        !point(hallDoor.pointFeet) ||
-        !Number.isFinite(hallDoor.angleRadians) ||
-        !Number.isFinite(hallDoor.widthFeet) ||
-        hallDoor.widthFeet <= 0 ||
-        hallDoor.widthFeet > 20 ||
-        !Number.isFinite(hallDoor.heightFeet) ||
-        hallDoor.heightFeet <= 0 ||
-        hallDoor.heightFeet > 20 ||
-        typeof hallDoor.open !== 'boolean')
+      fittedDoor !== undefined &&
+      (!only(fittedDoor, [
+        'pointFeet',
+        'angleRadians',
+        'widthFeet',
+        'heightFeet',
+        'open',
+        ...(hallDoor ? [] : ['style']),
+      ]) ||
+        (hallDoor
+          ? door.turretDoor !== undefined ||
+            door.mapIds.some(
+              (mapId) =>
+                !maps.get(mapId).castleRoom &&
+                !(door.mapIds.length === 1 && isCastleExterior(mapId))
+            )
+          : !ALDER_SINGLE_DOOR_STYLES.includes(fittedDoor.style)) ||
+        !point(fittedDoor.pointFeet) ||
+        !Number.isFinite(fittedDoor.angleRadians) ||
+        !Number.isFinite(fittedDoor.widthFeet) ||
+        fittedDoor.widthFeet <= 0 ||
+        fittedDoor.widthFeet > 20 ||
+        !Number.isFinite(fittedDoor.heightFeet) ||
+        fittedDoor.heightFeet <= 0 ||
+        fittedDoor.heightFeet > 20 ||
+        typeof fittedDoor.open !== 'boolean')
     )
-      invalid('The public Great Hall door appearance is invalid');
+      invalid('The public fitted door appearance is invalid');
+    const hatch = door.hatch;
+    if (
+      hatch !== undefined &&
+      (fittedDoor !== undefined ||
+        !only(hatch, ['bounds', 'open', 'hingeSide', 'hingeAtMinZ', 'roof']) ||
+        (hatch.roof !== undefined && hatch.roof !== true) ||
+        (hatch.hingeSide !== undefined && !HATCH_HINGE_SIDES.includes(hatch.hingeSide)) ||
+        (hatch.hingeAtMinZ !== undefined &&
+          (hatch.hingeSide !== undefined || typeof hatch.hingeAtMinZ !== 'boolean')) ||
+        !only(hatch.bounds, ['min', 'max']) ||
+        !point(hatch.bounds.min) ||
+        !point(hatch.bounds.max) ||
+        !['x', 'y', 'z'].every((axis) => hatch.bounds.max[axis] > hatch.bounds.min[axis]) ||
+        typeof hatch.open !== 'boolean' ||
+        door.mapIds.some((mapId) => !maps.get(mapId).castleRoom && !isCastleExterior(mapId)))
+    )
+      invalid('The public castle hatch appearance is invalid');
     doorIds.add(door.id);
   }
   const obstacles = (assets.doorPanels || []).flatMap((door) => door.cells);
@@ -749,7 +796,18 @@ export function validatePlayerAssets(assets) {
             'outlineFeet',
             'mechanism',
             'openPassage',
+            'native',
+            'approachFeet',
           ]) ||
+          ((passage.door.native !== undefined || passage.door.approachFeet !== undefined) &&
+            (passage.door.native !== true ||
+              (!map.castleRoom && !isCastleExterior(map.id)) ||
+              !point(passage.door.approachFeet) ||
+              passage.door.approachFeet.x < 0 ||
+              passage.door.approachFeet.x >= map.grid.cols * 5 ||
+              passage.door.approachFeet.z < 0 ||
+              passage.door.approachFeet.z >= map.grid.rows * 5 ||
+              !doorIds.has(passage.id))) ||
           (passage.door.openPassage !== undefined && passage.door.openPassage !== true) ||
           (passage.door.mechanism !== undefined && passage.door.mechanism !== 'portcullis') ||
           (passage.door.outlineFeet !== undefined &&
@@ -1095,6 +1153,28 @@ export function scopePlayerReceipt(receipt, state) {
   const responsePair =
     result.attackResponse?.visual.contact ?? result.attackResponse?.visual.defence;
   const pair = result.visual?.contact ?? result.visual?.defence;
+  if (result.attackVisuals)
+    result.attackVisuals = result.attackVisuals.filter(
+      (entry) =>
+        maps.has(entry.placement.mapId) &&
+        state.publicScene.actors.some((actor) => actor.id === entry.tokenId) &&
+        (!entry.resolution ||
+          state.publicScene.actors.some((actor) => actor.id === entry.resolution.targetId))
+    );
+  if (doorwayView(result)) {
+    const observer = state.publicScene.actors.find(
+      (actor) => actor.id === state.observerTokenId && actor.id === receipt.tokenId && actor.owned
+    );
+    if (
+      !observer ||
+      !maps.has(observer.mapId) ||
+      observer.mapId !== state.publicScene.presentation.mapId ||
+      !samePlacement(observer, receipt.placement)
+    ) {
+      delete result.doorwayTurn;
+      delete result.doorwayYaw;
+    }
+  }
   if (
     result.attackResponse &&
     (!state.publicScene.actors.some((actor) => actor.id === result.attackResponse.tokenId) ||
@@ -1151,6 +1231,10 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
       'visual',
       'attackResponse',
       'stepOff',
+      'visualDeferred',
+      'attackVisuals',
+      'doorwayTurn',
+      'doorwayYaw',
     ]) ||
     (receipt.stepOff !== undefined &&
       (receipt.stepOff !== true || receipt.kind !== 'flight.drop')) ||
@@ -1158,6 +1242,27 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
     !id(receipt.tokenId)
   )
     invalid('The public command receipt contains unsupported or private data');
+  if (
+    receipt.visualDeferred !== undefined &&
+    (receipt.kind !== 'action.use' || receipt.visualDeferred !== true || receipt.rerollRequired)
+  )
+    invalid('Only a committed attack or defence can defer its visual');
+  if (receipt.kind === 'attack.finish' || receipt.attackVisuals !== undefined) {
+    if (
+      !['attack.finish', 'turn.end'].includes(receipt.kind) ||
+      !Array.isArray(receipt.attackVisuals) ||
+      receipt.attackVisuals.length > MAX_QUEUED_ATTACKS ||
+      new Set(receipt.attackVisuals.map((entry) => entry?.commandId)).size !==
+        receipt.attackVisuals.length ||
+      receipt.attackVisuals.some(
+        (entry) => entry?.tokenId !== receipt.tokenId || entry.attackSeries !== true
+      )
+    )
+      invalid('The finished attack sequence has invalid presentations');
+    for (const entry of receipt.attackVisuals) validatePlayerVisual(entry, maps);
+  }
+  if (doorwayView(receipt) && (receipt.kind !== 'traverse' || !validDoorwayView(receipt)))
+    invalid('The doorway camera bearing is invalid');
   if (receipt.budget) validateBudget(receipt.budget);
   if (receipt.visual !== undefined) {
     if (
@@ -1262,11 +1367,17 @@ export function validatePlayerCommandResult(result, options = {}) {
   const assets = result.state.publicScene.assets || options.cachedAssets;
   const maps = assets ? new Map(assets.maps.map((map) => [map.id, map])) : null;
   validatePlayerCommandReceipt(receipt, maps, result.commandId);
+  if (
+    doorwayView(receipt) &&
+    (result.state.observerTokenId !== receipt.tokenId ||
+      !result.state.publicScene.actors.some((actor) => actor.id === receipt.tokenId && actor.owned))
+  )
+    invalid('A doorway camera bearing requires the active assigned character');
   return result;
 }
 
 export function validatePlayerVisual(entry, maps = null) {
-  const action = getTokenCommand(entry?.actionId);
+  const action = getManualAction(entry?.actionId);
   if (
     !only(entry, [
       'commandId',
@@ -1281,16 +1392,30 @@ export function validatePlayerVisual(entry, maps = null) {
       'resolution',
       'placement',
       'from',
+      'attackSeries',
+      'combo',
     ]) ||
     entry.kind !== 'emote' ||
     typeof entry.commandId !== 'string' ||
     !/^[a-zA-Z0-9_-]{8,100}$/.test(entry.commandId) ||
     !id(entry.tokenId) ||
+    (entry.attackSeries !== undefined &&
+      (entry.attackSeries !== true ||
+        entry.from !== undefined ||
+        entry.resolution?.result === 'pending')) ||
+    (entry.combo !== undefined &&
+      (!entry.attackSeries ||
+        !only(entry.combo, ['batch', 'index', 'size']) ||
+        !id(entry.combo.batch) ||
+        !revision(entry.combo.index) ||
+        !revision(entry.combo.size) ||
+        entry.combo.size > MAX_QUEUED_ATTACKS ||
+        entry.combo.index >= entry.combo.size)) ||
     !action ||
-    !['emotes', 'actions'].includes(action.group) ||
+    action.id !== entry.actionId ||
     (action.animation
       ? action.animation.key !== entry.animationKey
-      : !action.choices?.includes(entry.animationKey)) ||
+      : !('choices' in action && action.choices?.includes(entry.animationKey))) ||
     (entry.sceneRevision !== undefined && !revision(entry.sceneRevision)) ||
     (entry.charactersRevision !== undefined && !revision(entry.charactersRevision))
   )
@@ -1502,6 +1627,7 @@ function validateLogicalGlimpses(glimpses) {
           'squeezing',
           'sizeMultiplier',
           'weaponVisual',
+          'weaponDrawn',
           'combatStance',
           'hold',
         ]) ||
@@ -1523,6 +1649,8 @@ function validateLogicalGlimpses(glimpses) {
         (actor.sizeMultiplier !== undefined &&
           (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
         (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
+        (actor.weaponDrawn !== undefined &&
+          (typeof actor.weaponDrawn !== 'boolean' || !stowedWeaponMount(actor.weaponVisual))) ||
         (actor.combatStance !== undefined && !combatStance(actor.combatStance)) ||
         (actor.hold !== undefined &&
           (!['wall', 'ledge', 'grip'].includes(actor.poseKind) ||
@@ -1657,6 +1785,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'portraitImage',
         'creatureSize',
         'weaponVisual',
+        'weaponDrawn',
         'combatStance',
         'sizeMultiplier',
         'movement',
@@ -1672,6 +1801,8 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !(actor.portraitImage === null || typeof actor.portraitImage === 'string') ||
       (actor.creatureSize !== undefined && !TARGET_CREATURE_SIZES.includes(actor.creatureSize)) ||
       (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
+      (actor.weaponDrawn !== undefined &&
+        (typeof actor.weaponDrawn !== 'boolean' || !stowedWeaponMount(actor.weaponVisual))) ||
       (actor.combatStance !== undefined && !combatStance(actor.combatStance)) ||
       (actor.sizeMultiplier !== undefined &&
         (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
@@ -1757,7 +1888,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
   }
   const gameplay = state.gameplay;
   if (
-    !only(gameplay, ['version', 'commands', 'ownedTokens', 'turn', 'defenceRequests']) ||
+    !only(gameplay, ['version', 'commands', 'ownedTokens', 'turn', 'defenceRequests', 'tracker']) ||
     gameplay.version !== 1 ||
     !Array.isArray(gameplay.commands) ||
     gameplay.commands.some((kind) => !PLAYER_COMMAND_KINDS.includes(kind)) ||
@@ -1793,6 +1924,11 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'movement',
         'walkingMetric',
         'difficultTerrainAreas',
+        'queuedAttacks',
+        'attackRolls',
+        'attackDamage',
+        'hitDamage',
+        'weaponCarry',
       ]) ||
       !id(token.tokenId) ||
       seen.has(token.tokenId) ||
@@ -1800,6 +1936,10 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !object(token.availability) ||
       !object(token.economy) ||
       !Array.isArray(token.availableActions) ||
+      (token.weaponCarry !== undefined &&
+        (!only(token.weaponCarry, ['itemId', 'drawn']) ||
+          !id(token.weaponCarry.itemId) ||
+          typeof token.weaponCarry.drawn !== 'boolean')) ||
       typeof token.canUndo !== 'boolean' ||
       (token.armorClass !== undefined && !Number.isFinite(token.armorClass)) ||
       !only(token.movement, [
@@ -1816,6 +1956,89 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       invalid();
     if (token.difficultTerrainAreas !== undefined)
       normalizeDifficultTerrainAreas(token.difficultTerrainAreas);
+    if (
+      (token.queuedAttacks !== undefined &&
+        (!revision(token.queuedAttacks) || token.queuedAttacks > MAX_QUEUED_ATTACKS)) ||
+      (token.attackDamage !== undefined &&
+        (!Array.isArray(token.attackDamage) ||
+          token.attackDamage.length > MAX_QUEUED_ATTACKS * 30 ||
+          new Set(token.attackDamage.map((roll) => `${roll?.sequence}:${roll?.part}`)).size !==
+            token.attackDamage.length ||
+          token.attackDamage.some(
+            (roll) =>
+              !only(roll, ['sequence', 'part', 'expression', 'label']) ||
+              !id(roll.sequence) ||
+              !revision(roll.part) ||
+              roll.part >= 30 ||
+              typeof roll.expression !== 'string' ||
+              !/^[\d+\-dD\s]{1,160}$/.test(roll.expression) ||
+              typeof roll.label !== 'string' ||
+              !roll.label ||
+              roll.label.length > 10000
+          )))
+    )
+      invalid('The owned attack sequence has invalid damage options');
+    if (
+      token.attackRolls !== undefined &&
+      (!Array.isArray(token.attackRolls) ||
+        token.attackRolls.length > 10000 ||
+        new Set(token.attackRolls.map((roll) => roll?.sequence)).size !==
+          token.attackRolls.length ||
+        token.attackRolls.some(
+          (roll) =>
+            !only(roll, ['sequence', 'label', 'rolls', 'targetId', 'result']) ||
+            !id(roll.sequence) ||
+            typeof roll.label !== 'string' ||
+            !roll.label ||
+            roll.label.length > 10000 ||
+            !Array.isArray(roll.rolls) ||
+            roll.rolls.length < 1 ||
+            roll.rolls.length > 100 ||
+            roll.rolls.some(
+              (detail) =>
+                !only(detail, ['total', 'breakdown']) ||
+                typeof detail.breakdown !== 'string' ||
+                detail.breakdown.length > 10000 ||
+                (detail.total !== undefined &&
+                  (!Number.isSafeInteger(detail.total) || !detail.breakdown))
+            ) ||
+            (roll.targetId !== undefined && !id(roll.targetId)) ||
+            (roll.result !== undefined && !['hit', 'miss', 'pending'].includes(roll.result))
+        ))
+    )
+      invalid('The owned attack rolls are invalid');
+    if (
+      token.hitDamage !== undefined &&
+      (!Array.isArray(token.hitDamage) ||
+        token.hitDamage.length > MAX_QUEUED_ATTACKS ||
+        token.hitDamage.some(
+          (hit) =>
+            !only(hit, ['sequence', 'label', 'parts', 'bonuses', 'rolled']) ||
+            !id(hit.sequence) ||
+            typeof hit.label !== 'string' ||
+            hit.label.length > 10000 ||
+            !Array.isArray(hit.parts) ||
+            hit.parts.length > 30 ||
+            hit.parts.some(
+              (part) =>
+                !only(part, ['part', 'label', 'expression']) ||
+                !revision(part.part) ||
+                part.part >= 30 ||
+                typeof part.label !== 'string' ||
+                typeof part.expression !== 'string'
+            ) ||
+            !Array.isArray(hit.bonuses) ||
+            hit.bonuses.some((bonus) => !isManualBonusDamage(bonus)) ||
+            !Array.isArray(hit.rolled) ||
+            hit.rolled.some(
+              (roll) =>
+                !only(roll, ['label', 'text']) ||
+                typeof roll.label !== 'string' ||
+                typeof roll.text !== 'string'
+            )
+        ))
+    )
+      invalid('The confirmed-hit damage presentation is invalid');
     for (const availability of Object.values(token.availability)) {
       if (
         !only(availability, ['allowed', 'code', 'reason', 'costFeet', 'visible']) ||
@@ -1840,6 +2063,29 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !(gameplay.turn.tokenId === null || seen.has(gameplay.turn.tokenId)))
   )
     invalid();
+  const tracker = gameplay.tracker;
+  if (
+    tracker !== undefined &&
+    tracker !== null &&
+    (!only(tracker, ['phase', 'round', 'entries']) ||
+      !['initiative', 'turns'].includes(tracker.phase) ||
+      !revision(tracker.round) ||
+      !Array.isArray(tracker.entries) ||
+      tracker.entries.length > 2000 ||
+      new Set(tracker.entries.map((entry) => entry?.tokenId)).size !== tracker.entries.length ||
+      tracker.entries.filter((entry) => entry?.current === true).length > 1 ||
+      tracker.entries.some(
+        (entry) =>
+          !only(entry, ['tokenId', 'name', 'own', 'awaiting', 'current']) ||
+          !id(entry.tokenId) ||
+          typeof entry.name !== 'string' ||
+          entry.name.length > 1000 ||
+          ['own', 'awaiting', 'current'].some(
+            (flag) => entry[flag] !== undefined && entry[flag] !== true
+          )
+      ))
+  )
+    invalid('The public turn order is invalid');
   return state;
 }
 
@@ -1853,3 +2099,4 @@ export function emptyPlayerScene() {
     updates: [],
   };
 }
+import { ALDER_SINGLE_DOOR_STYLES } from './HearthfoldAlderFittings.js';

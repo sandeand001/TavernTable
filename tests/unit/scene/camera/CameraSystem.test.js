@@ -74,6 +74,98 @@ test('campaign camera state preserves focus, zoom, top-down mode and its return 
   });
 });
 
+test.each([
+  ['arcade roof', { min: { x: 90, y: 13, z: 66 }, max: { x: 110, y: 15, z: 102 } }],
+  ['opposite tower', { min: { x: 90, y: 0, z: 45 }, max: { x: 110, y: 38, z: 70 } }],
+  ['left battlement', { min: { x: 96, y: 21, z: 42 }, max: { x: 99, y: 35, z: 62 } }],
+  ['right battlement', { min: { x: 101, y: 21, z: 42 }, max: { x: 104, y: 35, z: 62 } }],
+])('an exit clears the %s without carrying the close-up into another room', (_, obstruction) => {
+  const manager = new CameraHarness({ cols: 47, rows: 47 });
+  manager.gameManager.campaignMapId = 'outside';
+  manager.gameManager.campaignWorld = {
+    toCampaignPosition: (id, p) => ({ x: p.x * 5, y: p.y * 5, z: p.z * 5 }),
+    getObstacles: () => [obstruction],
+  };
+  const view = {
+    ...manager.snapshotView(),
+    target: { x: 20, y: 0, z: 20 },
+    pitch: 0.5044,
+    yaw: -Math.PI / 2,
+    zoom: 1.6,
+  };
+  manager.restoreView(view);
+  const ordinary = manager.camera.position.clone();
+  manager.restoreView({ ...view, frameExit: true });
+  const position = manager.camera.position;
+  expect(position.x).toBeCloseTo(view.target.x);
+  expect(position.z).toBeLessThan(view.target.z);
+  expect(position.z).toBeGreaterThan(ordinary.z);
+  expect(position.y * 5 < obstruction.min.y || position.z * 5 > obstruction.max.z).toBe(true);
+  for (const height of [0, 1.15, 2]) {
+    const point = new three.Vector3(20, height, 20).project(manager.camera);
+    expect(Math.abs(point.y)).toBeLessThan(1);
+  }
+  expect(manager.snapshotView().zoom).toBe(view.zoom);
+  manager.setTopDownView(true);
+  expect(manager.snapshotView()).toMatchObject({
+    zoom: view.zoom,
+    orbit: { yaw: view.yaw, pitch: view.pitch },
+  });
+  manager.restoreView(view);
+  expect(manager.camera.position).toEqual(ordinary);
+});
+
+test('a close curtain wall still leaves a clear view of the sprite and the Crown door', () => {
+  const manager = new CameraHarness({ cols: 45, rows: 49, width: 900, height: 900 });
+  const wall = new three.Box3(new three.Vector3(0, 0, 21.9), new three.Vector3(45, 3.75, 23.7));
+  manager.gameManager.campaignMapId = 'outside';
+  manager.gameManager.campaignWorld = {
+    toCampaignPosition: (_, point) => point,
+    getObstacles: () => [wall],
+  };
+  const view = {
+    ...manager.snapshotView(),
+    target: { x: 20, y: 0, z: 20 },
+    yaw: Math.PI / 2,
+    frameExit: true,
+  };
+  manager.restoreView(view);
+  const eye = manager.camera.position;
+  expect(eye.x).toBeCloseTo(view.target.x);
+  expect(eye.z).toBeGreaterThan(view.target.z);
+  for (const [x, y, z] of [
+    [0, 0.05, 0],
+    [0, 1, 0],
+    [-0.5, 1.5, -0.4],
+    [0.5, 1.5, -0.4],
+    [0, 1.9, -0.4],
+  ]) {
+    const point = new three.Vector3(20 + x, y, 20 + z);
+    const segment = new three.Line3(eye, point);
+    const ray = new three.Ray(eye, segment.delta(new three.Vector3()).normalize());
+    const hit = ray.intersectBox(wall, new three.Vector3());
+    if (hit) expect(hit.distanceTo(eye)).toBeGreaterThan(segment.distance());
+    const projected = point.project(manager.camera);
+    expect(Math.max(Math.abs(projected.x), Math.abs(projected.y))).toBeLessThan(1);
+  }
+  expect(manager.snapshotView().pitch).toBe(view.pitch);
+});
+
+test('an unobstructed exterior arrival retains the original orbit and framing', () => {
+  const manager = new CameraHarness();
+  manager.gameManager.campaignMapId = 'outside';
+  manager.gameManager.campaignWorld = {
+    toCampaignPosition: (_, point) => point,
+    getObstacles: () => [],
+  };
+  const view = { ...manager.snapshotView(), pitch: 0.52, zoom: 2.3 };
+  manager.restoreView(view);
+  const original = manager.camera.position.clone();
+  manager.restoreView({ ...view, frameExit: true });
+  expect(manager.snapshotView()).toEqual(view);
+  expect(manager.camera.position).toEqual(original);
+});
+
 test('camera-only interactions never dirty scene state during a zoom sequence', () => {
   const camera = new CameraHarness();
   const changed = jest.fn();

@@ -1,14 +1,20 @@
 import * as three from 'three';
 import { getBuildingFloorRenderContext } from '../scene/terrain/InteriorCutaway.js';
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
+import { ALDER_GATE, alderGateModels, alderSingleDoorView } from './HearthfoldAlderFittings.js';
 import { createInteriorStairReliefGeometry } from '../scene/terrain/InteriorStairPreview.js';
 import {
   COMPACT_STAIR_PROFILE,
   compactStairApproach,
   connectionFeatureBounds,
 } from './CampaignConnectionGeometry.js';
-import { physicalDoorCells } from './CampaignDoors.js';
+import { alderMappedDoorPanel, physicalDoorCells } from './CampaignDoors.js';
 import { hearthfoldHallDoorView } from './HearthfoldHallDoor.js';
+import {
+  hearthfoldCastleHatch,
+  isHearthfoldCastleHatch,
+  rotateHatchHinge,
+} from './HearthfoldCellarHatch.js';
 import { hearthfoldPortcullisGroups, publicHearthfoldPortcullis } from './HearthfoldGatehouse.js';
 import { campaignFeetBounds, campaignToMapFeet, mapFeetToCampaign } from './CampaignCoordinates.js';
 import { interiorStairTravelCost, MAX_STAIR_RELIEF_COORDINATES } from './InteriorStairGeometry.js';
@@ -238,7 +244,7 @@ export function playerRenderAssets(
       const nativeBuildings = nativeInterior
         ? [nativeInterior]
         : (map.terrain.geometry?.structures || []).filter(isHearthfoldBuilding);
-      const portcullises = [];
+      const portcullises = alderGateModels(world, id);
       const roofCutaways = [];
       for (const building of nativeBuildings) {
         const door = world
@@ -336,7 +342,13 @@ export function playerRenderAssets(
     .filter((entry) => entry.kind === 'door' && entry.ends.some((end) => ids.has(end.mapId)))
     .map((entry) => {
       const hallDoor = hearthfoldHallDoorView(world, entry);
-      const owner = hallDoor && world.getMap(entry.feature.mapId);
+      const turretDoor = alderSingleDoorView(world, entry);
+      const owner = (hallDoor || turretDoor) && world.getMapSnapshot(entry.feature.mapId);
+      const fitting = hallDoor || turretDoor;
+      const hatch = isHearthfoldCastleHatch(entry)
+        ? hearthfoldCastleHatch(entry, world.getMapGeometry(entry.feature.mapId))
+        : null;
+      const hatchMap = hatch && world.getMapSnapshot(hatch.mapId);
       return {
         id: entry.id,
         mapIds: [
@@ -345,17 +357,48 @@ export function playerRenderAssets(
         cells: physicalDoorCells(world, entry).map((cell) =>
           fields(world.toCampaignSolid(entry.feature.mapId, cell), ['min', 'max', 'planes'])
         ),
+        ...(entry.doorProfile === ALDER_GATE ? { render: false } : {}),
         ...(owner
           ? {
-              hallDoor: {
-                ...hallDoor,
-                pointFeet: mapFeetToCampaign(owner, hallDoor.pointFeet),
-                angleRadians: hallDoor.angleRadians - (owner.quarterTurns * Math.PI) / 2,
+              [hallDoor ? 'hallDoor' : 'turretDoor']: {
+                ...fitting,
+                pointFeet: mapFeetToCampaign(owner, fitting.pointFeet),
+                angleRadians: fitting.angleRadians - (owner.quarterTurns * Math.PI) / 2,
+              },
+            }
+          : {}),
+        ...(hatch
+          ? {
+              hatch: {
+                bounds: campaignFeetBounds(hatchMap, hatch.bounds),
+                open: hatch.open,
+                ...(hatch.roof ? { roof: true } : {}),
+                hingeSide: rotateHatchHinge(hatch.hingeSide, hatchMap.quarterTurns),
               },
             }
           : {}),
       };
     });
+  const savedPassages = world.getLogicalPassages?.() ?? [];
+  for (const passage of savedPassages) {
+    const end = passage.ends.find(({ mapId, apertureId }) => apertureId && ids.has(mapId));
+    if (!end) continue;
+    const map = world.getMapSnapshot(end.mapId);
+    const { id, cells, hallDoor, turretDoor } = alderMappedDoorPanel(map, passage);
+    const fit = hallDoor ?? turretDoor;
+    doorPanels.push({
+      id,
+      mapIds: [map.id],
+      cells: cells.map((cell) =>
+        fields(world.toCampaignSolid(map.id, cell), ['min', 'max', 'planes'])
+      ),
+      [hallDoor ? 'hallDoor' : 'turretDoor']: {
+        ...fit,
+        pointFeet: mapFeetToCampaign(map, fit.pointFeet),
+        angleRadians: fit.angleRadians - (map.quarterTurns * Math.PI) / 2,
+      },
+    });
+  }
   for (const { id, map, cells, render } of hearthfoldPortcullisGroups(world, observerMapId)) {
     if (!ids.has(map.id)) continue;
     doorPanels.push({
@@ -368,14 +411,14 @@ export function playerRenderAssets(
     });
   }
   for (const hatch of world.getInteriorHatches?.() || []) {
-    if (hatch.open || !ids.has(hatch.mapId)) continue;
+    if (hatch.nativeCastle || hatch.open || !ids.has(hatch.mapId)) continue;
     doorPanels.push({
       id: hatch.id,
       mapIds: [hatch.mapId],
-      cells: [campaignFeetBounds(world.getMap(hatch.mapId), hatch.bounds)],
+      cells: [campaignFeetBounds(world.getMapSnapshot(hatch.mapId), hatch.bounds)],
     });
   }
-  const logicalPassages = (world.getLogicalPassages?.() || []).flatMap((passage) => {
+  const logicalPassages = savedPassages.flatMap((passage) => {
     if (passage.kind === 'portal')
       return portalPassageEntries(passage)
         .filter((entry) => ids.has(entry.ends[0].mapId))
@@ -497,17 +540,17 @@ export function playerRenderAssets(
   }
   const logicalIds = new Set(logicalPassages.map(({ id }) => id));
   const physicalIds = new Set(connections.map(({ id }) => id));
-  const observerMap = world.getMap(observerMapId);
   for (const connection of world.getConnections()) {
     if (
       connection.kind === 'door' &&
       connection.enabled !== false &&
+      !physicalIds.has(connection.id) &&
       connection.ends.some(({ mapId }) => mapId === observerMapId) &&
-      connection.ends.some(({ mapId }) => world.getMap(mapId).castleRoom) &&
-      !physicalIds.has(connection.id)
+      connection.ends.some(({ mapId }) => world.getMapSnapshot(mapId).castleRoom)
     ) {
       const end = connection.ends.find(({ mapId }) => mapId === observerMapId);
       if (end) {
+        const observerMap = world.getMapSnapshot(observerMapId);
         const [bounds] = connectionFeatureBounds(world, connection);
         const a = campaignToMapFeet(observerMap, bounds.min);
         const b = campaignToMapFeet(observerMap, bounds.max);

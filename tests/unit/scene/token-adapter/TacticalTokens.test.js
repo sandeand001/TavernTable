@@ -78,6 +78,9 @@ beforeEach(() => {
       clip: jest.fn(),
       fillRect: jest.fn(),
       drawImage: jest.fn(),
+      getImageData: (_x, _y, width, height) => ({
+        data: new Uint8ClampedArray(width * height * 4).fill(255),
+      }),
       fillText: jest.fn(),
       stroke: jest.fn(),
       measureText: jest.fn((text) => ({
@@ -357,7 +360,7 @@ test('tokens track world height and tile size, remain readable across yaw, and h
   adapter.disposeTacticalTokens();
 });
 
-test('ray picking hits only the circular token, including precise picks, and menu anchors use that visual', () => {
+test('ray picking hits only the circular token and menu anchors use that visual', () => {
   const { gm, manager, adapter, token, frame } = fixture();
   manager.setTopDownView(true);
   frame();
@@ -368,9 +371,18 @@ test('ray picking hits only the circular token, including precise picks, and men
   const direction = normal.clone().negate();
   const ray = new three.Raycaster(mesh.position.clone().addScaledVector(normal, 10), direction);
   expect(adapter.pickTokenByRay(ray)?.token).toBe(token);
-  expect(adapter.pickTokenByRay(ray, { precise: true })?.token).toBe(token);
   ray.ray.origin.addScaledVector(right, 0.4).addScaledVector(up, 0.4);
   expect(adapter.pickTokenByRay(ray)).toBeNull();
+  mesh.material.depthTest = false;
+  const overlay = mesh.clone();
+  overlay.position.addScaledVector(normal, -0.02);
+  overlay.renderOrder = mesh.renderOrder + 1;
+  manager.scene.add(overlay);
+  const foreground = { id: 'foreground-portrait', __threeMesh: overlay };
+  gm.placedTokens.push(foreground);
+  ray.ray.origin.copy(mesh.position).addScaledVector(normal, 10);
+  expect(adapter.pickTokenByRay(ray)?.token).toBe(foreground);
+  overlay.removeFromParent();
   const ndc = mesh.position.clone().project(manager.camera);
   expect(get3DTokenScreenPosition({ gameManager: gm }, token)).toEqual({
     x: 10 + ((ndc.x + 1) / 2) * 800,

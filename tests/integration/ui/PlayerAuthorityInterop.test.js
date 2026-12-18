@@ -286,6 +286,7 @@ test.each([
       });
       scene.combat = original.combat;
       scene.combat.active = active;
+      if (!active) delete scene.combat.weaponCarry;
       scene.combat.activeTokenId = active ? actor.id : null;
       const movement = scene.combat.states.find(({ tokenId }) => tokenId === actor.id);
       movement.movementSpent = spent;
@@ -1875,6 +1876,7 @@ test('multiplayer regression: DM freeplay reaches real player input, sprite anim
     const saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
     const scene = JSON.parse(saved.scene);
     scene.combat = { ...scene.combat, active: false, activeTokenId: null, states: [] };
+    delete scene.combat.weaponCarry;
     await table.dm.connection.call('commitScene', [
       table.campaign.id,
       {

@@ -3,12 +3,19 @@ import {
   getTokenMovementSettings,
 } from '../../entities/creatures/TokenMovement.js';
 import { combatVisualForUse } from '../../entities/characters/combat/ActionVisuals.js';
+import {
+  canReplayAttackFrom,
+  queuedAttacks,
+} from '../../entities/characters/combat/AttackSeries.js';
+import { playAttackVisuals } from '../../scene/token-adapter/AttackCombination.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
+import { repeatAttackLimit } from './attackTargetSelection.js';
+import { previewTargetingFacing } from '../../coordinators/TargetingBoard.js';
 
 export async function rollForSheet(
   context,
   request,
-  { recordHistory = true, parentSequence, parentPart } = {}
+  { recordHistory = true, parentSequence, parentPart, bonusDamage } = {}
 ) {
   const advantage =
     request.check && (context.rollMode === 'advantage' || request.advantage === true);
@@ -27,11 +34,13 @@ export async function rollForSheet(
     if (context.services.sheetContext === 'library')
       throw new Error('Place this character before using world dice actions');
     context.rollStatus.textContent = `Waiting for the host: ${request.label}...`;
-    const result = await context.services.playerGameplay.roll(token, {
-      expression: request.expression,
-      label: request.label,
-      mode,
-    });
+    const result = await (request.initiative
+      ? context.services.playerGameplay.rollInitiative(token, { mode })
+      : context.services.playerGameplay.roll(token, {
+          expression: request.expression,
+          label: request.label,
+          mode,
+        }));
     const roll = result.receipt.roll;
     if (!context.disposed && context.token === token && context.characterId === characterId)
       context.rollStatus.textContent = roll.text;
@@ -47,14 +56,17 @@ export async function rollForSheet(
     label: request.label,
   });
   if (recordHistory && !result.cancelled) {
-    session.recordRoll(scope, {
+    const entry = {
       label: request.label,
       expression: request.expression,
       rollText: result.text,
       ...(result.summary !== undefined ? { rollResult: result.summary } : {}),
       ...(parentSequence ? { parentSequence } : {}),
       ...(parentPart !== undefined ? { parentPart } : {}),
-    });
+      ...(bonusDamage ? { bonusDamage: true } : {}),
+    };
+    if (request.initiative) session.recordInitiative(scope, entry);
+    else session.recordRoll(scope, entry);
   }
   if (!context.disposed && context.token === token && context.characterId === characterId) {
     context.rollStatus.textContent = result.text;
@@ -62,7 +74,103 @@ export async function rollForSheet(
   return result;
 }
 
+function setQueueStatus(context, message) {
+  context.rollStatus.textContent = message;
+  if (context.combatPopup) context.combatPopup.queueStatus = message;
+}
+
 export async function performPlayAction(context, actionId, choice = {}) {
+  if (context.selectedAttackBatch || context.rollingSelectedAttacks) {
+    setQueueStatus(
+      context,
+      'Finish or discard the unrolled selections in the attack window first.'
+    );
+    context.combatPopup?.queued();
+    return null;
+  }
+  const { token, characterId } = context;
+  const turn = attackSelectionTurn(context, token);
+  const result = await performSinglePlayAction(context, actionId, choice);
+  if (result?.attackSelections?.length && context.token === token && !context.disposed) {
+    context.selectedAttackBatch = {
+      token,
+      characterId,
+      turn,
+      actionId,
+      choice,
+      selections: result.attackSelections,
+    };
+    await continueSelectedAttacks(context);
+  }
+  return result?.use ?? null;
+}
+
+function attackSelectionTurn(context, token) {
+  const { playerGameplay, combat } = context.services;
+  if (playerGameplay) {
+    const turn = playerGameplay.commands.getState().gameplay.turn;
+    return turn?.tokenId === token.id ? turn.number : null;
+  }
+  return combat && combat.activeToken === token ? combat.turn : null;
+}
+
+export async function continueSelectedAttacks(context) {
+  const batch = context.selectedAttackBatch;
+  if (!batch || context.rollingSelectedAttacks) return;
+  const { playerGameplay, combat } = context.services;
+  const current = () =>
+    !context.disposed &&
+    context.token === batch.token &&
+    context.characterId === batch.characterId &&
+    attackSelectionTurn(context, batch.token) === batch.turn &&
+    batch.turn !== null;
+  const awaitingDefence = () =>
+    playerGameplay
+      ? playerGameplay.commands.availability('attack.finish', batch.token.id).code ===
+        'defence-pending'
+      : combat.hasPendingDefence();
+  context.rollingSelectedAttacks = true;
+  if (context.combatPopup) context.combatPopup.queueStatus = '';
+  context.combatPopup?.show('queue');
+  try {
+    while (context.selectedAttackBatch === batch && batch.selections.length) {
+      if (!current()) {
+        context.selectedAttackBatch = null;
+        if (!context.disposed)
+          setQueueStatus(context, 'The active turn changed. The unrolled attacks were not used.');
+        break;
+      }
+      if (awaitingDefence()) break;
+      const result = await performSinglePlayAction(
+        context,
+        batch.actionId,
+        batch.choice,
+        batch.selections[0]
+      );
+      if (context.selectedAttackBatch !== batch) break;
+      if (!result?.use) {
+        context.selectedAttackBatch = null;
+        setQueueStatus(
+          context,
+          `${context.rollStatus.textContent} The remaining selections were not rolled.`
+        );
+        break;
+      }
+      batch.selections.shift();
+    }
+    if (!batch.selections.length && context.selectedAttackBatch === batch)
+      context.selectedAttackBatch = null;
+  } catch (error) {
+    context.selectedAttackBatch = null;
+    if (!context.disposed) setQueueStatus(context, error.message);
+    context._failure(error, 'rollSelectedAttacks');
+  } finally {
+    context.rollingSelectedAttacks = false;
+    if (!context.disposed) context.render();
+  }
+}
+
+async function performSinglePlayAction(context, actionId, choice, targetSelection = null) {
   const token = context.token;
   const characterId = context.characterId;
   if (context.services.playerGameplay) {
@@ -70,9 +178,24 @@ export async function performPlayAction(context, actionId, choice = {}) {
       if (context.services.sheetContext === 'library')
         throw new Error('Place this character before using world actions');
       context.rollStatus.textContent = 'Waiting for the host to resolve this action...';
-      const result = await context.services.playerGameplay.useAction(token, actionId, choice);
+      let closeVersion;
+      const result = await context.services.playerGameplay.useAction(
+        token,
+        actionId,
+        choice,
+        (targeting) => {
+          const mount = context.combatPopup?.targetHost(targeting);
+          closeVersion = context.combatPopup?.closeVersion;
+          return mount;
+        },
+        targetSelection
+      );
       if (result.cancelled) {
         context.rollStatus.textContent = result.reason || 'Cancelled; no costs spent.';
+        return null;
+      }
+      if (result.receipt.rerollRequired) {
+        context.rollStatus.textContent = 'The attack roll was cocked. No attack was spent.';
         return null;
       }
       if (!context.disposed && context.token === token && context.characterId === characterId) {
@@ -80,9 +203,16 @@ export async function performPlayAction(context, actionId, choice = {}) {
           result.outcome === 'duplicate'
             ? 'Already applied.'
             : result.receipt.roll?.text || 'Action saved.';
+        if (result.receipt.visualDeferred && !result.receipt.attackResponse)
+          context.combatPopup?.queued();
         context._run(() => {}, 'Host action and resources updated.', false);
       }
-      return result.receipt;
+      const attackSelections =
+        closeVersion === context.combatPopup?.closeVersion ? result.attackSelections : undefined;
+      return {
+        use: result.receipt,
+        attackSelections,
+      };
     } catch (error) {
       context.rollStatus.textContent = error.message;
       context._failure(error, 'playerAction');
@@ -102,7 +232,7 @@ export async function performPlayAction(context, actionId, choice = {}) {
         context.gameManager.campaignWorld !== world
       )
         throw new Error('The creature or campaign changed before the queued action could run');
-      return executePlayAction(context, actionId, { ...choice });
+      return executePlayAction(context, actionId, { ...choice }, targetSelection);
     });
   } catch (error) {
     context._failure(error, 'queuedPlayAction');
@@ -110,7 +240,7 @@ export async function performPlayAction(context, actionId, choice = {}) {
   }
 }
 
-async function executePlayAction(context, actionId, choice) {
+async function executePlayAction(context, actionId, choice, targetSelection) {
   const token = context.token;
   const characterId = context.characterId;
   const session = context.services.combat;
@@ -119,10 +249,16 @@ async function executePlayAction(context, actionId, choice) {
   let rollRequest;
   let rolled = null;
   let selection = null;
+  let attackSelections;
+  let closeVersion;
   let committed = false;
   let recordedUncommitted = false;
   const targetRolls = [];
   const targetRollScopes = [];
+  const finishTargeting = () => {
+    if (targetSelection) context.gameManager.token3DAdapter?.previewCombatFacing?.(token);
+    else context.services.targeting?.finish();
+  };
   const recordUncommitted = () => {
     if (recordedUncommitted) return;
     recordedUncommitted = true;
@@ -138,12 +274,38 @@ async function executePlayAction(context, actionId, choice) {
     rollScope = session.captureRoll(token);
     ticket = session.prepareAction(token, actionId, choice);
     if (ticket.action.targeting && context.services.targeting) {
-      selection = await context.services.targeting.choose(token, ticket);
+      const attackFacing =
+        ticket.action.roll?.attack &&
+        ticket.action.cost !== 'reaction' &&
+        session.activeToken === token
+          ? {
+              targetId: queuedAttacks(session, token)[0]?.targetingSelection?.targets?.[0]?.tokenId,
+            }
+          : null;
+      const targeting = context.services.targeting;
+      selection = targetSelection
+        ? targeting.validate(token, ticket.action, targetSelection)
+        : await targeting.choose(
+            token,
+            ticket,
+            context.combatPopup?.targetHost(targeting),
+            repeatAttackLimit(ticket.action, session.status(token)),
+            attackFacing
+          );
+      if (selection.attackSelections) {
+        const [first, ...remaining] = selection.attackSelections;
+        if (!first) throw new Error('Choose at least one attack target');
+        selection = targeting.validate(token, ticket.action, first);
+        attackSelections = remaining;
+        closeVersion = context.combatPopup?.closeVersion;
+      }
       if (selection.cancelled) {
         if (session.isActionPending(ticket)) session.cancelAction(ticket);
         context.rollStatus.textContent = 'Cancelled; no costs spent.';
         return null;
       }
+      if (attackFacing || targetSelection || attackSelections)
+        previewTargetingFacing(context.gameManager, token, selection.targets, null, attackFacing);
       if (
         ticket.action.kind === 'spell' &&
         ((selection.slotLevel !== undefined && selection.slotLevel !== ticket.action.slotLevel) ||
@@ -206,7 +368,7 @@ async function executePlayAction(context, actionId, choice) {
     }
     if (rolled?.cancelled) {
       if (session.isActionPending(ticket)) session.cancelAction(ticket);
-      context.services.targeting?.finish();
+      finishTargeting();
       recordUncommitted();
       context.rollStatus.textContent = 'Cancelled; no costs spent.';
       return null;
@@ -228,18 +390,27 @@ async function executePlayAction(context, actionId, choice) {
       rollText,
       targetRolls.length > 1 ? null : (rolled?.summary ?? null),
       selection,
-      targetRolls
+      targetRolls,
+      { queueAttack: true }
     );
     committed = true;
     const visualWarning = await presentCommittedCombatVisual(context, used);
     if (used.kind === 'spell') context.slotLevels?.set(used.spellId, used.slotLevel);
-    context.services.targeting?.finish();
+    const remaining =
+      closeVersion === context.combatPopup?.closeVersion ? attackSelections : undefined;
+    if (used.attackSeries && !context.disposed && context.token === token)
+      context.gameManager.token3DAdapter?.retainCombatFacing?.(token);
+    finishTargeting();
+    if (used.visualDeferred && !used.attackResponse) context.combatPopup?.queued();
     context.rollStatus.textContent =
       rolled?.text ||
       `${used.label}${selection?.targets.length ? `: ${selection.targets.map((target) => target.name).join(', ')}` : ''}`;
     context.rollStatus.textContent += visualWarning;
     context._run(() => {}, 'Use and resource costs saved.');
-    return used;
+    return {
+      use: used,
+      attackSelections: remaining,
+    };
   } catch (error) {
     if (ticket && session.isActionPending(ticket) && !session.isActionCommitting(ticket))
       session.cancelAction(ticket);
@@ -272,22 +443,28 @@ async function executePlayAction(context, actionId, choice) {
       context.rollStatus.textContent = `${committed ? 'Use saved, but the view failed to update' : 'Use failed'}: ${failure.message}`;
     }
     context._failure(failure, 'playAction');
-    context.services.targeting?.finish();
+    finishTargeting();
     return null;
   }
 }
 
-export async function presentCommittedCombatVisual(context, used) {
+export async function presentCommittedCombatVisual(
+  context,
+  used,
+  { attackSeriesId, flow, skipSharedVisual } = {}
+) {
   let warning =
     used.visual?.resolution?.result === 'pending'
       ? ' Attack awaits the defender React/Pass decision.'
       : '';
+  if (used.visualDeferred && !attackSeriesId) return warning;
   const { gameManager, services, token, characterId } = context;
   const visualToken = used.attackResponse
     ? gameManager.placedTokens.find((entry) => entry.id === used.attackResponse.tokenId)
     : token;
   const adapter = gameManager.token3DAdapter;
-  if (!adapter?.playTokenAction || !visualToken) return warning;
+  if (!adapter?.playTokenAction || !visualToken)
+    return attackSeriesId ? ' Animation unavailable: no visible attacker.' : warning;
   try {
     const visual =
       used.attackResponse?.visual ??
@@ -297,12 +474,16 @@ export async function presentCommittedCombatVisual(context, used) {
     const availability = adapter.getManualActionAvailability?.(visualToken, visual.actionId);
     if (availability && !availability.allowed)
       return ` Animation unavailable: ${availability.reason}`;
-    await adapter.playTokenAction(visualToken, visual.actionId, {
+    const completed = await adapter.playTokenAction(visualToken, visual.actionId, {
       animationKey: visual.animationKey,
       ...(visual.contact ? { contact: visual.contact } : {}),
       ...(visual.defence ? { defence: visual.defence } : {}),
       ...(visual.resolution ? { resolution: visual.resolution } : {}),
+      ...(attackSeriesId ? { attackSeriesId, waitForFinish: true } : {}),
+      ...(flow ? { flow } : {}),
+      ...(skipSharedVisual ? { skipSharedVisual: true } : {}),
     });
+    if (attackSeriesId && completed === false) return ' Attack animation was interrupted.';
     if (visual.resolution?.result === 'hit' && !visual.contact)
       warning = ' No compatible paired contact is available for this pose or location.';
   } catch (error) {
@@ -316,13 +497,159 @@ export async function presentCommittedCombatVisual(context, used) {
   return warning;
 }
 
+export async function finishAttackSeries(context, { end = null } = {}) {
+  const { characterId, services, gameManager } = context;
+  const token =
+    end && !services.playerGameplay
+      ? (services.combat.activeToken ?? context.token)
+      : context.token;
+  if (context.attackSeriesPlaying || context.rollingSelectedAttacks) return;
+  const stillOpen = () => !context.disposed && context.characterId === characterId;
+  context.attackSeriesPlaying = true;
+  let message =
+    end === 'combat'
+      ? 'Combat ended.'
+      : end === 'turn'
+        ? 'Turn ended.'
+        : 'Attack sequence finished.';
+  let released = false;
+  const releaseWeapons =
+    end === 'combat' && token && services.combat.status(token).queuedAttacks
+      ? gameManager.token3DAdapter?.holdWeaponDrawn?.(services.combat.drawnWeapons.keys())
+      : null;
+  try {
+    if (context.combatPopup) context.combatPopup.queueStatus = '';
+    context.rollStatus.textContent = 'Preparing attack playback...';
+    context.render();
+    if (services.playerGameplay) {
+      const count =
+        services.playerGameplay.commands
+          .getState()
+          .gameplay.ownedTokens.find(({ tokenId }) => tokenId === token.id)?.queuedAttacks ?? 0;
+      const result =
+        end === 'turn'
+          ? await services.playerGameplay.endTurn(token)
+          : await services.playerGameplay.finishAttackSeries(token);
+      released = !!result.receipt.attackVisuals;
+      if (result.outcome === 'duplicate') message = 'These attacks were already released.';
+      else if (released && result.receipt.attackVisuals.length < count)
+        message += ' Some recorded attacks no longer had a compatible animation.';
+    } else {
+      const finished = await (end === 'turn'
+        ? services.combat.endTurn()
+        : end === 'combat'
+          ? services.combat.endCombat()
+          : services.combat.finishAttackSeries(token));
+      released = finished.length > 0;
+      const warnings = [];
+      const bySequence = new Map(finished.map((entry) => [entry.sequence, entry]));
+      const batch = finished.at(-1)?.sequence;
+      const entries = finished.flatMap((used, index) => {
+        if (
+          !used.visual ||
+          used.defenceCancelled ||
+          used.visual.resolution?.result === 'pending' ||
+          !canReplayAttackFrom(used, token)
+        ) {
+          warnings.push('Some recorded attacks no longer had a compatible animation.');
+          return [];
+        }
+        return [
+          {
+            ...used.visual,
+            commandId: used.sequence,
+            tokenId: token.id,
+            combo: { batch, index, size: finished.length },
+          },
+        ];
+      });
+      const adapter = gameManager.token3DAdapter;
+      if (adapter?.recordSharedVisual && token.__threeMesh) {
+        adapter.recordStablePlacement(token);
+        for (const entry of entries)
+          adapter.recordSharedVisual(token, { ...entry, attackSeriesId: entry.commandId });
+      }
+      await gameManager.sceneAutosave?.flush();
+      await playAttackVisuals(gameManager, entries, async (entry, flow) => {
+        const used = bySequence.get(entry.commandId);
+        const warning = await presentCommittedCombatVisual(
+          { gameManager, services, token, characterId: token.characterSheetId },
+          used,
+          {
+            attackSeriesId: used.sequence,
+            flow,
+            skipSharedVisual: Boolean(adapter?.recordSharedVisual && token.__threeMesh),
+          }
+        );
+        if (warning) warnings.push(warning.trim());
+        return { completed: !warning };
+      });
+      if (warnings.length) message += ` ${[...new Set(warnings)].join(' ')}`;
+    }
+    const damage = services.playerGameplay
+      ? services.playerGameplay.commands
+          .getState()
+          .gameplay.ownedTokens.find(({ tokenId }) => tokenId === token.id)?.attackDamage
+      : services.combat.attackDamage(token);
+    if (damage?.length) message += ' Roll damage for confirmed hits.';
+    if (released) context.selectedAttackBatch = null;
+    if (stillOpen()) {
+      if (released) context.rollStatus.textContent = message;
+      else setQueueStatus(context, message);
+    }
+  } catch (error) {
+    if (stillOpen()) setQueueStatus(context, error.message);
+    context._failure(error, 'finishAttackSeries');
+  } finally {
+    releaseWeapons?.();
+    context.attackSeriesPlaying = false;
+    if (stillOpen()) {
+      if (released && context.token === token) context.combatPopup?.show('damage');
+      context.render();
+    }
+  }
+}
+
+export async function rollAttackDamage(context, sequence, part, bonus = null) {
+  const { token, characterId } = context;
+  context.pendingAttackDamage ??= new Set();
+  if (context.pendingAttackDamage.has(sequence)) return;
+  context.pendingAttackDamage.add(sequence);
+  try {
+    context.render();
+    if (!context.services.playerGameplay) {
+      if (!bonus) return await rollRecentAction(context, sequence, part);
+      const request = context.services.combat.bonusDamageRequest(token, sequence, bonus);
+      return await rollForSheet(context, request, { parentSequence: sequence, bonusDamage: true });
+    }
+    const result = await context.services.playerGameplay.rollAttackDamage(
+      token,
+      sequence,
+      bonus ? undefined : Number(part),
+      bonus
+    );
+    if (!context.disposed && context.token === token && context.characterId === characterId)
+      context.rollStatus.textContent = result.receipt.roll.text;
+  } catch (error) {
+    if (!context.disposed && context.token === token && context.characterId === characterId)
+      context.rollStatus.textContent = error.message;
+    context._failure(error, 'attackDamage');
+  } finally {
+    context.pendingAttackDamage.delete(sequence);
+    if (!context.disposed && context.token === token && context.characterId === characterId)
+      context.render();
+  }
+}
+
 export async function rollRecentAction(context, sequence, part) {
   let pending = null;
   try {
     const session = context.services.combat;
     const entry = session.historyEntry(context.token, sequence);
     const index = Number(part);
-    const request = entry?.followups[index];
+    const request = entry.attackSeries
+      ? session.attackDamageRequest(context.token, sequence, index)
+      : entry.followups[index];
     if (!Number.isInteger(index) || index < 0 || !request)
       throw new Error('The recent follow-up roll is no longer available');
     if (

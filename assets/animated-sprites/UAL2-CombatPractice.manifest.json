@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-2-quaternius/contents/Source/Unreal-Godot/UAL2.glb",
+  "sourceSha256": "ad3ae049c7d3d4846133b59dba6218fdabebe05d3aec646caef6665f6c540684",
+  "output": "assets/animated-sprites/UAL2-CombatPractice.glb",
+  "bytes": 2043024,
+  "sha256": "293b30b4086a772d7e861128eff5904033f8feea414bbd4f23cb5d88406a4f42",
+  "clips": [
+    {
+      "name": "Hit_Knockback",
+      "sources": [
+        "Hit_Knockback"
+      ],
+      "sourceDurations": [
+        0.8333333134651184
+      ],
+      "duration": 0.8333333134651184
+    },
+    {
+      "name": "Idle_Shield_Break",
+      "sources": [
+        "Idle_Shield_Break"
+      ],
+      "sourceDurations": [
+        1.0666667222976685
+      ],
+      "duration": 1.0666667222976685
+    },
+    {
+      "name": "Melee_Combo",
+      "sources": [
+        "Melee_Combo"
+      ],
+      "sourceDurations": [
+        2.2666666507720947
+      ],
+      "duration": 2.2666666507720947
+    },
+    {
+      "name": "Shield_Dash",
+      "sources": [
+        "Shield_Dash"
+      ],
+      "sourceDurations": [
+        1.100000023841858
+      ],
+      "duration": 1.100000023841858
+    },
+    {
+      "name": "Sprint_Shield_Loop",
+      "sources": [
+        "Sprint_Shield_Loop"
+      ],
+      "sourceDurations": [
+        0.6666666865348816
+      ],
+      "duration": 0.6666666865348816
+    },
+    {
+      "name": "Sword_Dash",
+      "sources": [
+        "Sword_Dash"
+      ],
+      "sourceDurations": [
+        1.5666667222976685
+      ],
+      "duration": 1.5666667222976685
+    },
+    {
+      "name": "Sword_Light_Combo",
+      "sources": [
+        "Sword_Light_Combo"
+      ],
+      "sourceDurations": [
+        3.4000000953674316
+      ],
+      "duration": 3.4000000953674316
+    },
+    {
+      "name": "Sword_Regular_Combo",
+      "sources": [
+        "Sword_Regular_Combo"
+      ],
+      "sourceDurations": [
+        3
+      ],
+      "duration": 3
+    }
+  ]
+}

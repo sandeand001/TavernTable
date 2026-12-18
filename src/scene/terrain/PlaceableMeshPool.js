@@ -17,6 +17,7 @@ import { logger, LOG_CATEGORY } from '../../utils/logger/Logger.js';
 import {
   createAuthoredModelAnimation,
   createPlaceableModelGeometry,
+  applyHearthfoldTableCandleGlow,
 } from './placeableModelGeometry.js';
 import { applySceneryVisibilityMask } from './SceneryVisibilityMask.js';
 import { fitTreeScale } from './treeSupport.js';
@@ -30,6 +31,7 @@ import {
 } from '../../config/assets/BiomeSceneryAssets.js';
 import {
   HEARTHFOLD_CAVE_FLOOR_OFFSET,
+  HEARTHFOLD_DECOR_KIT,
   HEARTHFOLD_DUNGEON_TORCH,
   HEARTHFOLD_INTERIOR_WINDOWS,
 } from '../../config/assets/HearthfoldAssets.js';
@@ -67,6 +69,7 @@ export class PlaceableMeshPool {
     this._three = null; // cached namespace once loaded
     this._metrics = { groups: 0, instances: 0, capacityExpansions: 0 };
     this._revision = 0;
+    this._placementRestore = null;
     this._initialCapacity = Math.max(1, initialCapacity);
     this._maxCapacity = Math.max(this._initialCapacity, maxCapacity);
     // Preview (hover) single-mesh indicator state (experimental)
@@ -455,14 +458,39 @@ export class PlaceableMeshPool {
   }
 
   async restorePlacements(placements) {
-    this.clearAll();
-    const handles = await Promise.all(
-      placements.map((placement) => this.addPlaceable({ ...placement }))
-    );
-    if (handles.some((handle) => !handle))
-      throw new Error(
-        'A saved terrain placeable could not be restored; the saved board was not reset'
+    const restore = {};
+    this._placementRestore = restore;
+    let restored = false;
+    try {
+      this.clearAll();
+      const results = await Promise.allSettled(
+        placements.map((placement) => this.addPlaceable({ ...placement }))
       );
+      const failure = results.find(({ status }) => status === 'rejected');
+      if (failure) throw failure.reason;
+      if (results.some((result) => result.status === 'fulfilled' && !result.value))
+        throw new Error(
+          'A saved terrain placeable could not be restored; the saved board was not reset'
+        );
+      // Placements, cover bounds and sight owners all use metadata iteration order.
+      // Follow the saved groups, not cache hits or the order models finished loading.
+      if (this._placementRestore === restore) {
+        const keys = new Set(results.map(({ value }) => value.key));
+        for (const key of keys) {
+          const entries = this._metadata.get(key);
+          if (!entries) throw new Error('A restored terrain placement group is missing');
+          this._metadata.delete(key);
+          this._metadata.set(key, entries);
+        }
+      }
+      restored = true;
+    } finally {
+      if (this._placementRestore === restore) {
+        this._placementRestore = null;
+        this._initializeLighting('saved scenery');
+        this._updateMetrics(restored);
+      }
+    }
   }
 
   async _addPlaceable(placeable, { strict = false, fitManualTree = false, signal = null } = {}) {
@@ -844,7 +872,7 @@ export class PlaceableMeshPool {
     this._revision += 1;
     // Update metrics to reflect new live instance
     this._updateMetrics();
-    gm.sceneAutosave?.changed('terrain placement');
+    if (!this._placementRestore) gm.sceneAutosave?.changed('terrain placement');
     const live = group.count - group.freeIndices.length;
     logMeshPoolDebug('[PlaceableMeshPool] addPlaceable done', { key, index, live });
     return placeable.__meshPoolHandle;
@@ -936,17 +964,7 @@ export class PlaceableMeshPool {
         this._groups.set(key, group);
         this._metadata.set(key, new Map());
         this._updateMetrics();
-        try {
-          const scene = this.gameManager.threeSceneManager;
-          const profile = scene?.getSceneLightingProfile?.() || scene?.getTimeOfDayProfile?.();
-          if (profile?.placeables) this.applyLightingProfile(profile.placeables);
-        } catch (error) {
-          logger.warn(
-            'Placeable group lighting initialization failed',
-            { key, error: error.message },
-            LOG_CATEGORY.RENDERING
-          );
-        }
+        if (!this._placementRestore) this._initializeLighting(key);
         return group;
       })
       .finally(() => {
@@ -1062,6 +1080,11 @@ export class PlaceableMeshPool {
               flame.emissive.setHex(0xff6a16);
               flame.emissiveIntensity = 0.85;
             }
+            if (
+              modelKey === HEARTHFOLD_DECOR_KIT.candles ||
+              getBiomeSceneryAsset(modelKey)?.source === 'HF_Fur_Candelabra_Brass_01'
+            )
+              applyHearthfoldTableCandleGlow(three, modelGeom, modelMat);
             const instanced = new three.InstancedMesh(modelGeom, modelMat, capacity);
             instanced.name = `Placeables:${key}`;
             try {
@@ -1497,8 +1520,8 @@ export class PlaceableMeshPool {
 
   // ── Metrics & Lighting ────────────────────────────────────────────
 
-  _updateMetrics() {
-    this.gameManager?.sceneAutosave?.changed('terrain placements');
+  _updateMetrics(notify = true) {
+    if (this._placementRestore) return;
     let totalInstances = 0;
     for (const g of this._groups.values()) {
       totalInstances += g.count - g.freeIndices.length;
@@ -1513,6 +1536,21 @@ export class PlaceableMeshPool {
         liveInstances: this._metrics.instances,
         capacityExpansions: this._metrics.capacityExpansions,
       };
+    }
+    if (notify) this.gameManager?.sceneAutosave?.changed('terrain placements');
+  }
+
+  _initializeLighting(key) {
+    try {
+      const scene = this.gameManager.threeSceneManager;
+      const profile = scene?.getSceneLightingProfile?.() || scene?.getTimeOfDayProfile?.();
+      if (profile?.placeables) this.applyLightingProfile(profile.placeables);
+    } catch (error) {
+      logger.warn(
+        'Placeable group lighting initialization failed',
+        { key, error: error.message },
+        LOG_CATEGORY.RENDERING
+      );
     }
   }
 

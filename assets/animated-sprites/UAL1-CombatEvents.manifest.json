@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-quaternius/contents/Source/Unreal-Godot/UAL1.glb",
+  "sourceSha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+  "output": "assets/animated-sprites/UAL1-CombatEvents.glb",
+  "bytes": 1987364,
+  "sha256": "bf57956dafafc2e3c61597f85be486cf0b77575164b1174b5b6cc0d4305fb797",
+  "clips": [
+    {
+      "name": "Sword_Enter",
+      "sources": [
+        "Sword_Enter"
+      ],
+      "sourceDurations": [
+        1.2999999523162842
+      ],
+      "duration": 1.2999999523162842
+    },
+    {
+      "name": "Sword_Exit",
+      "sources": [
+        "Sword_Exit"
+      ],
+      "sourceDurations": [
+        1.2999999523162842
+      ],
+      "duration": 1.2999999523162842
+    },
+    {
+      "name": "Hit_Chest",
+      "sources": [
+        "Hit_Chest"
+      ],
+      "sourceDurations": [
+        0.3333333432674408
+      ],
+      "duration": 0.3333333432674408
+    },
+    {
+      "name": "Hit_Head",
+      "sources": [
+        "Hit_Head"
+      ],
+      "sourceDurations": [
+        0.4333333373069763
+      ],
+      "duration": 0.4333333373069763
+    },
+    {
+      "name": "Hit_Stomach",
+      "sources": [
+        "Hit_Stomach"
+      ],
+      "sourceDurations": [
+        0.6666666865348816
+      ],
+      "duration": 0.6666666865348816
+    },
+    {
+      "name": "Hit_Shoulder_L",
+      "sources": [
+        "Hit_Shoulder_L"
+      ],
+      "sourceDurations": [
+        0.5333333611488342
+      ],
+      "duration": 0.5333333611488342
+    },
+    {
+      "name": "Hit_Shoulder_R",
+      "sources": [
+        "Hit_Shoulder_R"
+      ],
+      "sourceDurations": [
+        0.5
+      ],
+      "duration": 0.5
+    },
+    {
+      "name": "Death01",
+      "sources": [
+        "Death01"
+      ],
+      "sourceDurations": [
+        2.4000000953674316
+      ],
+      "duration": 2.4000000953674316
+    },
+    {
+      "name": "Death02",
+      "sources": [
+        "Death02"
+      ],
+      "sourceDurations": [
+        2.4666666984558105
+      ],
+      "duration": 2.4666666984558105
+    },
+    {
+      "name": "Shove_Attempt",
+      "sources": [
+        "Push_Enter",
+        "Push_Exit"
+      ],
+      "sourceDurations": [
+        0.6666666865348816,
+        1.2000000476837158
+      ],
+      "duration": 1.9466667342185975,
+      "transitionDurations": [
+        0.08
+      ]
+    }
+  ]
+}

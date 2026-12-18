@@ -43,7 +43,7 @@ beforeEach(() => {
   session.startTurn(attacker);
 });
 
-function attack(total = 12, naturalD20 = 12, actionId = `attack:${sword}`) {
+function attack(total = 12, naturalD20 = 12, actionId = `attack:${sword}`, queueAttack = false) {
   const summary = { label: 'Longsword', total, naturalD20, breakdown: 'Structured attack roll' };
   return session.commitAction(
     session.prepareAction(attacker, actionId),
@@ -62,7 +62,8 @@ function attack(total = 12, naturalD20 = 12, actionId = `attack:${sword}`) {
         text: 'Attack rolled',
         summary,
       },
-    ]
+    ],
+    { queueAttack }
   );
 }
 
@@ -73,6 +74,88 @@ function decide(decision) {
   expect(action).toBeDefined();
   return session.useAction(defender, action.id);
 }
+
+test('a saved turn series waits for Shield, releases rolls in order, and offers only hit damage', () => {
+  library.edit(attacker.characterSheetId, { classId: 'fighter', level: 11 });
+  const first = attack(12, 9, `attack:${sword}`, true);
+  expect(first.visualDeferred).toBe(true);
+  expect(session.status(attacker)).toMatchObject({ queuedAttacks: 1, attacksRemaining: 2 });
+  expect(() => session.finishAttackSeries(attacker)).toThrow(/defen/i);
+  expect(() => session.endTurn()).toThrow(/defen/i);
+  const shielded = decide('shield');
+  expect(shielded.visualDeferred).toBe(true);
+  expect(shielded.attackResponse.visual.resolution.result).toBe('miss');
+  const second = attack(23, 20, `attack:${sword}`, true);
+  expect(session.attackDamage(attacker)).toEqual([]);
+  session.restore(session.snapshot(), [attacker, defender]);
+  const finished = session.endTurn();
+  expect(finished.map(({ sequence, visual }) => [sequence, visual.resolution.result])).toEqual([
+    [first.sequence, 'miss'],
+    [second.sequence, 'hit'],
+  ]);
+  expect(session.status(attacker)).toMatchObject({
+    queuedAttacks: 0,
+    attacksRemaining: 1,
+    isTurn: false,
+  });
+  expect(session.attackDamage(attacker)).toEqual([
+    expect.objectContaining({ sequence: second.sequence, part: 0, expression: '2d8' }),
+    expect.objectContaining({ sequence: second.sequence, part: 1, expression: '2d10' }),
+  ]);
+  expect(() => session.attackDamageRequest(attacker, first.sequence, 0)).toThrow(/confirmed hit/);
+  const damage = session.attackDamageRequest(attacker, second.sequence, 0);
+  session.recordRoll(session.captureRoll(attacker), {
+    ...damage,
+    rollText: '2d8 [4,5] = 9',
+    parentSequence: second.sequence,
+    parentPart: 0,
+  });
+  session.restore(session.snapshot(), [attacker, defender]);
+  expect(session.attackDamage(attacker)).toEqual([]);
+  expect(() => session.attackDamageRequest(attacker, second.sequence, 1)).toThrow(/confirmed hit/);
+  expect(() =>
+    session.bonusDamageRequest(attacker, first.sequence, { label: 'Bonus', expression: '1d6' })
+  ).toThrow(/confirmed hit/);
+  const bonus = session.bonusDamageRequest(attacker, second.sequence, {
+    label: 'Bonus',
+    expression: '1d6',
+  });
+  session.recordRoll(session.captureRoll(attacker), {
+    ...bonus,
+    rollText: '1d6 [4] = 4',
+    parentSequence: second.sequence,
+    bonusDamage: true,
+  });
+  session.restore(session.snapshot(), [attacker, defender]);
+  expect(session.hitDamage(attacker)[0].rolled).toHaveLength(2);
+  expect(() => session.finishAttackSeries(attacker)).toThrow(/no.*attack/i);
+});
+
+test('a confirmed melee hit suggests only Divine Smite levels with remaining slots without spending them', () => {
+  const id = attacker.characterSheetId;
+  library.edit(id, { classId: 'paladin', level: 5 });
+  const used = attack(15, 13, `attack:${sword}`, true);
+  decide('pass');
+  session.finishAttackSeries(attacker);
+  let bonuses = session.hitDamage(attacker)[0].bonuses;
+  expect(bonuses).toEqual([
+    { label: 'Divine Smite (level 1 slot)', expression: '2d8' },
+    { label: 'Divine Smite (level 2 slot)', expression: '3d8' },
+  ]);
+  library.setSlotUsed(id, 1, library.stats(id).spellSlots[0].max);
+  bonuses = session.hitDamage(attacker)[0].bonuses;
+  expect(bonuses).toEqual([{ label: 'Divine Smite (level 2 slot)', expression: '3d8' }]);
+  const before = library.get(id).slotsUsed;
+  const roll = session.bonusDamageRequest(attacker, used.sequence, bonuses[0]);
+  session.recordRoll(session.captureRoll(attacker), {
+    ...roll,
+    rollText: '3d8 [4,5,6] = 15',
+    parentSequence: used.sequence,
+    bonusDamage: true,
+  });
+  expect(library.get(id).slotsUsed).toEqual(before);
+  expect(session.hitDamage(attacker)[0].parts).toHaveLength(2);
+});
 
 test('a pending blade offers the defender React/Pass and prevents advancing the exchange', () => {
   const used = attack();

@@ -96,6 +96,12 @@ export class InputCoordinator {
         }
       }
 
+      if (tokenType === 'remove') {
+        if (!ground?.token) return false;
+        this.removeToken(ground.token);
+        return true;
+      }
+
       if (!targetCoords && gm.interactionManager?.getGridCoordinatesFromClick) {
         targetCoords = gm.interactionManager.getGridCoordinatesFromClick({ clientX, clientY });
       }
@@ -111,11 +117,7 @@ export class InputCoordinator {
         await gm.token3DAdapter.prepareTokenAppearance(definition.id);
       }
       let placement = null;
-      if (
-        canUse3D &&
-        tokenType !== 'remove' &&
-        (gm.campaignWorld || gm.terrainEngine?.geometry?.hasVolumes)
-      ) {
+      if (canUse3D && (gm.campaignWorld || gm.terrainEngine?.geometry?.hasVolumes)) {
         if (!ground?.surface && !Number.isFinite(ground?.world?.y))
           throw new Error('Choose a supported floor inside the current area');
         const existing = this.findExistingTokenAt(targetCoords.gridX, targetCoords.gridY);
@@ -490,11 +492,6 @@ export class InputCoordinator {
     }
 
     const existingToken = this.findExistingTokenAt(gridX, gridY);
-    if (tokenType === 'remove') {
-      if (existingToken) this.removeToken(existingToken);
-      return true;
-    }
-
     const creatureValidation = GameValidators.creatureType(tokenType);
     if (!creatureValidation.isValid) {
       throw new Error(`Invalid creature type: ${creatureValidation.errors.join(', ')}`);

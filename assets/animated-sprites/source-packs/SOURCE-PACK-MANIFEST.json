@@ -48,6 +48,38 @@
             "sha256": "63c99ceff6f8627c3b0936c84014522d83888f7e18eff46aca9995f5ac2e5a47",
             "sourceTier": "Source",
             "manifest": "assets/animated-sprites/UAL1-Unarmed.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL1-Spellcasts.glb",
+            "clips": ["Cast_Simple", "Cast_Double"],
+            "sha256": "80aa5a4b83e02c2b0707b5db89e29528e23db3b932f5c23118d8662da354590e",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL1-Spellcasts.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL1-CombatEvents.glb",
+            "clips": [
+              "Sword_Enter",
+              "Sword_Exit",
+              "Hit_Chest",
+              "Hit_Head",
+              "Hit_Stomach",
+              "Hit_Shoulder_L",
+              "Hit_Shoulder_R",
+              "Death01",
+              "Death02",
+              "Shove_Attempt"
+            ],
+            "sha256": "bf57956dafafc2e3c61597f85be486cf0b77575164b1174b5b6cc0d4305fb797",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL1-CombatEvents.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL1-CombatPractice.glb",
+            "clips": ["PunchKick_Exit", "Spell_Simple_Idle_Loop", "Spell_Double_Idle_Loop"],
+            "sha256": "1bcb6cf77005336cdfa6f8743f8395893e0d7b7b325ffc589a55eb7cdf43c320",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL1-CombatPractice.manifest.json"
           }
         ]
       },
@@ -186,11 +218,85 @@
             "manifest": "assets/animated-sprites/UAL2-Melee.manifest.json"
           },
           {
+            "path": "assets/animated-sprites/UAL2-SwordLight.glb",
+            "clips": [
+              "Sword_Light_A_WithRecovery",
+              "Sword_Light_B_WithRecovery",
+              "Sword_Light_C_WithRecovery"
+            ],
+            "sourceClips": [
+              "Sword_Light_A",
+              "Sword_Light_A_Rec",
+              "Sword_Light_B",
+              "Sword_Light_B_Rec",
+              "Sword_Light_C",
+              "Sword_Light_C_Rec"
+            ],
+            "sha256": "7e4afc49dae5234c3d009ebd7829cd252e416262c89838da05b052c7822bcdb4",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL2-SwordLight.manifest.json"
+          },
+          {
             "path": "assets/animated-sprites/UAL2-CombatStances.glb",
             "clips": ["Sword_Heavy_A", "Bow_Aim_Neutral", "Idle_Shield_Loop"],
             "sha256": "ed533eee153991162a21d2f237cd101bca88729b6aab1a128aeadd9e4cf41721",
             "sourceTier": "Source",
             "manifest": "assets/animated-sprites/UAL2-CombatStances.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL2-HeavyCuts.glb",
+            "clips": [
+              "Sword_Heavy_A_WithRecovery",
+              "Sword_Heavy_B_WithRecovery",
+              "Sword_Heavy_C_WithRecovery",
+              "Sword_Heavy_D"
+            ],
+            "sha256": "6af677947a45ea9881fceb398dd8effec23ca162a439796e3c4773d77ae17664",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL2-HeavyCuts.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL2-CloseStrikes.glb",
+            "clips": [
+              "Melee_Hook_WithRecovery",
+              "Melee_Uppercut",
+              "Melee_Knee_WithRecovery",
+              "Sword_Light_D",
+              "OverhandThrow"
+            ],
+            "sha256": "0e1afb3ac02849aba9cf0fe9a0e121e99e66eef2ddb2702074c80911574026d1",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL2-CloseStrikes.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL2-Archery.glb",
+            "clips": ["Bow_Shot_WithNotch", "Bow_Aim_Up", "Bow_Aim_Down", "Bow_RapidShoot_Loop"],
+            "sha256": "e2e64500683fcaed4cc31155e326af5386af0097a2aed25ad7a39b382283c29b",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL2-Archery.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL2-Blocks.glb",
+            "clips": ["Shield_OneShot", "Sword_Block"],
+            "sha256": "8b090e4e53f402b4bad7f979f57a37410448963c87524574cc4f445cb4cd3284",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL2-Blocks.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL2-CombatPractice.glb",
+            "clips": [
+              "Hit_Knockback",
+              "Idle_Shield_Break",
+              "Melee_Combo",
+              "Shield_Dash",
+              "Sprint_Shield_Loop",
+              "Sword_Dash",
+              "Sword_Light_Combo",
+              "Sword_Regular_Combo"
+            ],
+            "sha256": "293b30b4086a772d7e861128eff5904033f8feea414bbd4f23cb5d88406a4f42",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL2-CombatPractice.manifest.json"
           }
         ]
       },

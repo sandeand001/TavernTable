@@ -4,6 +4,25 @@ import {
   campaignFeetBounds,
   campaignToMapFeet,
 } from './CampaignCoordinates.js';
+import { rotateHatchHinge } from './HearthfoldCellarHatch.js';
+
+function localHatchView(map, hatch) {
+  const a = campaignToMapFeet(map, hatch.bounds.min);
+  const b = campaignToMapFeet(map, hatch.bounds.max);
+  return {
+    open: hatch.open,
+    roof: hatch.roof === true,
+    hingeSide: hatch.hingeSide
+      ? rotateHatchHinge(hatch.hingeSide, -map.quarterTurns)
+      : hatch.hingeAtMinZ
+        ? 'minZ'
+        : 'maxZ',
+    bounds: {
+      min: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, Math.min(a[axis], b[axis])])),
+      max: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, Math.max(a[axis], b[axis])])),
+    },
+  };
+}
 import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
 import {
   mapGeometryObstacles,
@@ -266,25 +285,36 @@ export default class PublicPlayerLocation {
               },
             }
           : {}),
-        cells: door.hallDoor
-          ? []
-          : door.cells.map((solid) => {
-              let cell = createBoxCell(solid);
-              for (const plane of solid.planes || []) cell = clipCell(cell, plane);
-              if (!cell) throw new Error('The public door panel has empty physical geometry');
-              const polygons = cell.faces.map((face) =>
-                face.vertices.map((point) => {
-                  const local = this.toMapPosition(mapId, point);
-                  return { x: local.x * scale, y: local.y * scale, z: local.z * scale };
-                })
-              );
-              const result = createConvexCell(polygons, {
-                materialColor: 0x795438,
-                materialStyle: 'timber',
-              });
-              if (!result) throw new Error('The public door panel cannot be rendered');
-              return result;
-            }),
+        ...(door.hatch ? { hatch: localHatchView(map, door.hatch) } : {}),
+        ...(door.turretDoor
+          ? {
+              turretDoor: {
+                ...door.turretDoor,
+                pointFeet: campaignToMapFeet(map, door.turretDoor.pointFeet),
+                angleRadians: door.turretDoor.angleRadians + (map.quarterTurns * Math.PI) / 2,
+              },
+            }
+          : {}),
+        cells:
+          door.hallDoor || door.hatch || door.turretDoor
+            ? []
+            : door.cells.map((solid) => {
+                let cell = createBoxCell(solid);
+                for (const plane of solid.planes || []) cell = clipCell(cell, plane);
+                if (!cell) throw new Error('The public door panel has empty physical geometry');
+                const polygons = cell.faces.map((face) =>
+                  face.vertices.map((point) => {
+                    const local = this.toMapPosition(mapId, point);
+                    return { x: local.x * scale, y: local.y * scale, z: local.z * scale };
+                  })
+                );
+                const result = createConvexCell(polygons, {
+                  materialColor: 0x795438,
+                  materialStyle: 'timber',
+                });
+                if (!result) throw new Error('The public door panel cannot be rendered');
+                return result;
+              }),
       }));
   }
 
@@ -322,6 +352,17 @@ export default class PublicPlayerLocation {
 
   _hatchSupport(map, geometry, point, options) {
     let best = null;
+    for (const door of this.doorPanels) {
+      if (!door.hatch || door.hatch.open || !door.mapIds.includes(map.id)) continue;
+      const support = plannedHatchSupport(
+        { id: door.id, ...localHatchView(map, door.hatch) },
+        map,
+        geometry,
+        point,
+        options
+      );
+      if (support && (!best || support.heightFeet > best.heightFeet)) best = support;
+    }
     const scale = 5 / map.grid.tileWorldSize;
     for (const passage of this.logicalPassages) {
       if (passage.mapId !== map.id || passage.kind !== 'trap-door' || passage.open) continue;

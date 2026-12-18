@@ -1,0 +1,416 @@
+/* ── Turn tracker strip ──────────────────────────────────── */
+
+.turn-tracker {
+  /* Side-panel clearances are measured by TurnTrackerStrip; these are first-paint defaults. */
+  --turn-tracker-left: 10px;
+  --turn-tracker-right: 10px;
+
+  position: fixed;
+  top: 8px;
+  right: var(--turn-tracker-right);
+  left: var(--turn-tracker-left);
+  z-index: 1000;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  max-width: calc(100vw - var(--turn-tracker-left) - var(--turn-tracker-right));
+  margin-inline: auto;
+  padding: 3px 4px 3px 10px;
+  color: var(--appearance-text, #eee);
+  font-family: var(--menu-font);
+  font-size: 12px;
+  line-height: 1.25;
+  background: var(--appearance-material, rgb(20 22 28 / 85%));
+  border: 1px solid var(--appearance-border, var(--menu-border-color));
+  border-radius: var(--menu-panel-radius);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 30%);
+  backdrop-filter: var(--appearance-backdrop-filter, none);
+}
+
+.turn-tracker[hidden],
+.turn-tracker-toggle[hidden],
+.turn-tracker > div:empty {
+  display: none;
+}
+
+.turn-tracker[data-mode='start'] {
+  padding: 3px;
+}
+
+.turn-tracker[data-attention='true'] {
+  border-color: var(--menu-accent-color);
+  box-shadow:
+    0 0 0 1px var(--menu-accent-color),
+    0 2px 10px rgb(0 0 0 / 30%);
+}
+
+.turn-tracker[data-placement='bottom'] {
+  top: auto;
+  bottom: 10px;
+}
+
+/* The DM map controls sit directly below the tracker, at the top or the bottom edge. */
+body.turn-tracker-top .campaign-tools {
+  top: calc(var(--turn-tracker-height, 30px) + 14px);
+}
+
+body.turn-tracker-bottom .campaign-tools {
+  top: auto;
+  bottom: 10px;
+}
+
+body.turn-tracker-bottom .turn-tracker-dm {
+  bottom: 52px;
+}
+
+body.turn-tracker-bottom .campaign-map-panel {
+  top: auto;
+  bottom: calc(100% + 9px);
+}
+
+body.turn-tracker-bottom .interior-access-legend {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.turn-tracker-summary {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.turn-tracker-heading {
+  color: var(--menu-accent-color);
+}
+
+.turn-tracker-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.85;
+}
+
+/* With the order in view, the highlighted chip already shows whose turn it is. */
+.turn-tracker[data-has-order='true']:not(.is-collapsed, [data-attention='true'])
+  .turn-tracker-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+/* Long orders scroll inside the row instead of wrapping the tracker onto more lines. */
+.turn-tracker-details {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.turn-tracker-order {
+  display: flex;
+  gap: 3px;
+  min-width: 0;
+  margin: 0;
+  padding: 2px;
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.turn-tracker-entry {
+  flex: none;
+}
+
+.turn-tracker-chip {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 1px 7px 1px 1px;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  background: var(--menu-control-background);
+  border: 1px solid var(--menu-border-color);
+  border-radius: 999px;
+}
+
+button.turn-tracker-chip {
+  cursor: pointer;
+}
+
+button.turn-tracker-chip:hover {
+  background: var(--menu-control-hover);
+  border-color: var(--menu-accent-color);
+}
+
+.turn-tracker-entry.is-current .turn-tracker-chip {
+  color: var(--appearance-on-accent, #fff);
+  background: var(--menu-selected-background);
+  border-color: var(--menu-accent-color);
+  box-shadow: 0 0 0 1px var(--menu-accent-color);
+}
+
+.turn-tracker-entry.is-own .turn-tracker-name {
+  font-weight: 700;
+}
+
+.turn-tracker-entry.is-skipped {
+  opacity: 0.55;
+}
+
+.turn-tracker-entry.is-awaiting .turn-tracker-portrait {
+  outline: 1px dashed currentcolor;
+  outline-offset: 1px;
+}
+
+.turn-tracker-portrait {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  overflow: hidden;
+  color: #fff;
+  font-size: 8px;
+  font-weight: 700;
+  background: #3a404d;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--turn-tracker-tone);
+}
+
+.turn-tracker-portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.turn-tracker-tone-party {
+  --turn-tracker-tone: #60a5fa;
+}
+
+.turn-tracker-tone-friendly {
+  --turn-tracker-tone: #34d399;
+}
+
+.turn-tracker-tone-neutral {
+  --turn-tracker-tone: #94a3b8;
+}
+
+.turn-tracker-tone-hostile {
+  --turn-tracker-tone: #fb7185;
+}
+
+.turn-tracker-name {
+  max-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.turn-tracker-value,
+.turn-tracker-pending {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-tracker-pending {
+  opacity: 0.7;
+}
+
+.turn-tracker-badge {
+  max-width: 7em;
+  padding: 0 4px;
+  overflow: hidden;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  background: rgb(255 255 255 / 12%);
+  border-radius: 999px;
+}
+
+.turn-tracker-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.turn-tracker-actions button {
+  box-sizing: border-box;
+  min-height: 24px;
+  padding: var(--menu-control-padding);
+  color: var(--menu-control-color);
+  font: inherit;
+  font-size: var(--menu-control-font-size);
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--menu-control-background);
+  border: 1px solid var(--menu-border-color);
+  border-radius: var(--menu-control-radius);
+  cursor: pointer;
+}
+
+.turn-tracker-more,
+.turn-tracker-more-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.turn-tracker-more button {
+  font-weight: 400;
+  background: transparent;
+}
+
+.turn-tracker-actions button:enabled:hover {
+  background: var(--menu-control-hover);
+  border-color: var(--menu-accent-color);
+}
+
+.turn-tracker .turn-tracker-primary,
+.turn-tracker .turn-tracker-primary:enabled:hover {
+  color: var(--appearance-on-accent, #fff);
+  background: var(--menu-selected-background);
+  border-color: var(--menu-accent-color);
+}
+
+.turn-tracker-toggle,
+.turn-tracker-overflow {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  line-height: 1;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.turn-tracker-toggle:hover,
+.turn-tracker-overflow:hover,
+.turn-tracker-overflow[aria-expanded='true'] {
+  background: var(--menu-control-hover);
+  border-color: var(--menu-border-color);
+}
+
+.turn-tracker button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.turn-tracker :focus-visible {
+  outline: 2px solid var(--menu-accent-color);
+  outline-offset: 2px;
+}
+
+.turn-tracker-alerts {
+  flex-basis: 100%;
+  order: 3;
+}
+
+.turn-tracker-notice {
+  margin: 0;
+  color: #ffb4a8;
+  text-align: center;
+}
+
+/* Narrow room: the order takes its own row and Manage/End combat fold behind the ⋯ button. */
+.turn-tracker:not([data-fit='compact']) .turn-tracker-overflow {
+  display: none;
+}
+
+.turn-tracker[data-fit='compact'] .turn-tracker-details {
+  flex-basis: 100%;
+  order: 1;
+}
+
+.turn-tracker[data-fit='compact'] .turn-tracker-more {
+  display: contents;
+}
+
+.turn-tracker[data-fit='compact'] .turn-tracker-more-actions {
+  flex-basis: 100%;
+  order: 2;
+  justify-content: center;
+}
+
+.turn-tracker[data-fit='compact']:not([data-overflow='open']) .turn-tracker-more-actions,
+.turn-tracker[data-has-more='false'] .turn-tracker-more {
+  display: none;
+}
+
+/* ── Combat setup and turn-order management ──────────────── */
+
+.combat-setup-group {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--menu-border-color);
+  border-radius: 6px;
+}
+
+.combat-setup-option {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.combat-setup-option small,
+.combat-manage-name small,
+.combat-manage-add small {
+  opacity: 0.75;
+}
+
+.combat-setup [role='alert'],
+.combat-manage [role='alert'] {
+  min-height: 1.2em;
+  color: #ffb4a8;
+}
+
+.combat-manage-order {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.combat-manage-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.5em auto auto auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.combat-manage-entry.is-current .combat-manage-name {
+  color: var(--menu-accent-color);
+}
+
+.combat-manage-name {
+  overflow-wrap: anywhere;
+}
+
+.combat-manage-add ul {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.combat-manage-add li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}

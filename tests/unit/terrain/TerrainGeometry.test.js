@@ -3,6 +3,28 @@ import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { pointInsideSolid } from '../../../src/terrain/ConvexGeometry.js';
 import { FootprintIndex } from '../../../src/terrain/FootprintIndex.js';
 
+test('a delayed exterior query cannot fill a checkpoint with heights from the next map', () => {
+  const checkpoint = new TerrainGeometry({
+    widthFeet: 10,
+    depthFeet: 5,
+    getTerrainHeightFeet: () => 0,
+  });
+  checkpoint.addSolid({
+    id: 'tower',
+    bounds: { min: { x: 1, y: 0, z: 1 }, max: { x: 4, y: 8, z: 4 } },
+    shape: { kind: 'cylinder', axis: 'y' },
+  });
+  const engine = new TerrainEngine(2, 1);
+  engine.load({ heights: [[0, 0]], geometry: checkpoint.save() });
+  const exterior = engine.geometry;
+  exterior.shareSolidCells(checkpoint);
+  engine.load({ heights: [[2, 2]] });
+  const cells = exterior.getSolidCells();
+  expect(cells).toBe(checkpoint.getSolidCells());
+  expect(cells.find(({ bounds }) => bounds.min.x === 5).bounds.max.y).toBe(0);
+  expect(engine.geometry.getSolidCells()[0].bounds.max.y).toBeGreaterThan(0);
+});
+
 test('local support partitions exclude distant boundaries and update after terrain edits', () => {
   const geometry = new TerrainGeometry({
     widthFeet: 100,
@@ -156,6 +178,28 @@ test('collision geometry preserves the render union without splitting overlappin
   });
   expect(cellsAt(geometry.getCollisionCells(), middle)).toBe(true);
   expect(cellsAt(geometry.getSolidCells(), middle)).toBe(true);
+});
+
+test.each([
+  [43.33333333333333, 43.333333333333336],
+  [4.999999999999999, 5],
+])('adjoining deck edges at %s and %s share a supported stop despite roundoff', (end, start) => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 60,
+    depthFeet: 10,
+    getTerrainHeightFeet: () => 0,
+  });
+  geometry.addSolid({
+    id: 'first',
+    bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: end, y: 14, z: 10 } },
+  });
+  geometry.addSolid({
+    id: 'second',
+    bounds: { min: { x: start, y: 0, z: 0 }, max: { x: 50, y: 14, z: 10 } },
+  });
+  expect(geometry.findSupport(end, 5)).toMatchObject({ id: 'second', heightFeet: 14 });
+  expect(geometry.findSupport(end - 1e-6, 5).id).toBe('first');
+  expect(geometry.findSupport(50, 5).id).toBe('terrain');
 });
 
 test('a bridge preserves ground support below its independent upper walkable surface', () => {

@@ -82,106 +82,101 @@ test('one action definition supplies the menu, clip and playback metadata withou
   expect(HUMANOID_ANIMATIONS.actionJump.path).toContain('Jumping.fbx');
 });
 
-test('a cold character loads eager animations in bounded parallel batches', async () => {
+const motionFile = 'assets/animated-sprites/humanoid-motion.bin';
+
+test('different appearances share one cold motion download and keep independent playback', async () => {
+  const adapter = new Token3DAdapter({ threeSceneManager: { three } });
   const loader = three.FileLoader.prototype.load;
-  const original = loader.getMockImplementation();
-  const names = [
-    'Standing Idle.fbx',
-    'Walking.fbx',
-    'running.fbx',
-    'Run Backward.fbx',
-    'Sprint.fbx',
-  ];
-  const started = [];
-  let release;
-  let idleStarted;
-  const gate = new Promise((resolve) => {
-    release = resolve;
-  });
-  const firstAnimation = new Promise((resolve) => {
-    idleStarted = resolve;
-  });
-  let idleRequests = 0;
-  loader.mockImplementation(function (url, onLoad, onProgress, onError) {
-    const name = decodeURIComponent(url).split(/[\\/]/).at(-1);
-    if (name === names[0] && ++idleRequests === 1)
-      return original.call(this, url, onLoad, onProgress, onError);
-    if (!names.includes(name)) return original.call(this, url, onLoad, onProgress, onError);
-    started.push(name);
-    if (name === names[0]) idleStarted();
-    void gate.then(() => original.call(this, url, onLoad, onProgress, onError));
-  });
-  const creating = createHumanoidFixture({
-    type: 'mannequin',
-    animationKeys: ['idle', 'walk', 'run', 'runBackward', 'sprint'],
-    warmupFrames: 0,
-  });
   try {
-    await firstAnimation;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(started).toEqual(expect.arrayContaining(names.slice(0, 4)));
-    expect(started).not.toContain('Sprint.fbx');
+    const knight = await adapter._loadModelTemplate('knight', TOKEN_3D_MODELS.knight);
+    loader.mockClear();
+    const load = (key, options) =>
+      adapter._resolveAnimationClip(HUMANOID_ANIMATIONS[key], null, options);
+    const options = { targetCacheKey: 'knight', targetRig: knight.rig, retarget: true };
+    const [reference, converted, second, climb] = await Promise.all([
+      load('walk', { targetCacheKey: 'mannequin' }),
+      load('walk', options),
+      load('walk', options),
+      load('climb', options),
+    ]);
+    expect(reference.duration).toBeCloseTo(converted.duration, 5);
+    expect(converted.tracks.length).not.toBe(reference.tracks.length);
+    expect(second.tracks[0].values).toEqual(converted.tracks[0].values);
+    expect(second.tracks[0].values.buffer).not.toBe(converted.tracks[0].values.buffer);
+    expect((await load('furnitureBunkClimbSource', options)).duration).toBe(climb.duration);
+    expect(loader.mock.calls.map(([url]) => url)).toEqual([motionFile]);
+    await load('actionWave', options);
+    expect(loader.mock.calls.map(([url]) => url)).toEqual([
+      motionFile,
+      HUMANOID_ANIMATIONS.actionWave.path,
+    ]);
   } finally {
-    release();
-    try {
-      const created = await creating;
-      fixtures.push(created);
-      expect(created.adapter.hasAnimation(created.token, 'sprint')).toBe(true);
-    } finally {
-      loader.mockImplementation(original);
-    }
+    adapter.disposeMovementRange();
   }
 });
 
-test('a failed eager animation reports the error and a later character load can retry', async () => {
-  const f = await fixture({ type: 'mannequin', animationKeys: ['idle'], warmupFrames: 0 });
-  const { adapter, gm } = f;
-  const token = {
-    id: 'retry-character',
-    type: 'mannequin',
-    gridX: 4,
-    gridY: 4,
-    facingAngle: 0,
-    world: { x: 4.5, y: 0, z: 4.5 },
-    movementSettings: { speed: 30, mode: 'walk', type: 'default' },
-  };
-  gm.placedTokens.push(token);
-  adapter._animationClipCache.clear();
-  adapter._animationSourceCache.clear();
-  const loader = three.FileLoader.prototype.load;
-  const original = loader.getMockImplementation();
-  const errors = jest.spyOn(GameErrors, 'rendering').mockImplementation(() => {});
-  const definition = TOKEN_3D_MODELS.mannequin;
-  const animations = definition.animations;
-  definition.animations = Object.fromEntries(
-    ['idle', 'walk', 'run', 'runBackward', 'sprint'].map((key) => [key, animations[key]])
-  );
-  let unavailable = true;
-  loader.mockImplementation(function (url, onLoad, onProgress, onError) {
-    if (unavailable && decodeURIComponent(url).endsWith('/Walking.fbx')) {
-      queueMicrotask(() => onError(new Error('Fixture animation unavailable')));
-      return;
-    }
-    return original.call(this, url, onLoad, onProgress, onError);
-  });
-  try {
-    expect(await adapter.onTokenAdded(token)).toBeNull();
-    expect(errors).toHaveBeenCalledWith(
-      expect.objectContaining({ message: expect.stringMatching(/Walking\.fbx/) }),
-      expect.objectContaining({ operation: 'create3DToken', tokenId: token.id })
+test.each(['missing', 'corrupt'])(
+  'a %s motion pack prevents placement and can be retried',
+  async (failure) => {
+    const f = await fixture({ type: 'mannequin', animationKeys: ['idle'], warmupFrames: 0 });
+    const { adapter, gm } = f;
+    const token = {
+      id: 'retry-character',
+      type: 'mannequin',
+      gridX: 4,
+      gridY: 4,
+      facingAngle: 0,
+      world: { x: 4.5, y: 0, z: 4.5 },
+      movementSettings: { speed: 30, mode: 'walk', type: 'default' },
+    };
+    gm.placedTokens.push(token);
+    adapter._animationClipCache.clear();
+    adapter._animationSourceCache.clear();
+    const loader = three.FileLoader.prototype.load;
+    const original = loader.getMockImplementation();
+    const errors = jest.spyOn(GameErrors, 'rendering').mockImplementation(() => {});
+    const definition = TOKEN_3D_MODELS.mannequin;
+    const animations = definition.animations;
+    definition.animations = Object.fromEntries(
+      ['idle', 'walk', 'run', 'runBackward', 'sprint'].map((key) => [key, animations[key]])
     );
-    expect(token.__threeMesh).toBeUndefined();
-    unavailable = false;
-    expect(await adapter.onTokenAdded(token)).toBeTruthy();
-    expect(adapter.hasAnimation(token, 'walk')).toBe(true);
-    expect(adapter.hasAnimation(token, 'run')).toBe(true);
-  } finally {
-    definition.animations = animations;
-    loader.mockImplementation(original);
-    errors.mockRestore();
-    adapter.onTokenRemoved(token);
+    let requests = 0;
+    loader.mockImplementation(function (url, onLoad, onProgress, onError) {
+      if (url === motionFile && ++requests === 1) {
+        if (failure === 'missing') return queueMicrotask(() => onError(new Error('Missing file')));
+        return original.call(
+          this,
+          url,
+          (buffer) => {
+            new Uint8Array(buffer)[100] ^= 1;
+            onLoad(buffer);
+          },
+          onProgress,
+          onError
+        );
+      }
+      return original.call(this, url, onLoad, onProgress, onError);
+    });
+    try {
+      expect(await adapter.onTokenAdded(token)).toBeNull();
+      expect(errors).toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringMatching(/humanoid motion pack/i) }),
+        expect.objectContaining({ operation: 'create3DToken', tokenId: token.id })
+      );
+      expect(token.__threeMesh).toBeUndefined();
+      expect(requests).toBe(1);
+      expect(await adapter.onTokenAdded(token)).toBeTruthy();
+      expect(requests).toBe(2);
+      expect(adapter.hasAnimation(token, 'walk')).toBe(true);
+      expect(adapter.hasAnimation(token, 'run')).toBe(true);
+    } finally {
+      definition.animations = animations;
+      loader.mockImplementation(original);
+      errors.mockRestore();
+      adapter.onTokenRemoved(token);
+    }
   }
-});
+);
 
 (process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE ? test : test.skip)(
   'revoking protected character access during preparation prevents placement',
@@ -244,7 +239,7 @@ test('the actual mannequin body is precisely selectable after model setup', asyn
     target.clone().addScaledVector(normal, 0.02),
     normal.clone().negate()
   );
-  expect(f.adapter.pickTokenByRay(ray, { precise: true })?.token.id).toBe(f.token.id);
+  expect(f.adapter.pickTokenByRay(ray)?.token.id).toBe(f.token.id);
 });
 
 test('unsupported and independent same-named rigs fail explicitly', () => {
@@ -317,9 +312,6 @@ describe.each(testedHumanoidTypes.map((id) => [id]))('%s actual-rig contract', (
       'fallToRoll',
     ])
       expect(f.adapter.hasAnimation(f.token, key)).toBe(true);
-    const collider = f.mesh.userData.__ttSelectionCollider;
-    expect(collider.geometry.parameters.radiusTop).toBeCloseTo(0.46);
-    expect(collider.geometry.parameters.radiusBottom).toBeCloseTo(0.46);
     if (type !== 'mannequin') {
       expect(
         f.skins.some((skin) => [].concat(skin.material).some((material) => material.map))

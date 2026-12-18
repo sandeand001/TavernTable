@@ -15,6 +15,8 @@ describe('Character sheet pop-out windows', () => {
   let scout;
   let frame;
   let popout;
+  let attackFrame;
+  let attackPopout;
   let openWindow;
   let sourceLink;
   let sourceStyle;
@@ -59,9 +61,22 @@ describe('Character sheet pop-out windows', () => {
       popout.closed = true;
     });
     jest.spyOn(popout, 'confirm').mockReturnValue(false);
+    attackFrame = document.createElement('iframe');
+    document.body.append(attackFrame);
+    attackPopout = attackFrame.contentWindow;
+    Object.defineProperty(attackPopout, 'closed', { value: false, writable: true });
+    jest.spyOn(attackPopout, 'focus').mockImplementation(() => {});
+    jest.spyOn(attackPopout, 'close').mockImplementation(() => {
+      attackPopout.closed = true;
+    });
     jest.spyOn(window, 'focus').mockImplementation(() => {});
     jest.spyOn(window, 'confirm').mockReturnValue(false);
-    openWindow = jest.spyOn(window, 'open').mockReturnValue(popout);
+    openWindow = jest
+      .spyOn(window, 'open')
+      .mockImplementation((_, __, features) =>
+        features.includes('width=465') ? attackPopout : popout
+      );
+    jest.spyOn(popout, 'open').mockImplementation((...args) => openWindow(...args));
     sourceLink = document.createElement('link');
     sourceLink.rel = 'stylesheet';
     sourceLink.href = 'character-sheet.css';
@@ -73,12 +88,16 @@ describe('Character sheet pop-out windows', () => {
   afterEach(() => {
     sheets.destroy();
     frame.remove();
+    attackFrame.remove();
     sourceLink.remove();
     sourceStyle.remove();
     window.innerWidth = originalViewport.width;
     window.innerHeight = originalViewport.height;
     jest.restoreAllMocks();
     document.body.replaceChildren();
+    document.documentElement.removeAttribute('data-menu-mode');
+    document.documentElement.style.removeProperty('--appearance-surface');
+    document.documentElement.style.removeProperty('--menu-bg');
   });
 
   test('the title-bar control moves the same live sheet and every tab into a styled browser window', async () => {
@@ -108,6 +127,7 @@ describe('Character sheet pop-out windows', () => {
     expect(popout.document.querySelector('link[rel="stylesheet"]').href).toBe(sourceLink.href);
     expect(popout.document.querySelector('style').textContent).toBe(sourceStyle.textContent);
     expect(popout.document.querySelector('script')).toBeNull();
+    expect(openWindow).toHaveBeenCalledTimes(1);
   });
 
   test('opening another character or requesting another pop-out reuses and focuses the existing window', async () => {
@@ -182,6 +202,193 @@ describe('Character sheet pop-out windows', () => {
     expect(gameManager.characterServices.combat.status(hero).actions).toBe(0);
     expect(sheets.root.querySelector('[data-history-entry]').textContent).toContain('Dash');
     expect(control('End turn')).not.toBeNull();
+  });
+
+  test('one target popout rolls an ordered subset, pauses for defense, and reuses the damage window', async () => {
+    await sheets.open(hero);
+    const combat = gameManager.characterServices.combat;
+    library.edit(hero.characterSheetId, { classId: 'fighter', level: 20 });
+    scout.characterSheetId = library.create('Scout');
+    library.edit(scout.characterSheetId, { classId: 'wizard', level: 1 });
+    const shield = library.add(scout.characterSheetId, 'spell:shield');
+    library.prepare(scout.characterSheetId, shield, true);
+    const other = {
+      id: 'other-target',
+      name: 'Other target',
+      world: { x: 1, y: 0, z: 2 },
+      characterSheetId: library.create('Other target'),
+    };
+    const targets = [scout, other];
+    gameManager.placedTokens.push(other);
+    const adapter = gameManager.token3DAdapter;
+    const aimedAt = ({ world }) => -Math.atan2(world.z - hero.world.z, world.x - hero.world.x);
+    Object.assign(adapter, {
+      _movementStates: new WeakMap(),
+      _manualAnimationStates: new WeakMap(),
+      _getGlobalFacingRight: () => true,
+      getTokenViewPosition: (token) => token.world,
+      getTokenViewFacing: (_, angle) => angle,
+      isWallAttached: () => false,
+    });
+    hero.__threeMesh = { userData: { __tt3DToken: true }, rotation: { y: 0 } };
+    hero.facingAngle = aimedAt(other);
+    adapter.updateTokenOrientation(hero, { record: false });
+    const root = document.createElement('section');
+    root.setAttribute('aria-label', 'Choose targets');
+    const targeting = {
+      root,
+      beginQuery: () => {},
+      availability: () => ({
+        allowed: true,
+        candidates: targets.map(({ id, name }) => ({ tokenId: id, name })),
+      }),
+      validate: (_, __, selection) => ({
+        ...selection,
+        manual: false,
+        targets: selection.targets.map((target) => ({
+          ...target,
+          name: targets.find(({ id }) => id === target.tokenId).name,
+        })),
+      }),
+      getAttackTarget: (id) => gameManager.placedTokens.find((token) => token.id === id),
+      hasTokenId: (id) => targets.some((token) => token.id === id),
+      choose: jest.fn(async (_, __, host) => {
+        host.append(root);
+        return {
+          attackSelections: [scout, other, scout].map((target) => ({
+            mode: 'melee',
+            targets: [{ tokenId: target.id, count: 1 }],
+          })),
+        };
+      }),
+      finish: () => {
+        root.remove();
+        adapter.previewCombatFacing(hero);
+      },
+      cancelFor: () => {},
+    };
+    combat.targeting = targeting;
+    gameManager.characterServices.targeting = targeting;
+    const openingHeadings = [];
+    const played = (adapter.playTokenAction = jest.fn(async () => {
+      openingHeadings.push(hero.__threeMesh.rotation.y);
+      return true;
+    }));
+    const facingsDuringRoll = [];
+    const dice = await import('../../../src/systems/dice/dice.js');
+    const rolled = jest.spyOn(dice, 'rollDiceExpression').mockImplementation(async () => {
+      const naturalD20 = [9, 11, 5, 9][facingsDuringRoll.length];
+      const total = naturalD20 + 3;
+      const text = `1d20+3 [${naturalD20}] = ${total}`;
+      facingsDuringRoll.push(hero.__threeMesh.rotation.y);
+      return {
+        cancelled: false,
+        text,
+        summary: { label: 'Attack', naturalD20, total, breakdown: text },
+      };
+    });
+    combat.startTurn(hero);
+    sheets.popOut();
+    const appearance = document.documentElement;
+    appearance.setAttribute('data-menu-mode', 'light');
+    appearance.style.setProperty('--appearance-surface', '#e9dfc9');
+    sheets.root.querySelector('[data-sheet-section="combat"]').click();
+    const attack = () => sheets.root.querySelector('[data-action-id="attack:unarmed"]');
+    attack().click();
+    await flush();
+    expect(targeting.choose.mock.calls[0][2]).toBe(attackPopout.document.body);
+    expect(targeting.choose.mock.calls[0][3]).toBe(4);
+    const attackAppearance = attackPopout.document.documentElement;
+    expect(attackAppearance.getAttribute('data-menu-mode')).toBe('light');
+    expect(attackAppearance.style.getPropertyValue('--appearance-surface')).toBe('#e9dfc9');
+    expect(rolled).toHaveBeenCalledTimes(1);
+    expect(played).not.toHaveBeenCalled();
+    expect(hero.__threeMesh.rotation.y).toBe(aimedAt(scout));
+    expect(control('End turn').disabled).toBe(true);
+    const react = combat
+      .availableActions(scout)
+      .find((action) => action.defenceFor?.decision === 'shield');
+    await combat.respondToDefence(scout, react.id);
+    await flush();
+    const remaining = attackPopout.document.querySelector('[data-combat-window="continue"]');
+    expect(remaining).not.toBeNull();
+    expect(remaining.disabled).toBe(false);
+    remaining.click();
+    await flush();
+    expect(targeting.choose).toHaveBeenCalledTimes(1);
+    expect(combat.status(hero).attacksRemaining).toBe(1);
+    expect(played).not.toHaveBeenCalled();
+    expect(control('End turn').disabled).toBe(false);
+    const rollRows = () => [
+      ...attackPopout.document.querySelectorAll('[aria-label="Attack rolls this turn"] li'),
+    ];
+    expect(
+      rollRows().map((row) => [...row.children].map((line) => line.textContent.trim()))
+    ).toEqual([
+      ['Unarmed strike vs Scout', '12', 'Miss'],
+      ['Unarmed strike vs Other target', '14', 'Hit'],
+      ['Unarmed strike vs Scout', '8', 'Miss'],
+    ]);
+    for (const [index, row] of rollRows().entries()) {
+      const [natural, final] = [
+        [9, 12],
+        [11, 14],
+        [5, 8],
+      ][index];
+      const total = row.querySelector(`[aria-label="Total ${final}"]`);
+      expect(total.tabIndex).toBe(0);
+      expect(total.title).toBe(`1d20+3 [${natural}] = ${final}`);
+      expect(total.getAttribute('aria-description')).toBe(total.title);
+    }
+    expect(attackPopout.document.querySelector('[role="status"]').textContent).toBe('');
+    expect(facingsDuringRoll).toEqual(Array(3).fill(aimedAt(scout)));
+    expect(hero.__threeMesh.rotation.y).toBe(aimedAt(scout));
+    window.focus.mockClear();
+    attackPopout.document.querySelector('[data-combat-window="finish"]').click();
+    for (let frame = 0; frame < 20 && played.mock.calls.length < 3; frame++) await flush();
+    expect(window.focus).toHaveBeenCalledTimes(1);
+    expect(openingHeadings[0]).toBe(aimedAt(scout));
+    expect(attackPopout.close).not.toHaveBeenCalled();
+    expect(rolled.mock.calls.map(([roll]) => roll.label)).toEqual([
+      expect.stringContaining('vs Scout'),
+      expect.stringContaining('vs Other target'),
+      expect.stringContaining('vs Scout'),
+    ]);
+    expect(played.mock.calls.map(([, , options]) => options.resolution)).toEqual([
+      { targetId: scout.id, result: 'miss' },
+      { targetId: other.id, result: 'hit' },
+      { targetId: scout.id, result: 'miss' },
+    ]);
+    expect(combat.attackDamage(hero)).toHaveLength(1);
+    expect(combat.status(hero)).toMatchObject({
+      actions: 0,
+      attacksRemaining: 1,
+      queuedAttacks: 0,
+      isTurn: true,
+    });
+    expect(
+      attackPopout.document.querySelector('[aria-label="Damage for confirmed hits"]')
+    ).not.toBeNull();
+    targeting.choose.mockResolvedValueOnce({
+      mode: 'melee',
+      manual: false,
+      targets: [{ tokenId: other.id, count: 1, name: other.name }],
+    });
+    attack().click();
+    await flush();
+    expect(rollRows()).toHaveLength(4);
+    expect(rollRows().at(-1).textContent).toMatch(/vs Other target/);
+    expect(facingsDuringRoll.at(-1)).toBe(aimedAt(other));
+    appearance.setAttribute('data-menu-mode', 'dark');
+    appearance.style.removeProperty('--appearance-surface');
+    appearance.style.setProperty('--menu-bg', '#28241b');
+    await flush();
+    expect(attackAppearance.getAttribute('data-menu-mode')).toBe('dark');
+    expect(attackAppearance.style.getPropertyValue('--appearance-surface')).toBe('');
+    expect(attackAppearance.style.getPropertyValue('--menu-bg')).toBe('#28241b');
+    expect(sheets.root.querySelector('[data-sheet-action="recent-roll"]')).toBeNull();
+    sheets.dock({ focus: false });
+    expect(attackPopout.close).toHaveBeenCalledTimes(1);
   });
 
   test('an in-flight shared dice roll completes in the pop-out and survives docking without a second roll', async () => {
