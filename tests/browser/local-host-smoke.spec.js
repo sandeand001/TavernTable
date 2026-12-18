@@ -3449,12 +3449,11 @@ test('a player sees authorized mixed-biome sight that follows doors and conditio
     const target = targeting.getByRole('button', { name: 'Visible inhabitant' });
     const markerPoint = await player.evaluate((id) => {
       const manager = window.gameManager.threeSceneManager;
-      const marker = manager.scene
-        .getObjectByName('AuthorizedLogicalSight')
-        .children.find((child) => child.userData.logicalTargetId === id);
+      const marker = manager.scene.getObjectByName(`Token3D:${id}`);
       manager.scene.updateMatrixWorld(true);
       manager.camera.updateMatrixWorld(true);
       const point = new manager.three.Vector3().setFromMatrixPosition(marker.matrixWorld);
+      point.y += window.gameManager.spatial.tileWorldSize * 0.5;
       point.project(manager.camera);
       const rect = manager.canvas.getBoundingClientRect();
       return {

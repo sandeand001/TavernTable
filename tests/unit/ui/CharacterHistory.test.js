@@ -132,6 +132,7 @@ test('failed and cancelled history follow-ups keep their roll buttons available 
   const sword = library.add(token.characterSheetId, 'item:longsword');
   library.equip(token.characterSheetId, sword, true);
   const session = sheets.gameManager.characterServices.combat;
+  session.setWeaponDrawn(token, true);
   const used = session.useAction(token, `attack:${sword}`);
   const followup = () =>
     history().querySelector(`[data-sequence="${used.sequence}"][data-part="0"]`);
@@ -241,6 +242,7 @@ test('older follow-up rolls stay usable in All history after newer uses and End 
   library.equip(token.characterSheetId, sword, true);
   const signal = library.actions.upsert(token.characterSheetId, { name: 'Signal', cost: 'free' });
   const session = sheets.gameManager.characterServices.combat;
+  session.setWeaponDrawn(token, true);
   const use = session.useAction(token, `attack:${sword}`);
   for (let index = 0; index < 12; index++) session.useAction(token, `custom:${signal}`);
   session.endCombat();

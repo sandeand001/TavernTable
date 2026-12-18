@@ -242,9 +242,10 @@ button.turn-tracker-chip:hover {
 .turn-tracker-actions button {
   box-sizing: border-box;
   min-height: 24px;
-  padding: 2px 9px;
+  padding: var(--menu-control-padding);
   color: var(--menu-control-color);
   font: inherit;
+  font-size: var(--menu-control-font-size);
   font-weight: 600;
   white-space: nowrap;
   background: var(--menu-control-background);

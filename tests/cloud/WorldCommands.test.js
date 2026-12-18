@@ -3162,6 +3162,7 @@ for (const ruleset of ['2014', '2024']) {
       assert.deepEqual(await f.owner.client.readCharacters(f.campaign.id), before);
       const freeplay = JSON.parse(before.scene);
       freeplay.combat = { ...freeplay.combat, active: false, activeTokenId: null, states: [] };
+      delete freeplay.combat.weaponCarry;
       await f.owner.client.commitScene(f.campaign.id, {
         ruleset,
         revision: before.sceneRevision,

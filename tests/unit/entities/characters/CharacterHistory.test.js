@@ -73,6 +73,7 @@ test('Undo marks the use without removing its roll history or treating a free ro
 
 test('committed blade variants survive save/reopen and continue without an immediate repeat', () => {
   const weapon = library.add(hero.characterSheetId, 'item:longsword', { equip: true });
+  session.setWeaponDrawn(hero, true);
   const before = library.get(hero.characterSheetId);
   const first = session.useAction(hero, `attack:${weapon}`);
   const second = session.useAction(hero, `attack:${weapon}`);
