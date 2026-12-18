@@ -400,6 +400,14 @@ test('focusing and selecting creatures consistently open their canonical maps', 
   expect(selector.value).toBe('token-1');
 });
 
+test('the focus list names a creature without a map suffix when it has no map', () => {
+  delete gm.placedTokens[0].mapId;
+  controls.render();
+  const labels = [...controls.focus.options].map((option) => option.textContent);
+  expect(labels.join('|')).not.toContain('undefined');
+  expect(labels).toContain('Inside Scout - Interior');
+});
+
 test.each(['token-1', 'token-2'])(
   'DM view detaches %s while preserving its map, camera and creature state',
   async (tokenId) => {

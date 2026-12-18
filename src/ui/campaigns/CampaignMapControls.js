@@ -184,10 +184,12 @@ export default class CampaignMapControls {
     );
     options(this.focus, [
       ['', 'No focus - browse map'],
-      ...gm.placedTokens.map((token) => [
-        token.id,
-        `${getTokenDisplayName(token)} - ${names.get(token.mapId) || token.mapId}`,
-      ]),
+      ...gm.placedTokens.map((token) => {
+        // Single-map boards have no map IDs, so the creature name stands alone there.
+        const map = names.get(token.mapId) || token.mapId;
+        const name = getTokenDisplayName(token);
+        return [token.id, map ? `${name} - ${map}` : name];
+      }),
     ]);
     this.map.value = gm.campaignMapId;
     const focusId = gm.campaignView?.focusTokenId || null;
