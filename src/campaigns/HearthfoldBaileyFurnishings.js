@@ -7,7 +7,7 @@ import {
 } from '../config/assets/HearthfoldAssets.js';
 import { BAILEY_INSIDE } from '../config/assets/HearthfoldBaileyAssets.js';
 import { hearthfoldAuthoredPlacement } from '../terrain/generation/HearthfoldPlacements.js';
-import { castlePoint } from './HearthfoldCastleAssembly.js';
+import { castlePoint, scaleCastlePlacement } from './HearthfoldCastleAssembly.js';
 import { dressWatchRoom } from './HearthfoldAlderFurnishings.js';
 
 const east = Math.PI / 2,
@@ -43,9 +43,6 @@ const rug = 'cottage-woven-rug';
 const runner = 'castles-cas-carpet-royal-runner-01-38637d82';
 const standard = 'services-armor-stand-dressed-01';
 const shift = (m) => m / BAILEY_INSIDE;
-function scaleToFit(part, factor) {
-  for (const axis of ['x', 'y', 'z']) part.persistedScale[axis] *= factor;
-}
 
 // Sheet coordinates locate each group. Offsets within a group, mounting heights
 // and surface heights stay in original model metres, never enlarged with the room.
@@ -90,7 +87,7 @@ function hall(place) {
   const length = (daisFoot - threshold) / 3;
   for (let i = 0; i < 3; i++) {
     const piece = add(runner, -2, shift(threshold + (i + 0.5) * length), 0, 0.004, true);
-    scaleToFit(piece, length / 6.18);
+    scaleCastlePlacement(piece, length / 6.18);
   }
   add('castles-cas-dais-throne-01-d4a3b8f0', -2, 18.4, south);
   add('castles-cas-throne-royal-01-d2339931', -2, 18.53, south, 0.452, true);
@@ -544,23 +541,44 @@ function lights(rooms) {
   }
 }
 
-function dressCasements(rooms, openings) {
+export function dressCasements(rooms, openings, exterior) {
   const glass = HEARTHFOLD_WINDOW_GLAZING;
-  for (const { window, lancet, room, x, z, y, dx, dz, width, height, sill } of openings) {
+  for (const {
+    window,
+    lancet,
+    fittedGlass,
+    room,
+    x,
+    z,
+    y,
+    dx,
+    dz,
+    width,
+    height,
+    sill,
+    drum,
+  } of openings) {
     if (!window) continue;
     const { state, transform } = rooms.get(room);
     const [a, b] = transform([x, z]);
     const scale = lancet
       ? 1
       : Math.max(height / (glass.maxY - glass.minY), width / (glass.maxX - glass.minX));
-    const base = lancet
-      ? y + sill + height - 2 * Math.max(...HEARTHFOLD_CHAPEL_WINDOW_ARCH.map(([, h]) => h))
-      : y + sill + height / 2 - (scale * (glass.minY + glass.maxY)) / 2;
-    const p = castlePoint(state, [a - dx * 0.16, b - dz * 0.16], base);
-    const key = lancet ? HEARTHFOLD_CHAPEL_KIT.interiorWindow : HEARTHFOLD_INTERIOR_WINDOW;
-    const sash = hearthfoldAuthoredPlacement(state.map, key, p, Math.atan2(-dx, -dz), 'path');
-    scaleToFit(sash, scale);
-    state.map.terrain.placeables.push(sash);
+    const base = fittedGlass
+      ? y + sill
+      : lancet
+        ? y + sill + height - 2 * Math.max(...HEARTHFOLD_CHAPEL_WINDOW_ARCH.map(([, h]) => h))
+        : y + sill + height / 2 - (scale * (glass.minY + glass.maxY)) / 2;
+    const key =
+      fittedGlass ?? (lancet ? HEARTHFOLD_CHAPEL_KIT.interiorWindow : HEARTHFOLD_INTERIOR_WINDOW);
+    const mount = (face, u, v, depth, angle) => {
+      const p = castlePoint(face, [u + dx * depth, v + dz * depth], base);
+      const sash = hearthfoldAuthoredPlacement(face.map, key, p, angle, 'path');
+      scaleCastlePlacement(sash, scale);
+      face.map.terrain.placeables.push(sash);
+    };
+    mount(state, a, b, -0.16, Math.atan2(-dx, -dz));
+    if (exterior) mount(exterior, x, z, drum ? 0.135 : 0.065, Math.atan2(dx, dz));
   }
 }
 

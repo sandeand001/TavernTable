@@ -36,6 +36,7 @@ import {
   castleSolidPrefix,
   isBaileyStairRoom,
   isCastleExterior,
+  validSpireEntrance,
 } from '../config/assets/HearthfoldCastleMaps.js';
 import { HEARTHFOLD_HALL_DOOR_PROFILE } from './HearthfoldHallDoor.js';
 
@@ -609,7 +610,10 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         (passage.doorProfile !== HEARTHFOLD_HALL_DOOR_PROFILE ||
           passage.version !== 2 ||
           passage.kind !== 'door' ||
-          !/:(alder|bailey):hall$/.test(passage.ends[1].mapId) ||
+          !(
+            /:(alder|bailey):hall$/.test(passage.ends[1].mapId) ||
+            validSpireEntrance(passage.ends[0], passage.ends[1], true)
+          ) ||
           !passage.ends.every(({ apertureId }) => apertureId))) ||
       (vertical &&
         byId.get(passage.ends[0].mapId).originFeet.y ===
@@ -620,17 +624,20 @@ export function validateLogicalPassages(passages, maps, connections = []) {
       const [outside, room] = passage.ends;
       const landing = isBaileyStairRoom(outside.mapId) && byId.get(outside.mapId).castleRoom;
       const bailey = outside.mapId.endsWith(':bailey-exterior') || landing;
+      const spire = outside.mapId.endsWith(':spire-exterior') || room.mapId.includes(':spire:');
       if (
         (!isCastleExterior(outside.mapId) && !landing) ||
         !byId.get(room.mapId).castleRoom ||
         (bailey && !room.mapId.includes(':bailey:')) ||
         (landing && passage.doorProfile !== undefined) ||
-        !(
-          (outside.side === 'south' && room.side === 'north') ||
-          (outside.side === 'west' && room.side === 'east') ||
-          (bailey && outside.side === 'east' && room.side === 'west') ||
-          (landing && outside.side === 'north' && room.side === 'south')
-        ) ||
+        (spire
+          ? !validSpireEntrance(outside, room, passage.doorProfile === HEARTHFOLD_HALL_DOOR_PROFILE)
+          : !(
+              (outside.side === 'south' && room.side === 'north') ||
+              (outside.side === 'west' && room.side === 'east') ||
+              (bailey && outside.side === 'east' && room.side === 'west') ||
+              (landing && outside.side === 'north' && room.side === 'south')
+            )) ||
         !identifier(outside.apertureId) ||
         !outside.apertureId.startsWith(
           landing ? `${outside.mapId}:threshold:` : castleSolidPrefix(outside.mapId)

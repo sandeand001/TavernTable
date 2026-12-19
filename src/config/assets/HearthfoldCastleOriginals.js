@@ -331,6 +331,13 @@ export const HEARTHFOLD_CASTLE_ORIGINALS = Object.freeze(
       kind: 'furniture',
     },
     {
+      id: 'hearthfold-castles-dun-stairs-straight-01-491ff3fe',
+      source: 'HF_Dun_Stairs_Straight_01',
+      sourcePack: 'hearthfold-dungeon',
+      path: 'assets/protected/hearthfold-castles-dun-stairs-straight-01-491ff3fe.ttasset',
+      kind: 'construction-piece',
+    },
+    {
       id: 'hearthfold-castles-dun-trapdoor-iron-01-599201c4',
       source: 'HF_Dun_Trapdoor_Iron_01',
       sourcePack: 'hearthfold-dungeon',
@@ -426,6 +433,13 @@ export const HEARTHFOLD_CASTLE_ORIGINALS = Object.freeze(
       source: 'HF_Int_Table_Round_Parlour_01',
       sourcePack: 'hearthfold-interiors',
       path: 'assets/protected/hearthfold-castles-int-table-round-parlour-01-03c7eb11.ttasset',
+      kind: 'furniture',
+    },
+    {
+      id: 'hearthfold-castles-int-wall-oven-bread-2m-01-82d7fa9f',
+      source: 'HF_Int_Wall_Oven_Bread_2m_01',
+      sourcePack: 'hearthfold-interiors',
+      path: 'assets/protected/hearthfold-castles-int-wall-oven-bread-2m-01-82d7fa9f.ttasset',
       kind: 'furniture',
     },
     {

@@ -5356,6 +5356,26 @@
       "bytes": 562356,
       "sourceSha256": "a5efb9c33c8c0ce1ad284f3cf9bdea0febfe0a3ea2ce4a7f55f7a859367e7afd",
       "sha256": "890a355fa1e534c3301d3adee84d2ba963878791799a4f3ddbd69614c872c37f"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-stairs-straight-01-491ff3fe",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Stairs_Straight_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-stairs-straight-01-491ff3fe.ttasset",
+      "bytes": 724316,
+      "sourceSha256": "491ff3fe9403d3acc3d03f5c8da18f5b1e05633c39ecc8bb51039fce1f305da1",
+      "sha256": "5a8c2c1df641f87a9905406eb9550bd6be5406a1370eac1dcc58f20ad988b234"
+    },
+    {
+      "assetId": "hearthfold-castles-int-wall-oven-bread-2m-01-82d7fa9f",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Wall_Oven_Bread_2m_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-int-wall-oven-bread-2m-01-82d7fa9f.ttasset",
+      "bytes": 725764,
+      "sourceSha256": "82d7fa9f760123dcf88e6936b6433c6e67cb6c10707ebd92b9bdaef9b5413ced",
+      "sha256": "b1d567da422a3743949ba4b7df3232c547b1feace2037f0638721c88a97819f8"
     }
   ]
 }
