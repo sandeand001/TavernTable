@@ -1,0 +1,163 @@
+{
+  "version": 1,
+  "id": "hearthfold-characters",
+  "name": "Hearthfold Characters Pack v1.0",
+  "creator": "Bluefrost Lowpoly",
+  "sourceURL": "https://bluefrost-lowpoly.itch.io/",
+  "license": "Hearthfold Characters Pack Asset License; in-game use and modification permitted, no standalone redistribution or AI training.",
+  "noticeFiles": ["assets/FRONTEND-NOTICES.txt"],
+  "archive": "Hearthfold_Characters_Pack_v1.0.zip",
+  "archiveSha256": "b673af647c7e39993df0911bb570c6e10d491ef715b69bb0a12cb0f3d6591402",
+  "status": "local-animated-creature-pilot",
+  "thirdParty": "The ghoul, mummy and zombie use Mesh2Motion skeletons and clips (CC0 1.0); their models and textures remain subject to the Hearthfold license.",
+  "productionApproved": false,
+  "keyId": "hearthfold-v1",
+  "assets": [
+    "hearthfold-wolf",
+    "hearthfold-bat",
+    "hearthfold-mimic",
+    "hearthfold-dragon",
+    "hearthfold-bear",
+    "hearthfold-boar",
+    "hearthfold-chicken",
+    "hearthfold-cow",
+    "hearthfold-dog",
+    "hearthfold-horse",
+    "hearthfold-pig",
+    "hearthfold-sheep",
+    "hearthfold-spider-queen",
+    "hearthfold-ghoul",
+    "hearthfold-mummy",
+    "hearthfold-zombie",
+    "hearthfold-giant-rat",
+    "hearthfold-giant-snake",
+    "hearthfold-giant-spider",
+    "hearthfold-slime"
+  ],
+  "files": [
+    {
+      "assetId": "hearthfold-wolf",
+      "source": "HF_Ani_Wolf_01_Anim.glb",
+      "sourceSha256": "e7cf7a333db57f5f615b511fa2e1affefcb5626e44a39c1703dce86645743c18",
+      "encryptedSha256": "c1b4e67fca6339318d5c906f9c6a443af708cc41fd4d957e58b3f8476fb48279"
+    },
+    {
+      "assetId": "hearthfold-bat",
+      "source": "HF_Enm_Bat_01_Anim.glb",
+      "sourceSha256": "e373bf6d7235be51d6818b572344b4c69aedc8489b2c3330dc68d123bec53a00",
+      "encryptedSha256": "4144062adea07bdf2c63110a067a08901c258b2df7ca87707364a3baa7c96d36"
+    },
+    {
+      "assetId": "hearthfold-mimic",
+      "source": "HF_Enm_MimicChest_01_Anim.glb",
+      "sourceSha256": "d169d54805caa9add1599f68fe395e6aa2d692f38017473c47c540cfb8984a3d",
+      "encryptedSha256": "d36736656a8a3d26c12479487254e3afe1946b0b10ae6deb2ebf2d514490e93d"
+    },
+    {
+      "assetId": "hearthfold-dragon",
+      "source": "HF_Bos_Dragon_01_Anim.glb",
+      "sourceSha256": "b23d1025c313b29d8f5e1b107bd1ea8a20815948479ed9d38c626470bebf778e",
+      "variant": "HF_Bos_Dragon_01_FlightEdited.glb",
+      "variantSha256": "b5c49accf0b78b6395229faa7f17aa37a6f5de6a22ab2ce58402e326c0ed0a55",
+      "encryptedSha256": "116542c35c44bf869417252b4ff3461c637815b2bee842c6d069b32cffee8a9d"
+    },
+    {
+      "assetId": "hearthfold-bear",
+      "source": "HF_Ani_Bear_01_Anim.glb",
+      "sourceSha256": "687faaea345697eb63e6735b72af23f2692b82052896423eaa0d44a0a0e41fe2",
+      "encryptedSha256": "de4e93ed9892e1da282f597bdf5cfffe03402fef69ec0601caa00a832371dc79"
+    },
+    {
+      "assetId": "hearthfold-boar",
+      "source": "HF_Ani_Boar_01_Anim.glb",
+      "sourceSha256": "048327a5151f0ffd6f47b9144591dcc0ae368477f5b9063c658847226fbf0fd9",
+      "encryptedSha256": "7a7b32ad079788eb5aad36c78032d6087a12712faf0a2f2f4724d0683469926d"
+    },
+    {
+      "assetId": "hearthfold-chicken",
+      "source": "HF_Ani_Chicken_01_Anim.glb",
+      "sourceSha256": "c8c40f398416ea5dea8442076354e9a57fab6b1723146c2398b09f0dec3885d0",
+      "encryptedSha256": "69cf3a60a48c4823784f8163fb30066a567fae16e32633ca49c1247ba36bcd4f"
+    },
+    {
+      "assetId": "hearthfold-cow",
+      "source": "HF_Ani_Cow_01_Anim.glb",
+      "sourceSha256": "e14ba668c9608cac84fe9a04f1ad5654a4c5b24b772c7f41cdca1f1e36180bf1",
+      "encryptedSha256": "b232baa06250fb9a8793d0bf1014e33f63a9a5d705260e342d9fea423ce15180"
+    },
+    {
+      "assetId": "hearthfold-dog",
+      "source": "HF_Ani_Dog_01_Anim.glb",
+      "sourceSha256": "930e032a0d0cf6f1c8298794e8899a514e9b7fafc314b76cb787e4f3b495d59c",
+      "encryptedSha256": "a112a22783a033c1a197b00000049684854cbd42df974448ebb17ab568a1f197"
+    },
+    {
+      "assetId": "hearthfold-horse",
+      "source": "HF_Ani_Horse_01_Anim.glb",
+      "sourceSha256": "a690d5cdfd8c1feda03688d59d3440ae73ec7c485ffdc169264650023ed9d253",
+      "encryptedSha256": "e3663e8bb3fd4d888e17082ffd4075f163625675532e25fd015635178ca2f2bc"
+    },
+    {
+      "assetId": "hearthfold-pig",
+      "source": "HF_Ani_Pig_01_Anim.glb",
+      "sourceSha256": "fb2eadfd7fd884fb6078ec504a0e8c071420fe5514e4dc63fbc6406ff7dd022e",
+      "encryptedSha256": "47f171a655da5b12f63b3faaa52f21d3610c14568faf877b6516dff5346e03f5"
+    },
+    {
+      "assetId": "hearthfold-sheep",
+      "source": "HF_Ani_Sheep_01_Anim.glb",
+      "sourceSha256": "54cf4bb5bd8d4073fbf1753c6130d7337ebe942df2c296e46795e9f7fb7db3ae",
+      "encryptedSha256": "b9765fe8f1ddad4a13baaafd16851acddf89716dce8acf18f1f22beb74deb72e"
+    },
+    {
+      "assetId": "hearthfold-spider-queen",
+      "source": "HF_Bos_SpiderQueen_01_Anim.glb",
+      "sourceSha256": "5ba995bade90fc19896b60a6ae7227282919d40e2963eb1c886d6bddf73dc212",
+      "encryptedSha256": "81583234e0bd453a572af006a2622aebccd56b6a52799d620a81d8bfc8a9a339"
+    },
+    {
+      "assetId": "hearthfold-ghoul",
+      "source": "HF_Chr_Ghoul_01_Anim.glb",
+      "sourceSha256": "e6262dbe8a5985913af6da56adfeb94da7ec1b58322a9be4ffc10c1eac886319",
+      "encryptedSha256": "76957ef1c253f51f452f3e2e6a47718eaad3398d3cd43f9998d62796e1b45fca"
+    },
+    {
+      "assetId": "hearthfold-mummy",
+      "source": "HF_Chr_Mummy_01_Anim.glb",
+      "sourceSha256": "f33d8cde1c3cfcfd83b96f3b5f81f15d8f38823f5b5ea2508ebfbd37a63c7c93",
+      "encryptedSha256": "d59403aa2e0f2317f53545a351418fdc821ef54bf442e141e385ececd9507991"
+    },
+    {
+      "assetId": "hearthfold-zombie",
+      "source": "HF_Chr_Zombie_01_Anim.glb",
+      "sourceSha256": "c7e59a72ef120f256d99a023bf0e955dde6d6e46239b7e66dbefac702b30d3c1",
+      "encryptedSha256": "b519b9297a89edb4e3ae176fb4bc01fac3005be54fe61e51dc575f115fb1c455"
+    },
+    {
+      "assetId": "hearthfold-giant-rat",
+      "source": "HF_Enm_GiantRat_01_Anim.glb",
+      "sourceSha256": "20407a2dfb221437549ae85e243e7395890512ed1bb7b88c0302afa43e30cb89",
+      "encryptedSha256": "01530b2150581816265dbdf7428a79bc127ecb79954558330d52d47e2cd1d09b"
+    },
+    {
+      "assetId": "hearthfold-giant-snake",
+      "source": "HF_Enm_GiantSnake_01_Anim.glb",
+      "sourceSha256": "badff0e30854342b9d5fa4b09d7af5fb4c5881f74ad2933ba32ccde13cf66480",
+      "variant": "HF_Enm_GiantSnake_01_GreenBack_Slither.glb",
+      "variantSha256": "909c377b92f2469e871cc11e10054957061253617904988d8de9864d080b2cc8",
+      "encryptedSha256": "5f1cb2ebeba6d1c4dc78c14778029d8760a904255a1971972e1ff47318d8a29e"
+    },
+    {
+      "assetId": "hearthfold-giant-spider",
+      "source": "HF_Enm_GiantSpider_01_Anim.glb",
+      "sourceSha256": "55afa03baae68c2305a5b73ee9a6d6a23858fd76665c07c32e3b0cd32974ef33",
+      "encryptedSha256": "960120f5fba48165d84a9cfd04775aa889191d011f0badcb621d04f07ca125cd"
+    },
+    {
+      "assetId": "hearthfold-slime",
+      "source": "HF_Enm_Slime_01_Anim.glb",
+      "sourceSha256": "59bebb04ad9e97a1b49f09cd0152f1d6f2f35f370f5624c02eb4ee067dd98748",
+      "encryptedSha256": "05a8fad31f80e8a2cbfa2f6e22b047c51684d0fcd59a512b9ed2998277402980"
+    }
+  ]
+}

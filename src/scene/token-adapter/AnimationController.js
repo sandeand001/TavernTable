@@ -43,6 +43,7 @@ import { preparePlantedStance } from './PlantedAttackStep.js';
 import { usesCarriedWeaponVisual } from './WeaponCarryMotion.js';
 import { prepareMagicMissiles } from './MagicMissiles.js';
 import { prepareSpellPlayback } from './SpellImpactPlayback.js';
+import { nativeCreatureClip } from './NativeCreatureClip.js';
 
 const EAGER_ANIMATION_BATCH_SIZE = 4;
 const GROUND_LOCOMOTION_KEYS = new Set([
@@ -118,7 +119,10 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
   for (let index = 0; index < eager.length; index += EAGER_ANIMATION_BATCH_SIZE) {
     const batch = await Promise.all(
       eager.slice(index, index + EAGER_ANIMATION_BATCH_SIZE).map(async ([key, descriptor]) => {
-        const clip = await this._resolveAnimationClip(descriptor, null, clipOptions);
+        const clip =
+          config.rig === 'native-creature'
+            ? nativeCreatureClip(templateBundle.animations, descriptor)
+            : await this._resolveAnimationClip(descriptor, null, clipOptions);
         if (!clip) throw new Error(`Configured character animation is unavailable: ${key}`);
         return [key, clip];
       })
@@ -153,6 +157,7 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
     landingContactTimes[key] = contactTime;
   }
   const animationData = {
+    nativeCreature: config.rig === 'native-creature',
     mixer,
     actions,
     clips,
@@ -690,6 +695,8 @@ async function _ensureTokenAnimation(tokenEntry, descriptor, { beforeApply } = {
   const data = this._tokenAnimationData.get(tokenEntry);
   if (!data) throw new Error('Creature animations are not ready yet');
   if (data.actions[descriptor.key]) return;
+  if (data.nativeCreature)
+    throw new Error(`This creature has no native ${descriptor.key} animation`);
   let clip = await this._resolveAnimationClip(descriptor, null, data.clipOptions);
   const three = await this._getThree();
   if (this._tokenAnimationData.get(tokenEntry) !== data || !tokenEntry.__threeMesh)

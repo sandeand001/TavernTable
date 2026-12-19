@@ -18,8 +18,7 @@
  */
 
 import { GRID_CONFIG } from '../config/GameConstants.js';
-import { TOKEN_COMMANDS, getTokenCommand } from '../config/TokenCommandConfig.js';
-import { RADIAL_EMOTES } from '../config/HumanoidActionCatalog.js';
+import { TOKEN_COMMANDS, getTokenCommand, tokenCommandsFor } from '../config/TokenCommandConfig.js';
 import { getTokenConditions } from '../entities/creatures/TokenMovement.js';
 import { persistPlayerDiceColor, readPlayerDiceColor } from '../config/PlayerDiceCatalog.js';
 
@@ -177,11 +176,13 @@ function canOpenRadialMenu(gm, token) {
 
 function radialAvailability(gm, token) {
   const adapter = gm?.token3DAdapter;
+  const emotes =
+    tokenCommandsFor(token.type).find((action) => action.id === 'emotes')?.subActions ?? [];
   const availability = gm?.playerInput
     ? gm.playerInput.radialAvailability(token)
     : typeof adapter?.getManualActionAvailability === 'function'
       ? Object.fromEntries(
-          RADIAL_EMOTES.map(({ id }) => [id, adapter.getManualActionAvailability(token, id)])
+          emotes.map(({ id }) => [id, adapter.getManualActionAvailability(token, id)])
         )
       : {};
   if (!gm?.playerInput && typeof adapter?.getFlightCommandAvailability === 'function') {
@@ -229,6 +230,7 @@ function refreshOpenRadial(gm) {
   else
     radialMenuInstance.setActionAvailability(radialAvailability(gm, token), {
       preserveSubmenu: true,
+      actions: tokenCommandsFor(token.type),
     });
 }
 
@@ -239,7 +241,9 @@ function showRadialMenu(detail = {}) {
     return;
   }
   const radial = getRadialMenuInstance();
-  radial.setActionAvailability(radialAvailability(gm, detail.token));
+  radial.setActionAvailability(radialAvailability(gm, detail.token), {
+    actions: tokenCommandsFor(detail.token.type),
+  });
   radial.show({
     ...detail,
     getFlightStatus: () => gm.token3DAdapter?.getFlightStatus?.(detail.token) || null,
@@ -1160,6 +1164,8 @@ async function startCampaignApplication() {
       });
     } else {
       identity = await ensureSession();
+      manager.modelAssetCache.creaturePilot =
+        identity.creaturePilot === true && identity.localProtectedAssets === true;
       if (!['dm', 'player'].includes(identity.role))
         throw new Error('The host returned an unsupported session role');
     }

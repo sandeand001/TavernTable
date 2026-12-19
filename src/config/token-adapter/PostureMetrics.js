@@ -2,8 +2,6 @@
 export const POSTURE_POSES = {
   version: 1,
   inputs: {
-    'assets/animated-sprites/Crawl Backwards In Prone.fbx':
-      'be20c0675fc141480da0e13f748db73db1b8d22631482e8a2743b9e5332ea024',
     'assets/animated-sprites/Erika Archer.fbx':
       'a41db0101a574434a5438799a554cc3dfdb10d3d82d99d2f1327997a89178aff',
     'assets/animated-sprites/Knight T-Pose.fbx':
@@ -12,16 +10,14 @@ export const POSTURE_POSES = {
       'f8c5b872648d3e73e8d65246e4f1163c07238d1327d56d985e7424cf13a95f92',
     'assets/animated-sprites/Paladin J Nordstrom.fbx':
       '5a12fdeac663e2498298f3e65c0870e5a6a91192aa1b81e951a648e371327e75',
-    'assets/animated-sprites/Prone Forward.fbx':
-      '529a269edcbaaf7c95396fe2321671ddc2f2c63fde4d888bfe18965b7d05d564',
-    'assets/animated-sprites/Sleeping Idle.fbx':
-      '1b358e83d36f8d1081cc52964461dd3ce2ee4ec96ae0b7d00a6fe84a8f1bcf40',
     'assets/animated-sprites/Standing Idle.fbx':
       '0ba3491905b04b1bab34917f85bbc1a2c1fde41d64f0fbbeeb31473b227c29fe',
     'assets/animated-sprites/UAL1-Locomotion.glb':
       'fbacb1a676e57a0469ab82b944862c2baaed47235cce17e5b78f6c4e33929488',
     'assets/animated-sprites/Yaku J Ignite.fbx':
       'b876f19b25deb34bc50c54c20423a2098884ef7797a3940b69fdfad6f3c0163d',
+    'assets/animated-sprites/humanoid-motion.bin':
+      '321d1b82219e1e4bdf6e712ced59d1fedab8825640152e246cd0d0a0d2695d47',
     'assets/protected/quaternius-elf-female.ttasset':
       '9a8172e94a070e5543f78945a0af7414359553c2a13aff7bf05287f93b689d1e',
     'assets/protected/quaternius-elf-male.ttasset':
@@ -35,25 +31,29 @@ export const POSTURE_POSES = {
     'assets/protected/quaternius-puglin.ttasset':
       'b805bb008f1791a96673f3876b05019a8b5bceab66b56f26814ac01845be779f',
     'src/config/CharacterCatalog.js':
-      '6f1256740c3ccbb903c151fd8e140a26b1fbbcac0e5a4852cce05036c3e5fa1e',
+      '5a4e01e3cb70e648fbab2a750b771a9fc000d8c605cf3485770e9a7edfcbfa50',
     'src/config/HumanoidActionCatalog.js':
-      'deea4d7093112e50ffbfeed6fe4723e96e5aa3334bc043795f0411c15f4fe63f',
+      'e7e34019510c9e9b1e741455c3faeaf6bc2d77d3ad433d3653232815de4ab9e8',
+    'src/config/token-adapter/HumanoidMotionDigest.js':
+      'febad3cb9693131c3edef460eba22753b577994ccc4c63735206c0389f3b8010',
     'src/config/token-adapter/MannequinConfig.js':
-      '58d3f34bcbcaec6fc6c823a99df2721e0a9f7dc20263e302f857174dce33956f',
+      '32e48e770a7fa010ca54b11b8aadf2a07e9e0996eebbc19e578aacc1212f06e8',
     'src/scene/token-adapter/AnimationController.js':
-      'cfbd120599fd9d26ac71724dc1497d67ee04056424ef9a98f5824395b1d9f1e8',
+      '436575da2c7fd51c7e6c37745bdacce312d7dd7f8b6045e7fbd8215ef1fe2919',
+    'src/scene/token-adapter/HumanoidMotionPack.js':
+      '098a3c7ccdb08087d6a5268840f9c387c21c223a0fdcfae3e018dce5970c76a9',
     'src/scene/token-adapter/HumanoidRig.js':
       'ce070d51f4202409d3e00a9f30b8f1ba44db9963d0ed726c7e7f483816a13765',
     'src/scene/token-adapter/MeshFactory.js':
-      '9990e9ee3a2d636e3ec8336306f49ec900af626c883ab9206d03001c5607a75d',
+      '3f3083196959f4c996d440fe41f8fa79fa6c7d37fd153ee994319f8bf035bd9e',
     'src/scene/token-adapter/movement/ProneMotion.js':
-      '532e7a9a4d79ca929c4e655bf83928524196bf06f3f4dce8dc866c857c868a08',
+      '4e2bf8ed9ed07c5c1290a67b1c1ab3214c1f85d225f46bae7c6fadaaf204dd21',
     'src/scene/token-adapter/spatial/RootMotion.js':
-      '003743e7578bc595a167382c3a5b685d17d320bccc8707af24028dbdd3d659f5',
+      '9979cf7b4115fb76b016e10077127efcde0b5d0a4c55e5f8f47f173afdd71983',
     'tools/measure-cover-poses.js':
-      '4052950bb47600dd1be37860d08595c0404a3e4626363b80247fed156fd90a07',
+      '5c5d01fc68e1f05ffd4e84cc3517c2efa4628d61adc1d56d18d4afb08bf71e12',
     'tools/measure-posture-poses.js':
-      '6e0f59c3392bc59b2b32d1ad9f965b174a54c4e926d73c95de4fe05cbb889fc9',
+      '080120d6274c33412332532395d5bfd9b42514f2be1285e3cb95f8541ce0fcf8',
   },
   metrics: {
     mannequin: {

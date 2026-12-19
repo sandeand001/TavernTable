@@ -637,7 +637,8 @@ function cancelTransfer(adapter, token, state) {
 
 async function refreshTokenWeapon(token, character = null, { settle = false } = {}) {
   const mesh = token?.__threeMesh;
-  if (!mesh?.userData?.__tt3DToken) return false;
+  if (!mesh?.userData?.__tt3DToken || this._tokenAnimationData.get(token)?.nativeCreature)
+    return false;
   mesh.traverse((node) => {
     if (node.name === 'Puglin_Stick' || node.name === 'Imp_Mace') node.visible = false;
   });

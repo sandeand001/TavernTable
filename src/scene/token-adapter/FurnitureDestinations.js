@@ -14,7 +14,7 @@ function getBunkAvailability(token, bunk) {
 }
 
 function _findDestinationFurniture(token, destination, { exact = false } = {}) {
-  if (token.flightActive) return null;
+  if (token.flightActive || this._tokenAnimationData?.get(token)?.nativeCreature) return null;
   const gm = this.gameManager;
   const point = destination.wallSurface?.point ?? destination.surface?.point;
   if (

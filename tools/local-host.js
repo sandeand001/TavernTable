@@ -111,6 +111,7 @@ async function startLocalHost({
   backupRetain = 20,
   publicOrigin = process.env.TAVERNTABLE_PUBLIC_ORIGIN || null,
   development = false,
+  creaturePilot = process.env.TAVERNTABLE_CREATURE_PILOT === '1',
   protectedAssetKeysFile = process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
   sceneryModels: suppliedSceneryModels = null,
 } = {}) {
@@ -140,6 +141,15 @@ async function startLocalHost({
   }
   root = await fs.realpath(root);
   const protectedAssetKeys = await loadProtectedAssetKeys(root, protectedAssetKeysFile);
+  if (
+    creaturePilot &&
+    (publicOrigin ||
+      process.env.NODE_ENV === 'production' ||
+      !protectedAssetKeys?.get('hearthfold-v1'))
+  )
+    throw new Error(
+      'The creature pilot requires a loopback test host with authorized Hearthfold assets.'
+    );
   dataDirectory = path.resolve(dataDirectory);
   const relativeData = path.relative(root, dataDirectory);
   if (
@@ -280,6 +290,7 @@ async function startLocalHost({
         const sessionProfile = (current) => ({
           ...authority.profile(current),
           ...(localKeyAccess && protectedAssetKeys ? { localProtectedAssets: true } : {}),
+          ...(localKeyAccess && creaturePilot ? { creaturePilot: true } : {}),
         });
         if (url.pathname === '/api/session' && request.method === 'GET') {
           if (!session && development && localKeyAccess)

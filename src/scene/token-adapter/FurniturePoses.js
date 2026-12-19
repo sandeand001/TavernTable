@@ -47,7 +47,7 @@ function syncFurniturePoses() {
   const pending = [];
   for (const token of this.gameManager.placedTokens) {
     const data = this._tokenAnimationData.get(token);
-    if (!data || !token.__threeMesh?.userData?.__tt3DToken) continue;
+    if (!data || data.nativeCreature || !token.__threeMesh?.userData?.__tt3DToken) continue;
     if (
       this.gameManager.campaignWorld &&
       !this.gameManager.campaignWorld.sharesLocation(token.mapId, this.gameManager.campaignMapId)

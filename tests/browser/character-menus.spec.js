@@ -5,6 +5,12 @@ const { spawn } = require('node:child_process');
 const { test, expect } = require('@playwright/test');
 const { createCanvas, loadImage } = require('canvas');
 const { createCharacter, dragCard } = require('../helpers/browserSavedCharacters.js');
+const {
+  placeCreaturePilot,
+  measureRestingCanine,
+  sampleSnakeNeck,
+  measureSnakeGait,
+} = require('../helpers/browserCreaturePilot.js');
 
 const appearancePresets = [
   'monochrome',
@@ -77,6 +83,316 @@ async function openCampaign(page, name) {
   await expect(page.getByRole('tab', { name: /Dice Log/ })).toHaveCount(0);
   await expect(page.locator('#dice-log-panel')).toHaveCount(0);
 }
+
+async function openCreatureWheel(viewer, id, name) {
+  await viewer.bringToFront();
+  await expect(viewer.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden();
+  const point = await viewer.waitForFunction((id) => {
+    const gm = window.gameManager,
+      token = gm?.placedTokens.find((entry) => entry.id === id);
+    if (!token?.__threeMesh || gm.campaignViewBusy) return false;
+    const { camera, renderer, three } = gm.threeSceneManager;
+    const canvas = renderer.domElement,
+      rect = canvas.getBoundingClientRect();
+    for (const joint of [
+      'mixamorigSpine2',
+      'mixamorigHips',
+      'mixamorigHead',
+      'Head',
+      'head',
+      'Lid',
+      'Body',
+      'Root',
+      'root',
+      'eye_L',
+    ]) {
+      const bone = token.__threeMesh.getObjectByName(joint);
+      if (!bone) continue;
+      const p = bone.getWorldPosition(new three.Vector3()).project(camera);
+      const x = Math.round(rect.left + ((p.x + 1) / 2) * rect.width);
+      const y = Math.round(rect.top + ((1 - p.y) / 2) * rect.height);
+      if (
+        document.elementFromPoint(x, y) === canvas &&
+        gm.pickingService.pickGroundSync(x, y, canvas)?.token === token
+      )
+        return { x, y };
+    }
+    return false;
+  }, id);
+  const { x, y } = await point.jsonValue();
+  await viewer.mouse.click(x, y, { button: 'right' });
+  const menu = viewer.getByRole('dialog', { name: `Token commands for ${name}`, exact: true });
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+test('all twenty animated Hearthfold creatures play their own gaits and reopen with the same sheets and placements', async ({
+  page,
+}) => {
+  test.skip(
+    process.env.TAVERNTABLE_CREATURE_PILOT !== '1' ||
+      !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+    'Requires an opted-in local pilot host and authorized Hearthfold assets.'
+  );
+  test.slow();
+  const campaign = 'Native creature pilot';
+  await openCampaign(page, campaign);
+  await page.getByRole('button', { name: 'Create Character', exact: true }).click();
+  const picker = page.getByRole('combobox', { name: 'Creature type', exact: true });
+  await expect(picker.locator('option[value^="hearthfold-"]')).toHaveCount(20);
+  await expect(picker.locator('option[value="hearthfold-zombie"]')).toHaveText(
+    'Zombie (Hearthfold)'
+  );
+  await expect(picker.locator('option[value="monk"]')).toHaveText('Zombie');
+  await page.keyboard.press('Escape');
+  await page.evaluate(placeCreaturePilot);
+  const takes = [
+    ['wolf', 34, 'Idle', 'Walk', 'Run'],
+    ['bat', 36, 'Fly_Hover', 'Fly_Forward'],
+    ['mimic', 14, 'Idle_Closed', 'Hop_Move'],
+    ['dragon', 69, 'Idle', 'Flight_Forward'],
+    ['bear', 33, 'Idle', 'Walk', 'Run_Charge'],
+    ['boar', 34, 'Idle', 'Walk', 'Run'],
+    ['chicken', 19, 'Idle', 'Walk', 'Run'],
+    ['cow', 34, 'Idle', 'Walk', 'Run'],
+    ['dog', 34, 'Idle', 'Walk', 'Run'],
+    ['horse', 35, 'Idle', 'Walk', 'Gallop'],
+    ['pig', 34, 'Idle', 'Walk', 'Run'],
+    ['sheep', 33, 'Idle', 'Walk', 'Run'],
+    ['spider-queen', 32, 'Idle', 'Walk', 'Run'],
+    ['ghoul', 66, 'Idle', 'Walk'],
+    ['mummy', 66, 'Idle', 'Walk'],
+    ['zombie', 66, 'Idle', 'Walk'],
+    ['giant-rat', 40, 'Idle', 'Scurry', 'Run'],
+    ['giant-snake', 36, 'Idle_Coiled', 'Slither', 'Slither_Fast'],
+    ['giant-spider', 32, 'Idle', 'Walk', 'Run'],
+    ['slime', 10, 'Idle', 'Hop_Move'],
+  ];
+  const details = await page.evaluate(() => {
+    const gm = window.gameManager;
+    return gm.placedTokens.map((t) => {
+      const data = gm.token3DAdapter._tokenAnimationData.get(t);
+      return [
+        t.type,
+        t.__threeMesh?.getObjectByProperty('isSkinnedMesh', true)?.skeleton.bones.length,
+        data.actions[data.current]?.getClip().name,
+      ];
+    });
+  });
+  expect(details).toEqual(takes.map(([slug, bones, idle]) => [`hearthfold-${slug}`, bones, idle]));
+  const { back, belly } = await page.evaluate(sampleSnakeNeck);
+  for (const [r, g, b] of back)
+    expect(g, `snake back: ${back.join('; ')}`).toBeGreaterThan(Math.max(r * 1.35, b));
+  for (const [r, g, b] of belly) {
+    expect(r).toBeGreaterThan(g);
+    expect(g).toBeGreaterThan(Math.max(150, b * 1.4));
+  }
+  const periods = [];
+  for (const gait of ['walk', 'run']) {
+    const result = await page.evaluate(measureSnakeGait, gait);
+    expect(result.maxOffset, `${gait} trunk: ${JSON.stringify(result)}`).toBeLessThan(0.065);
+    expect(result.minWidth).toBeGreaterThan(0.25);
+    expect(result.maxWidth).toBeLessThan(0.43);
+    expect(result.wave).toBeGreaterThan(0.4);
+    periods.push(result.duration);
+  }
+  expect(periods[0] / periods[1]).toBeCloseTo(1.7);
+  for (const [slug, jawCycles, tongueLength] of [
+    ['wolf', 3, 0.1],
+    ['dog', 2, 0.04],
+  ]) {
+    const { original, rest, duration, unchanged } = await page.evaluate(measureRestingCanine, slug);
+    expect(original.bodyCycles).toBe(12);
+    if (slug === 'wolf') {
+      expect(original.minGap).toBeLessThan(-0.02);
+      expect(duration).toBe(3);
+    }
+    expect(rest, `${slug} idle: ${JSON.stringify(rest)}`).toMatchObject({
+      bodyCycles: 1,
+      jawCycles,
+    });
+    expect(rest.chestTravel).toBeGreaterThan(0.002);
+    expect(rest.chestTravel).toBeLessThan(0.008);
+    expect(rest.pawTravel).toBeLessThan(0.001);
+    expect(rest.minFloorHits).toBeGreaterThan(0);
+    expect(rest.minGap).toBeGreaterThan(0);
+    expect(rest.minTongueLength).toBeGreaterThan(tongueLength);
+    expect(unchanged).toBe(true);
+  }
+  await page.screenshot({ path: test.info().outputPath('animated-creature-review.png') });
+  for (const [slug, name, gestures, chosen = gestures[0], expectedClip = chosen] of [
+    ['wolf', 'Wolf', ['Howl', 'Sniff']],
+    ['mimic', 'Mimic Chest', ['Reveal']],
+    ['bat', 'Bat', []],
+    ['dragon', 'Dragon', ['Roar']],
+    ['bear', 'Bear', ['Roar']],
+    ['boar', 'Boar', ['Root around'], 'Root around', 'Root'],
+    ['chicken', 'Chicken', ['Peck']],
+    ['dog', 'Dog', ['Bark', 'Sniff', 'Wag tail', 'Sit'], 'Wag tail', 'Tail_Wag'],
+    ['horse', 'Horse', ['Graze', 'Rear up'], 'Rear up', 'Rear'],
+    ['spider-queen', 'Spider Queen', ['Threat display'], 'Threat display', 'Roar_Summon'],
+    ['giant-rat', 'Giant Rat', ['Sit up and sniff', 'Squeal'], 'Sit up and sniff', 'SitUp_Sniff'],
+    ['giant-snake', 'Giant Snake', ['Threat display'], 'Threat display', 'Rear_Threat'],
+    ['zombie', 'Zombie (Hearthfold)', []],
+    ['slime', 'Slime', []],
+  ]) {
+    const id = await page.evaluate((slug) => {
+      const gm = window.gameManager,
+        t = gm.placedTokens.find((t) => t.type === `hearthfold-${slug}`);
+      gm.threeSceneManager.setCameraTarget(t.world.x, t.world.z, t.world.y);
+      return t.id;
+    }, slug);
+    const wheel = await openCreatureWheel(page, id, name);
+    const emotes = wheel.getByRole('button', { name: 'Emotes', exact: true });
+    if (!gestures.length) {
+      await expect(emotes).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      continue;
+    }
+    await emotes.press('Enter');
+    expect(
+      await wheel
+        .locator('path[data-sub-action-id]')
+        .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('aria-label')))
+    ).toEqual(gestures);
+    const icon = wheel.locator('.radial-submenu-icon').nth(gestures.indexOf(chosen));
+    const box = await icon.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForFunction(
+      ({ id, name }) => {
+        const gm = window.gameManager,
+          token = gm.placedTokens.find((t) => t.id === id);
+        const data = gm.token3DAdapter._tokenAnimationData.get(token);
+        const action = data.actions[data.current];
+        return action.getClip().name === name && action.time > 0;
+      },
+      { id, name: expectedClip }
+    );
+  }
+  for (const [slug, , , clip, fast] of takes) {
+    const travel = await page.evaluate(
+      async ({ slug, fast }) => {
+        const gm = window.gameManager,
+          adapter = gm.token3DAdapter;
+        const token = gm.placedTokens.find((t) => t.type === `hearthfold-${slug}`);
+        const data = adapter._tokenAnimationData.get(token);
+        await adapter.setSelectedToken(token);
+        let skin;
+        token.__threeMesh.traverse((mesh) => {
+          if (
+            mesh.isSkinnedMesh &&
+            (!skin ||
+              mesh.geometry.attributes.position.count > skin.geometry.attributes.position.count)
+          )
+            skin = mesh;
+        });
+        const initialPose = new Map(),
+          deformation = {};
+        const speeds = {},
+          clips = new Set(),
+          before = { ...token.world };
+        const settle = async () => {
+          const until = performance.now() + 20000;
+          let previousX = token.world.x;
+          let previousTime = data.mixer.time;
+          do {
+            const name = data.actions[data.current].getClip().name;
+            clips.add(name);
+            const elapsed = data.mixer.time - previousTime;
+            if (slug === 'giant-snake' && elapsed > 0 && ['walk', 'run'].includes(data.current))
+              speeds[data.current] = Math.max(
+                speeds[data.current] ?? 0,
+                (token.world.x - previousX) / elapsed
+              );
+            previousX = token.world.x;
+            previousTime = data.mixer.time;
+            const poses = Array.from({ length: 32 }, (_, i) =>
+              skin.getVertexPosition(
+                Math.floor(((i + 0.5) * skin.geometry.attributes.position.count) / 32),
+                new gm.threeSceneManager.three.Vector3()
+              )
+            );
+            if (!initialPose.has(name)) initialPose.set(name, poses);
+            deformation[name] = Math.max(
+              deformation[name] ?? 0,
+              ...poses.map((p, i) => p.distanceTo(initialPose.get(name)[i]))
+            );
+            await new Promise(requestAnimationFrame);
+            if (performance.now() > until)
+              throw new Error(`Pilot movement did not settle: ${slug} / ${data.current}`);
+          } while (adapter.isMovementInProgress(token));
+        };
+        if (['bat', 'dragon'].includes(slug)) {
+          await adapter.applyFlightCommand(token, 'takeoff');
+          await settle();
+          if (!token.flightActive) throw new Error('The creature did not take off.');
+        }
+        const next = token.gridX + 1;
+        const route = adapter.requestMoveToGrid(token, next, token.gridY);
+        if (!route) throw new Error(`No movement route for ${slug}`);
+        await settle();
+        if (token.flightActive) {
+          await adapter.applyFlightCommand(token, 'lower', 5);
+          await settle();
+        }
+        if (fast) {
+          const { setTokenMovementSettings } =
+            await import('/src/entities/creatures/TokenMovement.js');
+          setTokenMovementSettings(token, { mode: 'run' });
+          if (!(await adapter.requestMoveToGrid(token, token.gridX + 1, token.gridY)))
+            throw new Error(`No running route for ${slug}`);
+          await settle();
+          setTokenMovementSettings(token, { mode: 'walk' });
+        }
+        await gm.sceneAutosave.flush();
+        return {
+          deltaX: token.world.x - before.x,
+          deltaY: token.world.y - before.y,
+          clips: [...clips],
+          deformation,
+          speeds,
+        };
+      },
+      { slug, fast }
+    );
+    expect(travel.deltaX, slug).toBeCloseTo(fast ? 2 : 1);
+    expect(travel.deltaY).toBeCloseTo(0);
+    expect(travel.clips).toContain(clip);
+    for (const gait of [clip, fast].filter(Boolean))
+      expect(
+        travel.deformation[gait],
+        `${slug}: ${gait} must deform the visible skin`
+      ).toBeGreaterThan(0.0001);
+    if (slug === 'dragon')
+      expect(travel.clips).toEqual(expect.arrayContaining(['TakeOff', 'Land']));
+    if (slug === 'giant-snake')
+      expect(travel.speeds.run / travel.speeds.walk, JSON.stringify(travel.speeds)).toBeCloseTo(
+        1.7
+      );
+  }
+  const placements = () =>
+    page.evaluate(() => {
+      const gm = window.gameManager;
+      return gm.placedTokens.map((t) => [
+        t.id,
+        t.characterSheetId,
+        gm.characterServices.library.get(t.characterSheetId).tokenAppearance,
+        t.type,
+        t.gridX,
+        t.gridY,
+        !!t.__threeMesh?.getObjectByProperty('isSkinnedMesh', true),
+      ]);
+    });
+  const saved = await placements();
+  await page.reload();
+  await page
+    .getByRole('dialog', { name: 'Choose your campaign' })
+    .locator('article', { hasText: campaign })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  expect(await placements()).toEqual(saved);
+});
 
 async function floorPoint(page, gridX, gridY) {
   return page.evaluate(
@@ -415,36 +731,7 @@ test('the creature wheel shares committed statuses with the owner and keeps comb
   });
   const context = await browser.newContext();
   const player = await context.newPage();
-  const openWheel = async (viewer) => {
-    await viewer.bringToFront();
-    await expect(viewer.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden();
-    const point = await viewer.waitForFunction((id) => {
-      const gm = window.gameManager,
-        token = gm?.placedTokens.find((entry) => entry.id === id);
-      if (!token?.__threeMesh || gm.campaignViewBusy) return false;
-      const { camera, renderer, three } = gm.threeSceneManager;
-      const canvas = renderer.domElement,
-        rect = canvas.getBoundingClientRect();
-      for (const joint of ['Spine2', 'Hips', 'Head']) {
-        const bone = token.__threeMesh.getObjectByName(`mixamorig${joint}`);
-        if (!bone) continue;
-        const p = bone.getWorldPosition(new three.Vector3()).project(camera);
-        const x = Math.round(rect.left + ((p.x + 1) / 2) * rect.width);
-        const y = Math.round(rect.top + ((1 - p.y) / 2) * rect.height);
-        if (
-          document.elementFromPoint(x, y) === canvas &&
-          gm.pickingService.pickGroundSync(x, y, canvas)?.token === token
-        )
-          return { x, y };
-      }
-      return false;
-    }, ids.token);
-    const { x, y } = await point.jsonValue();
-    await viewer.mouse.click(x, y, { button: 'right' });
-    const menu = viewer.getByRole('dialog', { name: 'Token commands for Wheel tester' });
-    await expect(menu).toBeVisible();
-    return menu;
-  };
+  const openWheel = (viewer) => openCreatureWheel(viewer, ids.token, 'Wheel tester');
   try {
     await player.goto(`${url}/player.html#invite=${encodeURIComponent(ids.invite)}`);
     await player.waitForFunction(() => window.gameManager?.playerApplication);

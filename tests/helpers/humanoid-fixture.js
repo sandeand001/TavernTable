@@ -6,7 +6,7 @@ import * as three from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Token3DAdapter } from '../../src/scene/Token3DAdapter.js';
 import { TOKEN_3D_MODELS } from '../../src/config/token-adapter/MannequinConfig.js';
-import { CHARACTER_DEFINITIONS } from '../../src/config/CharacterCatalog.js';
+import { HUMANOID_CHARACTER_DEFINITIONS } from '../../src/config/CharacterCatalog.js';
 import { decryptProtectedAsset } from '../../src/core/ProtectedAsset.js';
 import { loadProtectedAssetKeys } from '../../tools/cloud/protected-assets.js';
 
@@ -15,7 +15,7 @@ const models = new Map();
 const clips = new Map();
 const sources = new Map();
 
-export const testedHumanoidTypes = CHARACTER_DEFINITIONS.filter(
+export const testedHumanoidTypes = HUMANOID_CHARACTER_DEFINITIONS.filter(
   ({ model }) => !model.protectedKeyId || process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
 ).map(({ id }) => id);
 

@@ -221,6 +221,26 @@ Restart the local host after changing server code or bundled resource manifests.
   before placement and survives reopening and JSON backups.
   The picker shows public appearance names, including **Zombie**, rather than
   exposing legacy internal IDs.
+
+  **Local animated creature pilot:** an explicitly enabled test host offers
+  all 20 rigged Hearthfold appearances. The review board includes farm animals,
+  wild creatures, three undead models, the mimic, slime and bosses. **Zombie
+  (Hearthfold)** is separate from the existing Zombie. Click a creature, then
+  a free square to move. The giant rat scurries, and the mimic and slime hop.
+  The Giant Snake slithers at both paces: choose **Run** under **Pace** on
+  its character sheet to slither 70% faster. Right-click for species-specific
+  gestures where supplied,
+  such as Wag tail, Peck, Graze or Threat display. Models without expressive
+  clips have no **Emotes** menu. The sample
+  bat and dragon sheets have flight speed: use **Take flight**, click a free
+  square to fly, and **Lower** to land. The dragon is the reviewed forward-flight
+  edit. At rest the wolf takes one gentle breath every three seconds. The
+  dog also breathes slowly, and both keep their tongues inside the lower lip.
+  Their walking, running and gestures retain their authored motion. These
+  appearances do not grant sheet abilities, humanoid equipment mounts, or
+  humanoid combat animations.
+  The 59 static-only models are not enabled.
+  See [pilot setup and provenance](docs/ASSET-INGESTION.md#local-native-creature-pilot).
 - The DM can assign PCs or NPCs to several players, at creation or afterward.
   Players see only assigned roster records. A DM-designated placement area
   allows them to drag an unplaced character onto a valid floor; the DM can also

@@ -1,4 +1,4 @@
-import { TOKEN_COMMANDS, getTokenCommand } from '../../config/TokenCommandConfig.js';
+import { getTokenCommand, tokenCommandsFor } from '../../config/TokenCommandConfig.js';
 import { readPlayerDiceColor } from '../../config/PlayerDiceCatalog.js';
 import { GameValidators } from '../../utils/Validation.js';
 import PlayerTargetingController from './PlayerTargetingController.js';
@@ -574,7 +574,10 @@ export default class PlayerInputController {
   radialAvailability(token) {
     const owned = this.canOpenRadial(token);
     const conditions = owned ? getTokenConditions(token) : [];
-    const entries = TOKEN_COMMANDS.flatMap((action) => [action, ...(action.subActions || [])]);
+    const entries = tokenCommandsFor(token.type).flatMap((action) => [
+      action,
+      ...(action.subActions || []),
+    ]);
     return Object.fromEntries(
       entries.map((action) => {
         if (action.id === 'character-sheet' || action.id === 'statuses')

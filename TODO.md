@@ -3859,6 +3859,15 @@ Grouped damage and popout result routing are tracked with the
       Sprite appearance is selected independently of sheet ancestry.
       Protected player placement is preflighted; an arrival refresh cannot
       overwrite the newly committed observer while its receipt is pending.
+- [x] **Hearthfold four-creature visual review** - Wolf, bat, mimic and the
+      edited forward-flight dragon were accepted on the local test board,
+      including the wolf's corrected resting weight shift and tongue fit.
+- [x] **Remaining animated Hearthfold creatures** - The other 16 were
+      accepted on the keyless 20-creature review board, including the Giant
+      Snake's green back, corrected slither and faster run. Native movement,
+      available gestures, and saved placements were verified. The original
+      four-creature campaign remains unchanged.
+      The 59 static-only designs and production release are separate.
 - [ ] **Character pack variants and expanded source models** - The downloaded
       Standard packs include three color variants per model, which are not yet
       selectable. The creators list additional species in their paid Source

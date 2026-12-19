@@ -5,6 +5,31 @@ This is the repeatable contract for bringing new model packs into TavernTable.
 Building composition, furnishing, window playability and purposeful color
 variation must also follow [BUILDING-STANDARDS.md](./BUILDING-STANDARDS.md).
 
+### Local native creature pilot
+
+The [source record](../assets/animated-sprites/source-packs/characters/HEARTHFOLD-PILOT.json)
+pins all 20 rigged designs: 18 original GLBs, the approved forward-flight
+dragon, and the edited Giant Snake. The snake retains its green back and
+yellow belly. A corrective shape straightens the tight part of the resting
+coil only during locomotion. `Slither_Fast` reuses that gait at 1.7 times the
+cadence and map speed of `Slither`; neither changes the sheet's movement
+allowance. The coiled idle and threat display use the original shape.
+All use their own skeletons and embedded clips; the pack and unencrypted GLBs
+stay outside the served tree. The ordinary picker and production release do not
+enable this pilot.
+
+With the project's existing authorized Hearthfold keyring configured through
+`TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE`, run
+`node tools\manual\open-creature-pilot.js "C:\Private\TavernTable-creature-pilot"`.
+Use a private directory reserved for the review. The launcher opens Chrome in
+the loopback-only local development workspace: no host sign-in key is requested.
+The protected-model keyring is still required. It seeds a separate **Hearthfold
+animated creature review** campaign with all 20 creatures in four spaced rows.
+An existing four-creature campaign is not changed.
+Closing that browser stops its host; rerunning the launcher reopens the saved
+board without replacing placements. This pilot covers board movement, native
+flight and expressions, not qualification for humanoid combat or traversal.
+
 ## 1. Source record
 
 Before copying an asset into runtime folders, record:

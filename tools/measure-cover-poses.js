@@ -3,7 +3,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { JSDOM } = require('jsdom');
 const { Token3DAdapter } = require('../src/scene/Token3DAdapter.js');
-const { CHARACTER_DEFINITIONS } = require('../src/config/CharacterCatalog.js');
+const { HUMANOID_CHARACTER_DEFINITIONS } = require('../src/config/CharacterCatalog.js');
 const { TOKEN_3D_MODELS } = require('../src/config/token-adapter/MannequinConfig.js');
 const { getManualAction, HUMANOID_MOTION_FILE } = require('../src/config/HumanoidActionCatalog.js');
 const { COVER_POSES } = require('../src/config/token-adapter/CoverMetrics.js');
@@ -56,7 +56,10 @@ async function measureNativePoses(
     return texture;
   };
   const inputs = new Map();
-  const protectedModels = CHARACTER_DEFINITIONS.filter(({ model }) => model.protectedKeyId);
+  const sampledAnimations = new Set();
+  const protectedModels = HUMANOID_CHARACTER_DEFINITIONS.filter(
+    ({ model }) => model.protectedKeyId
+  );
   class LocalFBXLoader extends FBXLoader {
     load(url, onLoad, _progress, onError) {
       const relative = decodeURIComponent(url).replace(/^[/\\]+/, '');
@@ -100,8 +103,16 @@ async function measureNativePoses(
     }
   }
   class CoverAdapter extends Token3DAdapter {
-    _readHumanoidMotionPack() {
-      return fs.readFile(path.join(root, HUMANOID_MOTION_FILE));
+    async _loadAnimationSource(source, options) {
+      const loaded = await super._loadAnimationSource(source, options);
+      if (loaded?.clips?.length) sampledAnimations.add(source);
+      return loaded;
+    }
+
+    async _readHumanoidMotionPack() {
+      const bytes = await fs.readFile(path.join(root, HUMANOID_MOTION_FILE));
+      inputs.set(HUMANOID_MOTION_FILE, createHash('sha256').update(bytes).digest('hex'));
+      return bytes;
     }
 
     _getFBXLoaderCtor() {
@@ -130,7 +141,7 @@ async function measureNativePoses(
           'Protected Cover inputs changed; configure the private keyring to remeasure'
         );
     }
-    for (const { id, model: definition } of CHARACTER_DEFINITIONS) {
+    for (const { id, model: definition } of HUMANOID_CHARACTER_DEFINITIONS) {
       if (definition.protectedKeyId) {
         const digest = createHash('sha256')
           .update(await fs.readFile(path.join(root, ...definition.path.split('/'))))
@@ -209,7 +220,7 @@ async function measureNativePoses(
       }
     }
     for (const animation of requiredAnimations)
-      if (!inputs.has(animation))
+      if (!sampledAnimations.has(animation))
         throw new Error('The authored pose clip was not sampled: ' + animation);
     return { version: 1, inputs: Object.fromEntries([...inputs].sort()), metrics };
   } finally {

@@ -1,6 +1,8 @@
+import { HEARTHFOLD_CREATURE_PILOT } from './HearthfoldCreaturePilot.js';
+
 export const DEFAULT_CHARACTER_ID = 'mannequin';
 
-export const CHARACTER_DEFINITIONS = [
+export const HUMANOID_CHARACTER_DEFINITIONS = [
   {
     id: 'mannequin',
     label: 'Mannequin',
@@ -141,6 +143,11 @@ export const CHARACTER_DEFINITIONS = [
   })),
 ];
 
+export const CHARACTER_DEFINITIONS = [
+  ...HUMANOID_CHARACTER_DEFINITIONS,
+  ...HEARTHFOLD_CREATURE_PILOT,
+];
+
 const characters = new Map(CHARACTER_DEFINITIONS.map((entry) => [entry.id, entry]));
 const aliases = new Map(
   CHARACTER_DEFINITIONS.flatMap((entry) => entry.aliases.map((alias) => [alias, entry.id]))
@@ -156,10 +163,18 @@ export function getCharacterDefinition(type) {
   return characters.get(normalizeCreatureType(type)) || null;
 }
 
+export function supportsVisualAction(type, action) {
+  const definition = getCharacterDefinition(type);
+  return definition?.model.rig === 'native-creature'
+    ? action.nativeType === definition.id
+    : !action.nativeType;
+}
+
 export function hasCharacterAppearanceProvider(type, modelAssetCache) {
   const definition = getCharacterDefinition(type);
   return (
     !!definition &&
+    (definition.model.rig !== 'native-creature' || modelAssetCache?.creaturePilot === true) &&
     (!definition.model.protectedKeyId || modelAssetCache?.hasProtectedAssetKeyProvider?.() === true)
   );
 }

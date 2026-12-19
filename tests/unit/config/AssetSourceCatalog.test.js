@@ -16,6 +16,7 @@ import { HEARTHFOLD_SCENERY_ASSETS } from '../../../src/config/assets/Hearthfold
 import { HEARTHFOLD_WEAPON_ASSETS } from '../../../src/config/assets/HearthfoldWeaponAssets.js';
 
 import { CHARACTER_DEFINITIONS } from '../../../src/config/CharacterCatalog.js';
+import { normalizeAssetSource } from '../../../src/config/assets/AssetCatalog.js';
 
 import ModelAssetCache from '../../../src/core/ModelAssetCache.js';
 
@@ -236,5 +237,30 @@ test('protected character appearances match their encrypted provenance records',
     const bytes = fs.readFileSync(path.resolve(...model.path.split('/')));
     expect(bytes.subarray(0, 4).toString('ascii')).toBe('TTA1');
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(record.encryptedSha256);
+  }
+});
+
+test('all twenty animated pilot appearances match their recorded protected models', () => {
+  const record = JSON.parse(
+    fs.readFileSync(
+      path.resolve(
+        'assets',
+        'animated-sprites',
+        'source-packs',
+        'characters',
+        'HEARTHFOLD-PILOT.json'
+      )
+    )
+  );
+  const source = normalizeAssetSource(record);
+  const native = CHARACTER_DEFINITIONS.filter(({ model }) => model.rig === 'native-creature');
+  expect(native).toHaveLength(20);
+  expect(native.map(({ id }) => id)).toEqual(source.assets);
+  expect(record.files.map(({ assetId }) => assetId)).toEqual(source.assets);
+  for (const { id, model } of native) {
+    const bytes = fs.readFileSync(path.resolve(model.path));
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(
+      record.files.find((f) => f.assetId === id).encryptedSha256
+    );
   }
 });

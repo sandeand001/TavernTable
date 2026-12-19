@@ -115,6 +115,16 @@ git-ignored. See SOURCE-PACK-MANIFEST.json and each pack's SOURCE-NOTICE.txt.
 
 Representative runtime imports
 Selected representative files from source packs are used in the application:
+- Local creature pilot: Hearthfold Characters Pack v1.0, Copyright (c) 2026
+  Bluefrost Lowpoly (https://bluefrost-lowpoly.itch.io/). All 20 rigged designs,
+  including the forward-flight dragon and the Giant Snake texture and gait edits,
+  are incorporated as protected models for local review.
+  The ghoul, mummy and zombie include Mesh2Motion
+  skeletons and clips (CC0 1.0, https://mesh2motion.org/); their meshes and
+  textures remain covered by the pack license.
+  The Hearthfold Characters Pack Asset License permits in-game use and changes;
+  standalone redistribution and AI training are not permitted. Static-only
+  designs are not included.
 - Characters - Fantasy Races and Bestiary - Dungeon Monsters by Quaternius,
   Quaternius Asset License v1.0:
   https://quaternius.com/license.html
