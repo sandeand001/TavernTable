@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { randomBytes, webcrypto } = require('node:crypto');
+const { createHash, randomBytes, webcrypto } = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -14,6 +14,7 @@ const {
 } = require('../../tools/cloud/protected-assets.js');
 const { decryptProtectedAsset } = require('../../src/core/ProtectedAsset.js');
 const { default: ModelAssetCache } = require('../../src/core/ModelAssetCache.js');
+const { HEARTHFOLD_WEAPON_ASSETS } = require('../../src/config/assets/HearthfoldWeaponAssets.js');
 const { SceneryModels } = require('../../tools/scenery-models.js');
 const {
   buildConstructionAssets,
@@ -1238,6 +1239,147 @@ test(
       releaseConstructionAssets(interior);
       models.dispose();
     }
+  }
+);
+
+function measureHearthfoldGripRadius(model, { source, equipment }) {
+  // The rigid body contains the grip; moving strings, limbs and levers are separate meshes.
+  const mesh = model.getObjectByName(source);
+  assert.ok(mesh?.isMesh, source);
+  const { index, attributes } = mesh.geometry;
+  const axis = new three.Vector3(...equipment.handleAxis);
+  const grip = new three.Vector3(...equipment.grip);
+  const vertex = (i) =>
+    new three.Vector3()
+      .fromBufferAttribute(attributes.position, index ? index.getX(i) : i)
+      .applyMatrix4(mesh.matrixWorld)
+      .sub(grip);
+  const segments = [];
+  for (let i = 0; i < (index?.count ?? attributes.position.count); i += 3) {
+    const triangle = [vertex(i), vertex(i + 1), vertex(i + 2)];
+    const cut = [];
+    for (let edge = 0; edge < 3; edge++) {
+      const a = triangle[edge],
+        b = triangle[(edge + 1) % 3];
+      const da = a.dot(axis),
+        db = b.dot(axis);
+      if (Math.abs(da) < 1e-8) cut.push(a);
+      if (da * db < 0) cut.push(a.clone().lerp(b, da / (da - db)));
+    }
+    if (cut.length)
+      segments.push({
+        min: Math.min(...cut.map((p) => p.x)),
+        max: Math.max(...cut.map((p) => p.x)),
+        radius: Math.max(...cut.map((p) => p.length())),
+      });
+  }
+  // X is transverse to both the upright handles and the crossbow stock. At the
+  // grip plane the sabre's knuckle guard occupies a separate, disjoint X span.
+  const spans = [];
+  for (const segment of segments.sort((a, b) => a.min - b.min)) {
+    const span = spans.at(-1);
+    if (!span || segment.min > span.max + 1e-7) spans.push(segment);
+    else {
+      span.max = Math.max(span.max, segment.max);
+      span.radius = Math.max(span.radius, segment.radius);
+    }
+  }
+  const handle = spans.find(({ min, max }) => min <= 0 && max >= 0);
+  assert.ok(handle?.radius > 0, `Cannot measure grip for ${source}`);
+  return Number(handle.radius.toFixed(5));
+}
+
+test(
+  'real protected sprite equipment retains authenticated materials, grip-local metres and string attachments',
+  { skip: !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE },
+  async (t) => {
+    const root = path.resolve('.');
+    const keys = await loadProtectedAssetKeys(
+      root,
+      process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+    );
+    const manifest = JSON.parse(
+      await fs.readFile(
+        path.join(root, 'assets', 'terrain', 'source-packs', 'hearthfold', 'ENCRYPTED-MODELS.json'),
+        'utf8'
+      )
+    );
+    const records = new Map(manifest.files.map((record) => [record.assetId, record]));
+    const allowed = new Set(HEARTHFOLD_WEAPON_ASSETS.map((asset) => asset.path));
+    const fetch = globalThis.fetch;
+    const { self, createImageBitmap } = globalThis;
+    t.after(() => {
+      globalThis.fetch = fetch;
+      if (self === undefined) delete globalThis.self;
+      else globalThis.self = self;
+      if (createImageBitmap === undefined) delete globalThis.createImageBitmap;
+      else globalThis.createImageBitmap = createImageBitmap;
+    });
+    globalThis.self = globalThis;
+    globalThis.createImageBitmap = async (blob) => {
+      const { data, info } = await sharp(Buffer.from(await blob.arrayBuffer()))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      return { data, width: info.width, height: info.height };
+    };
+    globalThis.fetch = async (url, options) => {
+      if (url.startsWith('blob:nodedata:')) return fetch(url, options);
+      assert.ok(allowed.has(url), 'An equipment model requested an external resource');
+      return new Response(await fs.readFile(url));
+    };
+    const cache = new ModelAssetCache();
+    await assert.rejects(cache.getModel('hearthfold-weapon-bow'), /access/i);
+    cache.setProtectedAssetKeyProvider((id) => keys.get(id));
+    const near = (a, b, tolerance = 0.00006) =>
+      a.forEach((value, i) => assert.ok(Math.abs(value - b[i]) < tolerance, `${a} vs ${b}`));
+    const registeredRadii = {};
+    const measuredRadii = {};
+    for (const asset of HEARTHFOLD_WEAPON_ASSETS) {
+      const descriptor = cache.getModelDescriptor(asset.id);
+      const bytes = await decryptProtectedAsset({
+        encrypted: await fs.readFile(descriptor.path),
+        key: keys.get(descriptor.protectedKeyId),
+        keyId: descriptor.protectedKeyId,
+        assetId: asset.id,
+      });
+      assert.equal(
+        createHash('sha256').update(Buffer.from(bytes)).digest('hex'),
+        records.get(asset.id).sourceSha256
+      );
+      const model = await cache.getModel(asset.id);
+      await cache.whenModelReady(asset.id);
+      const box = new three.Box3().setFromObject(model, true);
+      near(model.position.toArray(), [0, 0, 0]);
+      near(model.quaternion.toArray(), [0, 0, 0, 1]);
+      near(model.scale.toArray(), [1, 1, 1]);
+      near(box.min.toArray(), descriptor.equipment.restBounds.min);
+      near(box.max.toArray(), descriptor.equipment.restBounds.max);
+      registeredRadii[asset.id] = descriptor.equipment.gripRadius;
+      measuredRadii[asset.id] = measureHearthfoldGripRadius(model, asset);
+      const restStringPoints = [];
+      model.traverse((node) => {
+        if (!node.isMesh) return;
+        assert.ok(node.material.map?.image?.width > 0, `Missing original material: ${asset.id}`);
+        if (!node.name.includes('_String')) return;
+        const attribute = node.geometry.getAttribute('position');
+        for (let i = 0; i < attribute.count; i++) {
+          restStringPoints.push(
+            new three.Vector3().fromBufferAttribute(attribute, i).applyMatrix4(node.matrixWorld)
+          );
+        }
+      });
+      for (const point of Object.values(descriptor.equipment.attachments ?? {})) {
+        const target = new three.Vector3(...point);
+        assert.ok(
+          restStringPoints.some((vertex) => vertex.distanceTo(target) < 0.005),
+          asset.id
+        );
+      }
+    }
+    assert.deepEqual(registeredRadii, measuredRadii);
+    cache.setProtectedAssetKeyProvider(null);
+    await assert.rejects(cache.getModel('hearthfold-weapon-bow'), /access/i);
   }
 );
 

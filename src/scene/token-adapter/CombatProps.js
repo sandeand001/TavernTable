@@ -141,7 +141,38 @@ export function makeBow(size, grip) {
   return finishProp(bow, 'EquippedWeapon', { equipment: true });
 }
 
+const authoredBows = new WeakMap();
+
+export function bindAuthoredBow(bow, model, attachments) {
+  const clip = three.AnimationClip.findByName(model.animations, 'Draw');
+  const string = model.getObjectByName('HF_Wep_Bow_Iron_01_StringUpper');
+  if (!clip || !string || !attachments?.nock)
+    throw new Error('The equipped bow has no authored string or draw pose');
+  model.updateWorldMatrix(true, true);
+  const rest = new three.Vector3().fromArray(attachments.nock);
+  const onString = string.worldToLocal(model.localToWorld(rest.clone()));
+  const mixer = new three.AnimationMixer(model);
+  const action = mixer.clipAction(clip).setLoop(three.LoopOnce, 1);
+  action.clampWhenFinished = true;
+  action.play();
+  action.time = clip.duration;
+  mixer.update(0);
+  const full = model.worldToLocal(string.localToWorld(onString)).z;
+  action.time = 0;
+  mixer.update(0);
+  if (!(full < rest.z)) throw new Error('The equipped bow has no measurable string draw');
+  authoredBows.set(bow, { model, mixer, action, rest: rest.z, full, duration: clip.duration });
+}
+
 export function positionBowString(bow, nock = null) {
+  const authored = authoredBows.get(bow);
+  if (authored) {
+    const { model, mixer, action, rest, full, duration } = authored;
+    const pulled = nock ? model.worldToLocal(nock.clone()).z : rest;
+    action.time = duration * three.MathUtils.clamp((rest - pulled) / (rest - full), 0, 1);
+    mixer.update(0);
+    return;
+  }
   const line = bow?.getObjectByName('BowString');
   if (!line) return;
   const vertices = line.geometry.getAttribute('position');
@@ -239,6 +270,12 @@ export function makeProjectile(kind, size, damageType) {
 
 export function releaseCombatProp(prop) {
   if (!prop) return;
+  const bow = authoredBows.get(prop);
+  if (bow) {
+    bow.mixer.stopAllAction();
+    bow.mixer.uncacheRoot(bow.model);
+    authoredBows.delete(prop);
+  }
   prop.removeFromParent();
   prop.traverse((part) => {
     part.geometry?.dispose();

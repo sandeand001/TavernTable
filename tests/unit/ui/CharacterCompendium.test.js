@@ -102,6 +102,27 @@ test('searching and dropping a shield adds real inventory; equip and remove upda
   expect(services.library.get(token.characterSheetId).equipment).toHaveLength(0);
 });
 
+test('re-equipping a removed Compendium longsword takes back its slot without displacing a hip dagger', async () => {
+  await sheets.open(token);
+  const { library } = services;
+  const id = token.characterSheetId;
+  const original = library.add(id, 'item:longsword', { equip: true });
+  const dagger = library.add(id, 'item:dagger', { equip: true });
+  library.remove(id, original);
+  const spear = library.add(id, 'item:spear', { equip: true });
+  await compendium.open('item:longsword');
+  compendium.root.querySelector('[aria-label="Add and equip Longsword"]').click();
+  const equipment = library.get(id).equipment;
+  expect(equipment.map(({ entryId, equipped }) => [entryId, equipped])).toEqual([
+    ['item:dagger', true],
+    ['item:spear', false],
+    ['item:longsword', true],
+  ]);
+  expect(equipment[0].id).toBe(dagger);
+  expect(equipment[1].id).toBe(spear);
+  expect(equipment[2].id).not.toBe(original);
+});
+
 test('adding a compendium spell creates a prepared/casting workflow with live DC and slot values', async () => {
   await sheets.open(token);
   const change = (label, value) => {

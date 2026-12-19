@@ -203,6 +203,74 @@ test('visible weapon appearances update and clear without exposing a foreign she
   }
 });
 
+test('real and connected-room actors swap and clear weapon slots without replacing their tokens', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  const visible = state.publicScene.actors[1];
+  const connected = {
+    id: 'connected-guard',
+    name: 'Doorway guard',
+    type: 'knight',
+    allegiance: 'hostile',
+    world: { x: 6.5, y: 0, z: 1.5 },
+    facingAngle: 0,
+    poseKind: 'ground',
+    prone: false,
+    sizeMultiplier: 1,
+  };
+  state.publicScene.glimpses = [
+    { positions: '', colors: '', normals: '', constructionMaterials: '', actors: [connected] },
+  ];
+  const adapter = gameManager.token3DAdapter;
+  jest.spyOn(adapter, 'refreshTokenWeapon').mockResolvedValue(true);
+  jest
+    .spyOn(adapter, 'isLaggedMovementCheckpoint')
+    .mockImplementation(({ id }) => id === visible.id);
+  const sword = { slot: 'back', appearance: 'longsword', active: true, drawn: true };
+  const dagger = { slot: 'hip', appearance: 'dagger', active: false, drawn: false };
+  try {
+    visible.weaponLoadout = connected.weaponLoadout = [sword, dagger];
+    await runtime.update(state);
+    const realToken = gameManager.placedTokens.find(({ id }) => id === visible.id);
+    const projectedToken = [...runtime.logicalActors.values()][0].token;
+    for (const token of [realToken, projectedToken]) {
+      expect(token.publicWeaponLoadout).toEqual([sword, dagger]);
+      expect(token.characterSheetId).toBeFalsy();
+    }
+    for (const loadout of [
+      [
+        { ...sword, active: false, drawn: false },
+        { ...dagger, active: true, drawn: true },
+      ],
+      [],
+    ]) {
+      visible.weaponLoadout = connected.weaponLoadout = loadout;
+      state.sceneRevision++;
+      await runtime.update(state);
+      expect(realToken.publicWeaponLoadout).toEqual(loadout);
+      expect(projectedToken.publicWeaponLoadout).toEqual(loadout);
+    }
+    for (const actor of [visible, connected]) {
+      delete actor.weaponLoadout;
+      actor.weaponVisual = 'axe';
+      actor.weaponDrawn = false;
+    }
+    state.sceneRevision++;
+    await runtime.update(state);
+    for (const token of [realToken, projectedToken]) {
+      expect(token).not.toHaveProperty('publicWeaponLoadout');
+      expect(token.publicWeaponVisual).toBe('axe');
+      expect(token.publicWeaponDrawn).toBe(false);
+    }
+    connected.weaponDrawn = true;
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(projectedToken.publicWeaponDrawn).toBe(true);
+  } finally {
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
+
 test('visible creature sizes are applied without exposing a foreign character sheet', async () => {
   const { gameManager, runtime, state, library, ownedId } = fixture();
   try {

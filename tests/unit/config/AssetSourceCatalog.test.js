@@ -12,6 +12,7 @@ import {
 import { PURE_POLY_ASSETS } from '../../../src/config/assets/PurePolyAssets.js';
 
 import { HEARTHFOLD_SCENERY_ASSETS } from '../../../src/config/assets/HearthfoldAssets.js';
+import { HEARTHFOLD_WEAPON_ASSETS } from '../../../src/config/assets/HearthfoldWeaponAssets.js';
 
 import { CHARACTER_DEFINITIONS } from '../../../src/config/CharacterCatalog.js';
 
@@ -107,18 +108,25 @@ test('selected Pure Poly models are encrypted and match their source and integri
   }
 });
 
-test('Hearthfold scenery is registered and matches its encrypted provenance', () => {
+test('Hearthfold scenery and equipment are registered and match their encrypted provenance', () => {
   const manifest = JSON.parse(
     fs.readFileSync(
       path.resolve('assets', 'terrain', 'source-packs', 'hearthfold', 'ENCRYPTED-MODELS.json')
     )
   );
   const cache = new ModelAssetCache();
-  const assets = HEARTHFOLD_SCENERY_ASSETS.filter(({ protectedAssetId }) => !protectedAssetId);
+  const assets = [
+    ...HEARTHFOLD_SCENERY_ASSETS.filter(({ protectedAssetId }) => !protectedAssetId),
+    ...HEARTHFOLD_WEAPON_ASSETS,
+  ];
   expect(assets.length).toBeGreaterThan(0);
   for (const asset of assets) {
     const entry = manifest.files.find(({ assetId }) => assetId === asset.id);
-    expect(entry).toMatchObject({ source: `${asset.source}.glb`, path: asset.path });
+    expect(entry).toMatchObject({
+      source: `${asset.source}.glb`,
+      sourcePack: asset.sourcePack,
+      path: asset.path,
+    });
     expect(cache._loadRegistryEntry(asset.id)).toMatchObject({
       path: asset.path,
       format: 'GLB',

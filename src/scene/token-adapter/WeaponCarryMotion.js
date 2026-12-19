@@ -4,6 +4,8 @@ import { cloneHumanoidRig } from './HumanoidRig.js';
 import { chestFrame, combatArmRig } from './LimbPose.js';
 
 const TRANSFER_BLEND = 0.12;
+const daggerBelts = new WeakMap();
+const WAIST_BONE = /^mixamorig(?:Hips|Spine[12]?|(?:Left|Right)UpLeg)$/;
 
 export function usesCarriedWeaponVisual({ actionId, contact, defence, resolution }) {
   const pin = contact ?? defence ?? resolution;
@@ -22,11 +24,122 @@ export function captureWeaponMount(weapon) {
   };
 }
 
-export function stowedMount({ mesh, handMount, style, three }) {
+function hitsWaist({ face, object }) {
+  const { skinIndex, skinWeight } = object.geometry.attributes;
+  let weight = 0;
+  for (const vertex of [face.a, face.b, face.c]) {
+    for (let i = 0; i < skinWeight.itemSize; i++) {
+      const influence = skinWeight.getComponent(vertex, i);
+      if (
+        influence &&
+        WAIST_BONE.test(object.skeleton.bones[skinIndex.getComponent(vertex, i)]?.name)
+      )
+        weight += influence;
+    }
+  }
+  return weight >= 1.5;
+}
+
+function daggerBeltSocket({ template, above, below }, scale, three) {
+  above *= scale.y;
+  below *= scale.y;
+  const cached = daggerBelts.get(template);
+  if (cached?.above === above && cached.below === below) return cached;
+  template.updateMatrixWorld(true);
+  const pelvis = template.getObjectByName('mixamorigHips');
+  const local = (part) =>
+    pelvis.worldToLocal(
+      template.getObjectByName(`mixamorig${part}`).getWorldPosition(new three.Vector3())
+    );
+  const spine = local('Spine');
+  const right = local('RightUpLeg').sub(local('LeftUpLeg'));
+  const width = right.length();
+  if (!(width > 0) || !(spine.lengthSq() > 0))
+    throw new Error('The dagger belt needs distinct hip and waist joints');
+  right.normalize();
+  const up = spine.clone().projectOnPlane(right).normalize();
+  const back = right.clone().cross(up);
+  const outward = right.clone().addScaledVector(back, 0.75).normalize();
+  const trailing = back.clone().projectOnPlane(outward).normalize();
+  const axis = up.negate().addScaledVector(trailing, 0.42).normalize();
+  const skins = [];
+  template.traverseVisible((part) => {
+    if (part.isSkinnedMesh) skins.push(part);
+  });
+  // Fit the whole stowed silhouette to the neutral waist: a single ray can
+  // land in a recessed seam above a protruding hip plate.
+  const raycaster = new three.Raycaster();
+  const surfaceReach = (sample) => {
+    const eye = pelvis.localToWorld(sample.clone().addScaledVector(outward, width * 4));
+    const direction = pelvis.localToWorld(sample.clone()).sub(eye);
+    raycaster.far = direction.length();
+    raycaster.set(eye, direction.normalize());
+    const hit = raycaster.intersectObjects(skins, false).find(hitsWaist);
+    return hit ? pelvis.worldToLocal(hit.point).sub(sample).dot(outward) : -Infinity;
+  };
+  // Seat the guard on the belt or sash, not in a gap between clothing panels.
+  const belt = [0.5, 0.8, 0.2]
+    .map((height) => spine.clone().multiplyScalar(height))
+    .map((point) => ({ point, reach: surfaceReach(point) }))
+    .sort((a, b) => b.reach - a.reach)[0];
+  if (!Number.isFinite(belt.reach))
+    throw new Error('The dagger could not find a waist surface on this character rig');
+  const profile = [{ along: 0, reach: belt.reach }];
+  for (let i = 0; i <= 14; i++) {
+    const along = -above + ((above + below) * i) / 14;
+    const reach = surfaceReach(belt.point.clone().addScaledVector(axis, along));
+    if (Number.isFinite(reach)) profile.push({ along, reach });
+  }
+  // Follow the slope of the outfit without letting one projecting plate push
+  // the entire blade away from the belt.
+  const requiredReach = (lean) =>
+    Math.max(...profile.map(({ along, reach }) => reach - along * lean));
+  let clearance = requiredReach(0);
+  let lean = 0;
+  for (const slope of [-0.09, 0.09, -0.18, 0.18, -0.27, 0.27]) {
+    const reach = requiredReach(slope);
+    if (reach < clearance) {
+      lean = slope;
+      clearance = reach;
+    }
+  }
+  axis.addScaledVector(outward, lean).normalize();
+  const normal = outward.clone().projectOnPlane(axis).normalize();
+  const socket = {
+    above,
+    below,
+    point: belt.point.addScaledVector(outward, clearance),
+    axis,
+    normal,
+    rotation: new three.Quaternion().setFromRotationMatrix(
+      new three.Matrix4().makeBasis(axis.clone().cross(normal), axis, normal)
+    ),
+  };
+  daggerBelts.set(template, socket);
+  return socket;
+}
+
+export function stowedMount({ mesh, handMount, slot, three }, dagger) {
   const rig = combatArmRig(mesh);
-  const { center, side, up, front, halfWidth } = chestFrame(rig, three);
-  const hip = stowedWeaponMount(style) === 'hip';
+  const hip = slot === 'hip';
   const parent = hip ? mesh.getObjectByName('mixamorigHips') : rig.chest;
+  const scale = handMount.parent
+    .getWorldScale(new three.Vector3())
+    .multiply(handMount.scale)
+    .divide(parent.getWorldScale(new three.Vector3()));
+  if (dagger) {
+    const belt = daggerBeltSocket(dagger, scale, three);
+    return {
+      parent,
+      scale,
+      quaternion: belt.rotation,
+      position: belt.point
+        .clone()
+        .addScaledVector(belt.normal, dagger.radius * scale.z)
+        .addScaledVector(belt.axis, -dagger.guard * scale.y),
+    };
+  }
+  const { center, side, up, front, halfWidth } = chestFrame(rig, three);
   const length = center.distanceTo(parent.getWorldPosition(new three.Vector3()));
   const handle = (hip ? parent.getWorldPosition(new three.Vector3()) : center.clone())
     .addScaledVector(side, halfWidth * (hip ? -1.08 : -0.62))
@@ -45,10 +158,7 @@ export function stowedMount({ mesh, handMount, style, three }) {
     parent,
     position: parent.worldToLocal(handle),
     quaternion: parent.getWorldQuaternion(new three.Quaternion()).invert().multiply(rotation),
-    scale: handMount.parent
-      .getWorldScale(new three.Vector3())
-      .multiply(handMount.scale)
-      .divide(parent.getWorldScale(new three.Vector3())),
+    scale,
   };
 }
 
@@ -127,8 +237,12 @@ function transferTime(clip, rig, handMount, backMount, three) {
   return best && best.distance < width * 0.65 ? best.time : null;
 }
 
+export function usesBackCarryMotion(state) {
+  return state?.slot === 'back' && state.style !== 'bow';
+}
+
 export async function prepareWeaponCarryMotion(adapter, token, state, drawn) {
-  if (state.style === 'dagger') return null;
+  if (!usesBackCarryMotion(state)) return null;
   const command = getManualAction(drawn ? 'action-draw-preview' : 'action-sheathe-preview');
   const data = adapter._tokenAnimationData.get(token);
   if (!data?.clipOptions.targetRig) return null;

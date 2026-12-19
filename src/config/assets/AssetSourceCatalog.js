@@ -1,6 +1,7 @@
 import { ASSET_CATALOG_VERSION } from './AssetCatalog.js';
 import { PURE_POLY_ASSETS } from './PurePolyAssets.js';
 import { HEARTHFOLD_CAVE_TILES, HEARTHFOLD_SCENERY_ASSETS } from './HearthfoldAssets.js';
+import { HEARTHFOLD_WEAPON_ASSETS } from './HearthfoldWeaponAssets.js';
 
 const SOURCE_PACKS = [
   {
@@ -505,7 +506,11 @@ const SOURCE_PACKS = [
     modelFiles: 229,
     distinctAssets: 93,
     formats: ['fbx', 'glb', 'blend'],
-    runtimeAssets: [...HEARTHFOLD_SCENERY_ASSETS, ...HEARTHFOLD_CAVE_TILES]
+    runtimeAssets: [
+      ...HEARTHFOLD_SCENERY_ASSETS,
+      ...HEARTHFOLD_CAVE_TILES,
+      ...HEARTHFOLD_WEAPON_ASSETS,
+    ]
       .filter(({ sourcePack }) => sourcePack === 'hearthfold-mines-caves-ruins')
       .map(({ id }) => id),
     use: [
@@ -520,6 +525,12 @@ const SOURCE_PACKS = [
         role: 'private-pilot-cave-scenery',
         consumer: 'src/terrain/flora/BiomePopulation.js',
         detail: 'Selected cave modules, crystals, rocks and ruins for private previews',
+      },
+      {
+        variants: ['equipped', 'stowed'],
+        role: 'private-pilot-sprite-equipment',
+        consumer: 'src/config/assets/HearthfoldWeaponAssets.js',
+        detail: 'The mining pick is a visual proxy for a war pick, not a dedicated combat model',
       },
     ],
   },
@@ -804,6 +815,29 @@ const SOURCE_PACKS = [
         role: 'private-pilot-care-and-garrison',
         consumer: 'src/campaigns/HearthfoldCityCommerceReview.js',
         detail: 'Original-scale treatment cots, washstands, campaign storage and training props',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-weapons-shields',
+    group: 'equipment',
+    name: 'Hearthfold Weapons & Shields (v2.0)',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 211,
+    distinctAssets: 94,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_WEAPON_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-weapons-shields'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['equipped', 'stowed'],
+        role: 'private-pilot-sprite-equipment',
+        consumer: 'src/config/assets/HearthfoldWeaponAssets.js',
+        detail: 'Selected weapon silhouettes only; no shields, ground props, icons or ammunition',
       },
     ],
   },

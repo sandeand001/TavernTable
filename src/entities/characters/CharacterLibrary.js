@@ -11,6 +11,7 @@ import {
 } from '../../config/characters/CharacterImages.js';
 import { validateCharacterImage } from './characterImages.js';
 import { getCharacterDefinition } from '../../config/CharacterCatalog.js';
+import { weaponCarrySlot } from '../../config/WeaponVisualCatalog.js';
 import { copyNpc, nextNpcCopyName, validateNpcCopyGroup } from './NpcCopies.js';
 import { npcCombat } from './NpcCombat.js';
 import { commitStorageChanges } from './storageChanges.js';
@@ -134,6 +135,8 @@ export class CharacterLibrary {
     const character = { ...data.character, id: globalThis.crypto.randomUUID() };
     validateNpcCopyGroup(character);
     delete character.duplicateGroup;
+    this._validate(character);
+    this._reconcileCarrySlots(character);
     this.rest.restore(character, data.rest, data.character.id, data.actions, data.layout);
     return character.id;
   }
@@ -227,6 +230,7 @@ export class CharacterLibrary {
       throw new Error('The saved character has an unsupported or invalid format');
     }
     this._validate(character);
+    this._reconcileCarrySlots(character);
     return character;
   }
 
@@ -574,14 +578,37 @@ export class CharacterLibrary {
   _equip(character, itemId, equipped) {
     const item = character.equipment.find((entry) => entry.id === itemId);
     if (!item || typeof equipped !== 'boolean') throw new Error('Invalid equipment change');
-    const type = this.catalog.get(item.entryId).equipmentType;
-    if (equipped && ['armor', 'shield'].includes(type)) {
+    const entry = this.catalog.get(item.entryId);
+    const slot = weaponCarrySlot(entry);
+    if (equipped && (slot || ['armor', 'shield'].includes(entry.equipmentType))) {
       for (const other of character.equipment) {
-        if (this.catalog.get(other.entryId)?.equipmentType === type) other.equipped = false;
+        if (other === item || !other.equipped) continue;
+        const previous = this.catalog.get(other.entryId);
+        if (
+          slot ? weaponCarrySlot(previous) !== slot : previous.equipmentType !== entry.equipmentType
+        )
+          continue;
+        other.equipped = false;
+        if (character.visualWeaponId === other.id) character.visualWeaponId = item.id;
       }
     }
     item.equipped = equipped;
     if (!equipped && character.visualWeaponId === item.id) character.visualWeaponId = '';
+  }
+
+  _reconcileCarrySlots(character) {
+    const occupants = new Map();
+    for (const item of character.equipment) {
+      if (!item.equipped) continue;
+      const slot = weaponCarrySlot(this.catalog.get(item.entryId));
+      if (!slot) continue;
+      const previous = occupants.get(slot);
+      if (!previous) occupants.set(slot, item);
+      else if (item.id === character.visualWeaponId) {
+        previous.equipped = false;
+        occupants.set(slot, item);
+      } else item.equipped = false;
+    }
   }
 
   attune(id, itemId, attuned) {

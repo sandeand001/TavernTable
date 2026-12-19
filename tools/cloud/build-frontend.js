@@ -38,6 +38,7 @@ const RUNTIME_ASSET_SOURCES = [
   'src/core/ModelPostProcessing.js',
   'src/config/assets/PurePolyAssets.js',
   'src/config/assets/HearthfoldAssets.js',
+  'src/config/assets/HearthfoldWeaponAssets.js',
   'src/config/CharacterCatalog.js',
   'src/config/HumanoidActionCatalog.js',
   'src/config/WeaponVisualCatalog.js',

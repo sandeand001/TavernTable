@@ -262,7 +262,7 @@ function pickStrike(pool, sequence, previousVisual) {
   return eligible[(hash >>> 0) % eligible.length];
 }
 
-export function combatVisualForUse(action, character, catalog, previousVisual = null) {
+export function combatVisualForUse(action, character, catalog, previousVisual = null, drawnStyle) {
   if (action.defenceFor || action.visual?.resolution?.result === 'pending') return null;
   if (action.visual !== undefined) return copyCombatVisual(action.visual);
   let commandId;
@@ -299,7 +299,7 @@ export function combatVisualForUse(action, character, catalog, previousVisual = 
       if (!weapon) throw new Error('The committed attack no longer has an equipped weapon');
       const mode = action.targetingSelection?.mode;
       const ranged = mode ? mode !== 'melee' : weapon.range === 'ranged';
-      const style = equippedWeaponVisual(character, catalog);
+      const style = drawnStyle ?? equippedWeaponVisual(character, catalog);
       const weaponStyle = weaponVisualForEntry(entry);
       commandId = ranged ? 'action-ranged-attack' : 'action-sword-strike';
       if (mode === 'thrown' && weapon.properties.includes('thrown')) {

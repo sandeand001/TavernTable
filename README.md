@@ -401,10 +401,9 @@ old marker viewer, fake NPC records or client-local gameplay.
   not anti-cheat.
   **Draw weapon** and **Stow weapon** on a placed character's sheet do not
   spend an action. They are available in free play and on that creature's
-  turn. A carried sword, axe or dagger must be drawn before using that
-  specific item's attacks, including opportunity attacks. Use **Weapon shown
-  on sprite** in Equipment to choose what to carry after stowing.
-  Bows stay in hand and don't require a separate draw.
+  turn. Draw a mounted weapon (including a bow) before using that item's
+  attacks, including opportunity attacks. With more than one weapon equipped,
+  **Draw weapon** asks which to draw; cancelling leaves both stowed.
   Eligible combatants draw when the first turn starts, not during initiative,
   and stow when combat ends after any final queued attacks finish playing.
   Ending combat enables assigned-player free movement without an active turn.
@@ -1830,13 +1829,31 @@ stays queued until loading finishes and uses the latest requested destination.
 A failed load is reported. Stationary creatures regain their saved furniture pose
 after loading; unfinished movement and entry/exit animations are never resumed.
 
-The sheet's **Equipment** section offers **Weapon shown on sprite** when a
-weapon is equipped. It defaults to the first equipped weapon and can select a
-different equipped item; unequipping or removing the selection returns to
-automatic. Sword, axe, dagger and pick visuals are available now, with
-approximate models for related types. Other weapons remain usable in the rules
-but do not yet have a 3D model. Imp and Puglin's embedded props are hidden to
-avoid duplicate weapons.
+**Add & equip** in the Compendium puts a weapon on the sprite as soon as the
+character change is saved; **Add** alone only puts it in inventory. A longsword
+on the back and a dagger on the hip are both visible. Equipping a spear in the
+back slot unequips the longsword without deleting it. **Weapon to draw** in the
+Equipment section sets the default: **Automatic** uses the first equipped
+weapon in inventory order, or you can save a preference. With several weapons
+equipped, **Draw weapon** lists their names and slots, marks the default, and
+lets you choose a drawable weapon without changing that preference. A lone
+drawable weapon needs no prompt. Choosing a different back-mounted weapon
+plays its supported draw and stow animations just like drawing the default.
+**Stow weapon** puts that weapon away before showing the default again.
+Hip weapons and bows still switch mounts without a carry animation. Reopening
+a campaign restores the saved mount without replaying a draw. Only one weapon
+can be in hand.
+
+Sprites use protected, low-poly Hearthfold models, including distinct long and
+short swords, daggers, axes, spears, polearms, hammers, maces, staves, bows and
+crossbows. A stowed dagger sits against the right rear of the belt, behind the
+resting arm, with its tip angled back along the thigh. Enhanced items share
+the base weapon's appearance. Weapons without
+a matching Hearthfold appearance are identified on the sheet rather than shown
+as an unrelated weapon. Local development hosts need authorized Hearthfold
+model access; the app never serves the purchased source packs as a fallback.
+The unmatched families are blowgun, club, dart, greatclub, morningstar,
+rapier, sickle, sling, trident and whip, plus the 2024 musket and pistol.
 
 Successful standing, grounded weapon attacks and spells also play the matching
 visual action after their rules and resource costs are committed. Unarmed
@@ -2235,8 +2252,8 @@ header and read-only check/save buttons instead of editable ability boxes.
 - Eligible combatants draw their carried weapons when turns begin, not
   during initiative setup if the campaign uses a turn tracker. Ending combat
   puts those weapons away after the last released attacks. In free play,
-  draw before attacking and stow when finished. Swords and axes ride on
-  the back; daggers ride at the hip. Bows stay in hand. Unarmed, spell and
+  draw before attacking and stow when finished. Swords, bows and long weapons
+  ride on the back; daggers and handaxes ride at the hip. Unarmed, spell and
   unsupported weapon attacks keep their existing rules.
 - Actions, bonus actions, reactions and remaining attacks have separate budgets.
   **Action** choices are grouped into vertically stacked **Attacks**, **Spells**

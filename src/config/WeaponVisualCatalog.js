@@ -16,6 +16,81 @@ export const WEAPON_VISUALS = Object.freeze({
 export const ONE_HANDED_BLADE_VISUALS = Object.freeze(['sword', 'axe', 'handaxe', 'dagger']);
 export const HEAVY_BLADE_VISUALS = Object.freeze(['greatsword', 'greataxe']);
 
+// Appearance identifies the model; style identifies compatible combat animations.
+const family = (asset, style, slot, length) =>
+  Object.freeze({ asset: `hearthfold-weapon-${asset}`, style, slot, length });
+export const WEAPON_APPEARANCES = Object.freeze({
+  dagger: family('dagger', 'dagger', 'hip', 0.3),
+  shortsword: family('shortsword', 'sword', 'back', 0.48),
+  longsword: family('longsword', 'sword', 'back', 0.62),
+  greatsword: family('greatsword', 'greatsword', 'back', 0.82),
+  scimitar: family('sabre', 'sword', 'back', 0.56),
+  handaxe: family('handaxe', 'handaxe', 'hip', 0.35),
+  battleaxe: family('handaxe', 'axe', 'back', 0.6),
+  greataxe: family('greataxe', 'greataxe', 'back', 0.78),
+  'war-pick': family('pick', 'pick', 'back', 0.6),
+  spear: family('spear', 'spear', 'back', 1.12),
+  javelin: family('spear', 'spear', 'back', 0.88),
+  pike: family('spear', 'spear', 'back', 1.38),
+  lance: family('spear', 'spear', 'back', 1.32),
+  glaive: family('glaive', 'glaive', 'back', 1.18),
+  halberd: family('halberd', 'halberd', 'back', 1.18),
+  quarterstaff: family('staff', 'staff', 'back', 1.06),
+  mace: family('mace', 'mace', 'hip', 0.43),
+  flail: family('flail', 'flail', 'hip', 0.45),
+  'light-hammer': family('warhammer', 'light-hammer', 'hip', 0.35),
+  warhammer: family('warhammer', 'warhammer', 'back', 0.62),
+  maul: family('warhammer', 'warhammer', 'back', 0.86),
+  shortbow: family('bow', 'bow', 'back', 0.74),
+  longbow: family('bow', 'bow', 'back', 0.92),
+  'hand-crossbow': family('crossbow', 'hand-crossbow', 'hip', 0.38),
+  'light-crossbow': family('crossbow', 'crossbow', 'back', 0.55),
+  'heavy-crossbow': family('crossbow', 'crossbow', 'back', 0.72),
+});
+
+const unmappedSlots = Object.freeze({
+  blowgun: 'back',
+  club: 'hip',
+  dart: 'hip',
+  greatclub: 'back',
+  morningstar: 'hip',
+  musket: 'back',
+  pistol: 'hip',
+  rapier: 'back',
+  sickle: 'hip',
+  sling: 'hip',
+  trident: 'back',
+  whip: 'hip',
+});
+const proficiencyAliases = Object.freeze({
+  'crossbows-heavy': 'heavy-crossbow',
+  'crossbows-light': 'light-crossbow',
+});
+
+function weaponFamily(entry) {
+  const proficiency = entry?.weapon?.proficiency;
+  if (typeof proficiency !== 'string') return null;
+  if (proficiency.startsWith('weapon:')) return proficiency.slice(7);
+  return Object.hasOwn(proficiencyAliases, proficiency)
+    ? proficiencyAliases[proficiency]
+    : proficiency.replace(/s$/, '');
+}
+
+export function weaponAppearanceForEntry(entry) {
+  const key = weaponFamily(entry);
+  return key && Object.hasOwn(WEAPON_APPEARANCES, key) ? key : null;
+}
+
+export function weaponCarrySlot(entry) {
+  const key = weaponFamily(entry);
+  if (key && Object.hasOwn(WEAPON_APPEARANCES, key)) return WEAPON_APPEARANCES[key].slot;
+  return key && Object.hasOwn(unmappedSlots, key) ? unmappedSlots[key] : null;
+}
+
+const styleMounts = new Map(
+  Object.values(WEAPON_APPEARANCES).map(({ style, slot }) => [style, slot])
+);
+
 export function isMeleeWeaponVisual(value) {
   return (
     value === 'pick' ||
@@ -25,41 +100,35 @@ export function isMeleeWeaponVisual(value) {
 }
 
 export function weaponVisualForEntry(entry) {
-  const proficiency = entry?.weapon?.proficiency;
-  if (['daggers', 'weapon:dagger'].includes(proficiency)) return 'dagger';
-  if (['greatswords', 'weapon:greatsword'].includes(proficiency)) return 'greatsword';
-  if (
-    [
-      'longswords',
-      'shortswords',
-      'scimitars',
-      'rapiers',
-      'weapon:longsword',
-      'weapon:shortsword',
-      'weapon:scimitar',
-      'weapon:rapier',
-    ].includes(proficiency)
-  )
-    return 'sword';
-  if (['handaxes', 'weapon:handaxe'].includes(proficiency)) return 'handaxe';
-  if (['battleaxes', 'weapon:battleaxe'].includes(proficiency)) return 'axe';
-  if (['greataxes', 'weapon:greataxe'].includes(proficiency)) return 'greataxe';
-  if (['war-picks', 'weapon:war-pick'].includes(proficiency)) return 'pick';
-  if (['shortbows', 'longbows', 'weapon:shortbow', 'weapon:longbow'].includes(proficiency))
-    return 'bow';
-  return null;
+  return WEAPON_APPEARANCES[weaponAppearanceForEntry(entry)]?.style ?? null;
 }
 
-export function equippedWeaponItem(character, catalog) {
-  if (!character || !catalog) return null;
-  const weapons = character.equipment.filter(
-    (item) => item.equipped && catalog.get(item.entryId)?.weapon
+export function equippedWeaponItems(character, catalog) {
+  if (!character || !catalog) return [];
+  return character.equipment.filter((item) => item.equipped && catalog.get(item.entryId)?.weapon);
+}
+
+export function equippedWeaponItem(
+  character,
+  catalog,
+  { itemId, appearance, drawableOnly = false } = {}
+) {
+  const equipped = equippedWeaponItems(character, catalog);
+  const weapons = drawableOnly
+    ? equipped.filter((item) => weaponAppearanceForEntry(catalog.get(item.entryId)))
+    : equipped;
+  return (
+    (itemId && weapons.find((item) => item.id === itemId)) ||
+    (appearance &&
+      weapons.find((item) => weaponAppearanceForEntry(catalog.get(item.entryId)) === appearance)) ||
+    weapons.find((item) => item.id === character.visualWeaponId) ||
+    weapons[0] ||
+    null
   );
-  return weapons.find((item) => item.id === character.visualWeaponId) ?? weapons[0] ?? null;
 }
 
-export function equippedWeaponEntry(character, catalog) {
-  const selected = equippedWeaponItem(character, catalog);
+export function equippedWeaponEntry(character, catalog, selection) {
+  const selected = equippedWeaponItem(character, catalog, selection);
   return selected ? catalog.get(selected.entryId) : null;
 }
 
@@ -68,10 +137,7 @@ export function equippedWeaponVisual(character, catalog) {
 }
 
 export function stowedWeaponMount(style) {
-  if (style === 'dagger') return 'hip';
-  return ONE_HANDED_BLADE_VISUALS.includes(style) || HEAVY_BLADE_VISUALS.includes(style)
-    ? 'back'
-    : null;
+  return styleMounts.get(style) ?? null;
 }
 
 export function unarmedStrikeLimb(character, catalog) {
@@ -80,7 +146,11 @@ export function unarmedStrikeLimb(character, catalog) {
     : 'right';
 }
 
-export function combatStanceForCharacter(character, library, { weaponDrawn = true } = {}) {
+export function combatStanceForCharacter(
+  character,
+  library,
+  { weaponDrawn = true, weaponLoadout, itemId } = {}
+) {
   if (!character) return 'unarmed';
   if (
     character.hp.current === 0 ||
@@ -89,7 +159,10 @@ export function combatStanceForCharacter(character, library, { weaponDrawn = tru
     )
   )
     return null;
-  const weapon = weaponDrawn ? equippedWeaponEntry(character, library.catalog)?.weapon : null;
+  const appearance = weaponLoadout?.find((row) => row.active)?.appearance;
+  const weapon = weaponDrawn
+    ? equippedWeaponEntry(character, library.catalog, { itemId, appearance })?.weapon
+    : null;
   if (weapon?.range === 'ranged') return 'ranged';
   if (weapon?.properties.includes('two-handed')) return 'heavy';
   if (
@@ -103,5 +176,5 @@ export function combatStanceForCharacter(character, library, { weaponDrawn = tru
 }
 
 export function isWeaponVisual(value) {
-  return typeof value === 'string' && Object.hasOwn(WEAPON_VISUALS, value);
+  return styleMounts.has(value);
 }

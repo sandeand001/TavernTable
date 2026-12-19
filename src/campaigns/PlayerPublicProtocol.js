@@ -25,7 +25,11 @@ import {
   MAX_FOLLOWUP_ROLLS,
   MISSILE_DART_EXPRESSION,
 } from '../entities/characters/combat/HitDamage.js';
-import { isWeaponVisual, stowedWeaponMount } from '../config/WeaponVisualCatalog.js';
+import {
+  isWeaponVisual,
+  stowedWeaponMount,
+  WEAPON_APPEARANCES,
+} from '../config/WeaponVisualCatalog.js';
 import { isDefenceRequest } from '../entities/characters/combat/DefensiveDecisions.js';
 import { COMBAT_STANCES, getManualAction } from '../config/HumanoidActionCatalog.js';
 import {
@@ -75,6 +79,47 @@ const invalid = (message = 'The host returned an invalid public player snapshot'
   throw Object.assign(new Error(message), { code: 'invalid-player-state' });
 };
 const sealedAssets = new WeakSet();
+
+const weaponSlots = ['back', 'hip'];
+const weaponRowKeys = ['slot', 'appearance', 'active', 'drawn'];
+
+function validActorWeapons(actor) {
+  if (
+    (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
+    (actor.weaponDrawn !== undefined &&
+      (typeof actor.weaponDrawn !== 'boolean' || !stowedWeaponMount(actor.weaponVisual)))
+  )
+    return false;
+  if (!Object.hasOwn(actor, 'weaponLoadout')) return true;
+  const rows = actor.weaponLoadout;
+  if (
+    !Array.isArray(rows) ||
+    rows.length > weaponSlots.length ||
+    Object.keys(rows).length !== rows.length
+  )
+    return false;
+  const usedSlots = new Set();
+  let hasActive = false;
+  for (const row of rows) {
+    if (
+      !only(row, weaponRowKeys) ||
+      Object.keys(row).length !== weaponRowKeys.length ||
+      !weaponSlots.includes(row.slot) ||
+      usedSlots.has(row.slot) ||
+      typeof row.appearance !== 'string' ||
+      !Object.hasOwn(WEAPON_APPEARANCES, row.appearance) ||
+      WEAPON_APPEARANCES[row.appearance].slot !== row.slot ||
+      typeof row.active !== 'boolean' ||
+      typeof row.drawn !== 'boolean' ||
+      (row.active && hasActive) ||
+      (row.drawn && !row.active)
+    )
+      return false;
+    usedSlots.add(row.slot);
+    hasActive ||= row.active;
+  }
+  return true;
+}
 
 function validStairRelief(relief, passage, map) {
   if (
@@ -1681,6 +1726,7 @@ function validateLogicalGlimpses(glimpses) {
           'sizeMultiplier',
           'weaponVisual',
           'weaponDrawn',
+          'weaponLoadout',
           'combatStance',
           'hold',
         ]) ||
@@ -1701,9 +1747,7 @@ function validateLogicalGlimpses(glimpses) {
         (actor.squeezing !== undefined && typeof actor.squeezing !== 'boolean') ||
         (actor.sizeMultiplier !== undefined &&
           (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
-        (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
-        (actor.weaponDrawn !== undefined &&
-          (typeof actor.weaponDrawn !== 'boolean' || !stowedWeaponMount(actor.weaponVisual))) ||
+        !validActorWeapons(actor) ||
         (actor.combatStance !== undefined && !combatStance(actor.combatStance)) ||
         (actor.hold !== undefined &&
           (!['wall', 'ledge', 'grip'].includes(actor.poseKind) ||
@@ -1839,6 +1883,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'creatureSize',
         'weaponVisual',
         'weaponDrawn',
+        'weaponLoadout',
         'combatStance',
         'sizeMultiplier',
         'movement',
@@ -1853,9 +1898,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       (actor.owned ? !id(actor.characterId) : actor.characterId !== null) ||
       !(actor.portraitImage === null || typeof actor.portraitImage === 'string') ||
       (actor.creatureSize !== undefined && !TARGET_CREATURE_SIZES.includes(actor.creatureSize)) ||
-      (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
-      (actor.weaponDrawn !== undefined &&
-        (typeof actor.weaponDrawn !== 'boolean' || !stowedWeaponMount(actor.weaponVisual))) ||
+      !validActorWeapons(actor) ||
       (actor.combatStance !== undefined && !combatStance(actor.combatStance)) ||
       (actor.sizeMultiplier !== undefined &&
         (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||

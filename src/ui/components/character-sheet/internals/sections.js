@@ -1,7 +1,11 @@
 import { ABILITIES, SKILLS } from '../../../../entities/characters/CharacterLibrary.js';
 import { escapeHtml as escape } from '../../../characters/escapeHtml.js';
 import { characterActionOptions } from '../../../../entities/characters/combat/actions.js';
-import { weaponVisualForEntry } from '../../../../config/WeaponVisualCatalog.js';
+import {
+  equippedWeaponItems,
+  weaponAppearanceForEntry,
+} from '../../../../config/WeaponVisualCatalog.js';
+import { weaponChoiceLabel } from '../../../characters/WeaponDrawChoice.js';
 import {
   FALL_TRAITS_DEFAULTS,
   MOVEMENT_CONDITIONS,
@@ -213,9 +217,7 @@ export function renderCoreSection(context, character, stats, snapshot = null) {
 
 export function renderEquipmentSection(context, character, stats) {
   const { library } = context.services;
-  const equippedWeapons = character.equipment.filter(
-    (item) => item.equipped && library.catalog.get(item.entryId)?.weapon
-  );
+  const equippedWeapons = equippedWeaponItems(character, library.catalog);
   return `
       <details data-sheet-disclosure="inventory" open><summary><h4>Inventory</h4></summary>
       <div class="sheet-drop-zone" data-drop-kind="inventory" role="region" aria-label="Equipment drop area">
@@ -225,17 +227,17 @@ export function renderEquipmentSection(context, character, stats) {
         Attuned: ${character.equipment.filter((item) => item.attuned).length}/3</p>
       ${
         equippedWeapons.length
-          ? `<label class="sheet-field">Weapon shown on sprite
-              <select aria-label="Weapon shown on sprite" data-character-field="visualWeaponId">
+          ? `<label class="sheet-field">Weapon to draw
+              <select aria-label="Weapon to draw" data-character-field="visualWeaponId">
                 <option value="" ${selected(!character.visualWeaponId)}>Automatic (first equipped)</option>
                 ${equippedWeapons
-                  .map(
-                    (item) =>
-                      `<option value="${escape(item.id)}" ${selected(character.visualWeaponId === item.id)}>${escape(library.catalog.get(item.entryId).name)}${weaponVisualForEntry(library.catalog.get(item.entryId)) ? '' : ' (no sprite model yet)'}</option>`
-                  )
+                  .map((item) => {
+                    const entry = library.catalog.get(item.entryId);
+                    return `<option value="${escape(item.id)}" ${weaponAppearanceForEntry(entry) ? '' : 'disabled'} ${selected(character.visualWeaponId === item.id)}>${escape(weaponChoiceLabel(entry))}</option>`;
+                  })
                   .join('')}
               </select>
-            </label>`
+            </label><p>This is the default. With multiple weapons equipped, Draw weapon lets you choose for that draw. Equipping another weapon in the same slot puts the old one back in inventory.</p>`
           : ''
       }
       <div class="sheet-inventory">

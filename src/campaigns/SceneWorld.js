@@ -432,9 +432,17 @@ export async function restoreCampaignScene(gameManager, scene, library, combat) 
   gm.tokenManager._tokenTypeCounts = typeCounts;
   combat.restore(scene.combat, gm.placedTokens);
   await Promise.all(
-    gm.placedTokens.map((token) =>
-      gm.token3DAdapter.refreshTokenWeapon?.(token, null, { settle: true })
-    )
+    gm.placedTokens.map(async (token) => {
+      try {
+        await gm.token3DAdapter.refreshTokenWeapon?.(token, null, { settle: true });
+      } catch (error) {
+        GameErrors.rendering(error, {
+          component: 'SceneWorld',
+          operation: 'restoreWeaponAppearance',
+          tokenId: token.id,
+        });
+      }
+    })
   );
   const selection = world ? scene.view.focusTokenId : scene.selection;
   const camera = world ? scene.view.camera : scene.camera;

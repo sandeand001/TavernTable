@@ -272,8 +272,12 @@ export function weaponHandleSection(template, height, three) {
 export function fitWeaponHandleGeometry(model, section, girth, handleEnd, three) {
   model.updateMatrixWorld(true);
   const inverse = model.matrixWorld.clone().invert();
-  const blendStart = handleEnd - (handleEnd - section.center.y) * 0.15;
+  const axis = section.axis ?? new three.Vector3(0, 1, 0);
+  const span = handleEnd - section.center.dot(axis);
+  if (!(span > 0) || !(section.radius > 0) || !(girth > 0))
+    throw new Error('Invalid equipped weapon grip dimensions');
   const point = new three.Vector3();
+  const radial = new three.Vector3();
   model.traverse((mesh) => {
     if (!mesh.isMesh) return;
     const basis = inverse.clone().multiply(mesh.matrixWorld);
@@ -281,12 +285,22 @@ export function fitWeaponHandleGeometry(model, section, girth, handleEnd, three)
     const positions = mesh.geometry.getAttribute('position');
     for (let index = 0; index < positions.count; index++) {
       point.fromBufferAttribute(positions, index).applyMatrix4(basis);
-      if (point.y >= handleEnd) continue;
-      const progress = Math.max(0, Math.min(1, (point.y - blendStart) / (handleEnd - blendStart)));
+      radial.copy(point).sub(section.center);
+      const height = radial.dot(axis);
+      radial.addScaledVector(axis, -height);
+      // On grip-authored equipment, a string, knuckle guard or second limb may cross
+      // the same plane. Fit only the wrap, not these separate parts of the silhouette.
+      if (
+        section.axis &&
+        (Math.abs(height) >= span || radial.lengthSq() > (section.radius * 1.35) ** 2)
+      )
+        continue;
+      const distance = section.axis ? Math.abs(height) : height;
+      if (distance >= span) continue;
+      const progress = three.MathUtils.clamp((distance / span - 0.85) / 0.15, 0, 1);
       const weight = 1 - progress * progress * (3 - 2 * progress);
       const scale = 1 + (girth - 1) * weight;
-      point.x = section.center.x + (point.x - section.center.x) * scale;
-      point.z = section.center.z + (point.z - section.center.z) * scale;
+      point.addScaledVector(radial, scale - 1);
       point.applyMatrix4(toMesh);
       positions.setXYZ(index, point.x, point.y, point.z);
     }

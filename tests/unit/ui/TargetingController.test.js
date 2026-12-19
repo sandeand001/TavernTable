@@ -277,12 +277,11 @@ test('only committed attacks and spells start their corresponding creature visua
     { animationKey: blade.visual.animationKey }
   );
   const bow = library.add(caster.characterSheetId, 'item:longbow', { equip: true });
+  session.setWeaponDrawn(caster, true);
   const ranged = await performPlayAction(context, `attack:${bow}`);
-  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(
-    caster,
-    'action-ranged-attack',
-    { animationKey: ranged.visual.animationKey }
-  );
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'combat-ranged-bow', {
+    animationKey: ranged.visual.animationKey,
+  });
   const spell = addSpell('spell:mage-hand');
   const casting = await performPlayAction(context, spell);
   expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-cast-quick', {

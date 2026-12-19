@@ -15,7 +15,10 @@ import { doorwayView } from '../../campaigns/CampaignConnectionGeometry.js';
 import AuthoritativeDiceReplay from '../../systems/dice/AuthoritativeDiceReplay.js';
 import CampaignTraversalPopup from '../campaigns/CampaignTraversalPopup.js';
 import { samePlacement } from '../../scene/token-adapter/SavedPlacements.js';
-import { playAttackVisuals } from '../../scene/token-adapter/AttackCombination.js';
+import {
+  holdAttackWeapons,
+  playAttackVisuals,
+} from '../../scene/token-adapter/AttackCombination.js';
 import { getCharacterDefinition } from '../../config/CharacterCatalog.js';
 import { readDice3DPreference, dicePreferenceParticipant } from '../../config/DicePreferences.js';
 import DefencePrompt from '../characters/DefencePrompt.js';
@@ -421,8 +424,15 @@ export default class PlayerGameApplication {
         (entry) => entry.attackSeries && entry.sceneRevision > this.runtime.revision
       );
     const releaseWeapons = finishingCombat
-      ? this.gameManager.token3DAdapter.holdWeaponDrawn?.(
-          this.state.publicScene.actors.filter((actor) => actor.weaponDrawn).map(({ id }) => id)
+      ? holdAttackWeapons(
+          this.gameManager,
+          this.state.publicScene.actors
+            .filter((actor) =>
+              Object.hasOwn(actor, 'weaponLoadout')
+                ? actor.weaponLoadout.some(({ drawn }) => drawn)
+                : actor.weaponDrawn
+            )
+            .map(({ id }) => id)
         )
       : null;
     let result;

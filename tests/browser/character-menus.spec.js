@@ -29,7 +29,6 @@ test.beforeAll(async () => {
     {
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE: undefined },
     }
   );
   url = await new Promise((resolve, reject) => {
@@ -1080,7 +1079,7 @@ test('assigned player cards place through the host without showing unassigned ch
   }
 });
 
-test('all views show blades drawing and stowing while bows stay in hand', async ({
+test('DM, owner and peer agree on carry slots while one equipped weapon is drawn', async ({
   page,
   browser,
 }) => {
@@ -1093,6 +1092,7 @@ test('all views show blades drawing and stowing while bows stay in hand', async 
     const add = async (name, weapon, appearance, x) => {
       const id = await library.create(name, { tokenAppearance: appearance });
       await library.add(id, weapon, { equip: true });
+      if (weapon === 'item:longsword') await library.add(id, 'item:dagger', { equip: true });
       const { token } = await placeSavedCharacter(gm, id, x, 12, { appearance });
       const invite = await library.store.sessionCall('createInvite', [gm.campaign.id, { name }]);
       await library.store.sessionCall('assignCharacter', [gm.campaign.id, invite.id, id, true]);
@@ -1120,28 +1120,71 @@ test('all views show blades drawing and stowing while bows stay in hand', async 
       join(contexts[0], playerInvite),
       join(contexts[1], peerInvite),
     ]);
-    const allMounted = async (bone, id = tokenId) => {
+    const allMounted = async (bone, id = tokenId, prop = 'EquippedWeapon', appearance = null) => {
       await Promise.all(
         [page, player, peer].map((viewer) =>
           viewer.waitForFunction(
-            ({ id, bone }) =>
-              window.gameManager?.placedTokens
-                .find((t) => t.id === id)
-                ?.__threeMesh?.getObjectByName('EquippedWeapon')?.parent?.name === bone,
-            { id, bone }
+            ({ id, bone, prop, appearance, hasArt }) => {
+              const mesh = window.gameManager?.placedTokens.find((t) => t.id === id)?.__threeMesh;
+              if (!mesh) return false;
+              const weapon = mesh.getObjectByName(prop);
+              return hasArt
+                ? !!weapon?.userData.weaponAppearance &&
+                    (!appearance || weapon.userData.weaponAppearance === appearance) &&
+                    weapon.parent?.name === bone
+                : !weapon;
+            },
+            {
+              id,
+              bone,
+              prop,
+              appearance,
+              hasArt: !!process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+            }
           )
         )
       );
     };
-    await Promise.all([allMounted('mixamorigSpine2'), allMounted('mixamorigLeftHand', archerId)]);
+    await Promise.all([
+      allMounted('mixamorigSpine2'),
+      allMounted('mixamorigSpine2', archerId),
+      allMounted('mixamorigHips', tokenId, 'CarriedWeapon:hip'),
+    ]);
     const archer = peer.locator('[data-player-character]').filter({ hasText: 'Carry Archer' });
     await archer.locator(':scope > summary').click();
     await archer.getByRole('button', { name: 'Open sheet' }).click();
     const archerSheet = peer.getByRole('dialog', { name: 'Character sheets' });
     await archerSheet.getByRole('button', { name: 'Combat', exact: true }).click();
     const bow = archerSheet.getByRole('button', { name: 'Use Longbow', exact: true });
+    await expect(bow).toBeDisabled();
+    await archerSheet.getByRole('button', { name: 'Draw weapon' }).click();
     await expect(bow).toBeEnabled();
-    await expect(archerSheet.getByRole('button', { name: 'Draw weapon' })).toHaveCount(0);
+    await allMounted('mixamorigLeftHand', archerId);
+    if (process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE) {
+      const stringTravel = await peer.evaluate(async (id) => {
+        const { positionBowString } = await import('/src/scene/token-adapter/CombatProps.js');
+        const gm = window.gameManager;
+        const weapon = gm.placedTokens
+          .find((t) => t.id === id)
+          .__threeMesh.getObjectByName('EquippedWeapon');
+        const model = weapon.children[0];
+        const { nock } =
+          gm.modelAssetCache.getModelDescriptor('hearthfold-weapon-bow').equipment.attachments;
+        const string = model.getObjectByName('HF_Wep_Bow_Iron_01_StringUpper');
+        const rest = new gm.threeSceneManager.three.Vector3().fromArray(nock);
+        const anchor = string.worldToLocal(model.localToWorld(rest.clone()));
+        try {
+          positionBowString(
+            weapon,
+            model.localToWorld(rest.clone().add(new gm.threeSceneManager.three.Vector3(0, 0, -0.5)))
+          );
+          return rest.z - model.worldToLocal(string.localToWorld(anchor)).z;
+        } finally {
+          positionBowString(weapon);
+        }
+      }, archerId);
+      expect(stringTravel).toBeGreaterThan(0.25);
+    }
     const card = player.locator('[data-player-character]').filter({ hasText: 'Carry Knight' });
     await card.locator(':scope > summary').click();
     await card.getByRole('button', { name: 'Open sheet' }).click();
@@ -1156,16 +1199,76 @@ test('all views show blades drawing and stowing while bows stay in hand', async 
     const sword = sheet.getByRole('button', { name: 'Use Longsword', exact: true });
     const draw = sheet.getByRole('button', { name: 'Draw weapon' });
     const stow = sheet.getByRole('button', { name: 'Stow weapon' });
+    const dagger = sheet.getByRole('button', { name: 'Use Dagger', exact: true });
+    const picker = player.getByRole('dialog', { name: 'Choose a weapon to draw' });
+    const options = picker.getByLabel('Equipped weapon');
     await expect(sword).toBeDisabled();
     await draw.click();
+    await expect(picker).toContainText('Automatic: first equipped in inventory order');
+    await expect(options.locator('option:checked')).toHaveText('Longsword (back) — default');
+    await picker.getByRole('button', { name: 'Cancel' }).click();
+    await expect(picker).toHaveCount(0);
+    await expect(dagger).toBeDisabled();
+    await draw.click();
+    await options.selectOption({ label: 'Dagger (hip)' });
+    await picker.getByRole('button', { name: 'Draw weapon' }).click();
+    await expect(dagger).toBeEnabled();
+    await expect(sword).toBeDisabled();
+    await Promise.all([
+      allMounted('mixamorigRightHand', tokenId, 'EquippedWeapon', 'dagger'),
+      allMounted('mixamorigSpine2', tokenId, 'CarriedWeapon:back', 'longsword'),
+    ]);
+    await stow.click();
+    await expect(dagger).toBeDisabled();
+    await equipmentTab.click();
+    const preference = sheet.getByLabel('Weapon to draw');
+    await expect(preference).toHaveValue('');
+    await preference.selectOption({ label: 'Dagger (hip)' });
+    await combatTab.click();
+    await draw.click();
+    await expect(options.locator('option:checked')).toHaveText('Dagger (hip) — default');
+    await options.selectOption({ label: 'Longsword (back)' });
+    const viewers = [page, player, peer];
+    if (process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE) {
+      await Promise.all(
+        viewers.map((viewer) =>
+          viewer.evaluate((id) => {
+            const gm = window.gameManager;
+            const token = gm.placedTokens.find((t) => t.id === id);
+            const motion = gm.token3DAdapter._tokenAnimationData.get(token);
+            const completed = (window.completedSwordCarry = []);
+            const observe = ({ action }) => {
+              if (action === motion.actions.combatReadyWeaponCarry) completed.push('draw');
+              if (action === motion.actions.combatStowWeaponCarry) completed.push('stow');
+              if (completed.length === 2) motion.mixer.removeEventListener('finished', observe);
+            };
+            motion.mixer.addEventListener('finished', observe);
+          }, tokenId)
+        )
+      );
+    }
+    await picker.getByRole('button', { name: 'Draw weapon' }).click();
     await expect(sword).toBeEnabled();
     await allMounted('mixamorigRightHand');
+    await allMounted('mixamorigHips', tokenId, 'CarriedWeapon:hip');
     await equipmentTab.click();
     await expect(equipmentAttack).toBeEnabled();
     await combatTab.click();
     await stow.click();
     await expect(sword).toBeDisabled();
-    await allMounted('mixamorigSpine2');
+    await allMounted('mixamorigSpine2', tokenId, 'CarriedWeapon:back', 'longsword');
+    if (process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE) {
+      await Promise.all(
+        viewers.map((viewer) =>
+          expect
+            .poll(() => viewer.evaluate(() => window.completedSwordCarry))
+            .toEqual(['draw', 'stow'])
+        )
+      );
+    }
+    await equipmentTab.click();
+    await preference.selectOption('');
+    await combatTab.click();
     await page.evaluate(async (id) => {
       const gm = window.gameManager;
       gm.characterServices.combat.startTurn(gm.placedTokens.find((token) => token.id === id));
@@ -1184,8 +1287,12 @@ test('all views show blades drawing and stowing while bows stay in hand', async 
     });
     await expect(sheet.getByText('No active turn', { exact: true })).toBeVisible();
     await expect(sword).toBeDisabled();
-    await Promise.all([allMounted('mixamorigSpine2'), allMounted('mixamorigLeftHand', archerId)]);
-    await expect(bow).toBeEnabled();
+    await Promise.all([
+      allMounted('mixamorigSpine2'),
+      allMounted('mixamorigSpine2', archerId),
+      allMounted('mixamorigHips', tokenId, 'CarriedWeapon:hip'),
+    ]);
+    await expect(bow).toBeDisabled();
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
