@@ -1241,6 +1241,10 @@ test('the host records Magic Missile damage by dart and masks invisible target i
     actionId: 'action-cast-quick',
     animationKey: 'actionCastQuick',
     missiles,
+    spellImpact: expect.objectContaining({
+      kind: 'direct',
+      cues: [0, 1, 2].map((beat) => expect.objectContaining({ beat, targetId: 'token-2' })),
+    }),
   });
   expect(() =>
     validatePlayerCommandResult(result, { cachedAssets: state.publicScene.assets })
@@ -1248,6 +1252,7 @@ test('the host records Magic Missile damage by dart and masks invisible target i
   const occluded = { publicScene: { actors: [state.publicScene.actors[0]] }, maps: state.maps };
   const scoped = scopePlayerReceipt(result.receipt, occluded);
   expect(scoped.visual).not.toHaveProperty('missiles');
+  expect(scoped.visual.spellImpact.cues).toEqual([]);
   expect(scoped.followupRolls.map(({ targetTokenId }) => targetTokenId)).toEqual([
     null,
     null,
@@ -4860,6 +4865,7 @@ test('another authorized client sees the committed canonical placement and exact
       'medium.depth',
       'surface.climb',
       'initiative.roll',
+      'spell.save',
     ],
     ownedTokens: [
       {
@@ -7489,6 +7495,11 @@ test('Scorching Ray resolves every allocated physical attack before one canonica
   expect(used.body.result.receipt.visual).toEqual({
     actionId: 'action-cast-quick',
     animationKey: 'actionCastQuick',
+    spellImpact: expect.objectContaining({
+      damageType: 'fire',
+      kind: 'direct',
+      cues: [0, 1, 2].map((beat) => expect.objectContaining({ beat, targetId: 'token-2' })),
+    }),
   });
   const rolls = used.body.result.receipt.rolls;
   expect(rolls).toHaveLength(3);

@@ -204,8 +204,13 @@ export function isCombatVisual(visual) {
         visual.contact === undefined &&
         visual.defence === undefined &&
         visual.resolution === undefined &&
-        visual.spellImpact === undefined &&
-        isMissileVolley(visual.missiles))) &&
+        isMissileVolley(visual.missiles) &&
+        (visual.spellImpact === undefined ||
+          (isSpellImpact(visual.spellImpact) &&
+            visual.spellImpact.kind === 'direct' &&
+            visual.spellImpact.cues.every(({ targetId }) =>
+              visual.missiles.some(({ tokenId }) => tokenId === targetId)
+            ))))) &&
     (visual.spellImpact === undefined ||
       (definition.strike?.projectile === 'bolt' &&
         visual.resolution === undefined &&

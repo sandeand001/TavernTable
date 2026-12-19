@@ -1448,7 +1448,8 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
         tokenEntry,
         definition,
         data.clips[playbackKey],
-        options.spellImpact
+        options.spellImpact,
+        !!options.missiles
       );
       requireGrounded();
     }

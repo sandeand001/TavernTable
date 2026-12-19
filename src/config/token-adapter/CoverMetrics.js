@@ -41,7 +41,7 @@ export const COVER_POSES = {
     'src/config/token-adapter/MannequinConfig.js':
       '32e48e770a7fa010ca54b11b8aadf2a07e9e0996eebbc19e578aacc1212f06e8',
     'src/scene/token-adapter/AnimationController.js':
-      '53abc957552f2a51de057c19d985e740b5ff5e953f716418320edf07fa24262e',
+      '1b3b49f27eec739d1f72b3e13fa41cc23f872de3a1cc62374c2fcbb61cc1251e',
     'src/scene/token-adapter/HumanoidMotionPack.js':
       '098a3c7ccdb08087d6a5268840f9c387c21c223a0fdcfae3e018dce5970c76a9',
     'src/scene/token-adapter/HumanoidRig.js':
@@ -49,7 +49,7 @@ export const COVER_POSES = {
     'src/scene/token-adapter/ManualActionMotion.js':
       'f3cd5ba10c4a080371c48d577840d455602f427db950b56362bbabd3eecc1eb1',
     'src/scene/token-adapter/MeshFactory.js':
-      '1e62794ab8b60e5f42dec5277ac37d28449caafbd35ad56e3322d0b6501ae858',
+      '84c82267f84857ee106319179d4f5d94984c7be85fe532b13ace0bf25fbf6e72',
     'src/scene/token-adapter/WeaponVisuals.js':
       'd2170f49f3ecf96c981089ce4bbd28dd398d9a484c2bba6b783a21d75799bae3',
     'src/scene/token-adapter/spatial/RootMotion.js':

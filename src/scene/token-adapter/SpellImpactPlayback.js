@@ -18,7 +18,14 @@ import { combatHeading, spellAimPoint } from './SelectionEffects.js';
 const DEFENCE_RECOVERY = 0.29;
 const isHit = (outcome) => outcome === 'hit' || outcome === 'partial';
 
-export async function prepareSpellPlayback(adapter, caster, definition, duration, impact) {
+export async function prepareSpellPlayback(
+  adapter,
+  caster,
+  definition,
+  duration,
+  impact,
+  volley = false
+) {
   if (!isSpellImpact(impact) || definition.strike?.projectile !== 'bolt')
     throw new Error('The spell impact does not match this cast');
   const gm = adapter.gameManager;
@@ -72,9 +79,10 @@ export async function prepareSpellPlayback(adapter, caster, definition, duration
     throw new Error('The cast has no readable release and impact timing');
   const hasHit = impact.cues.some(({ outcome }) => isHit(outcome));
   const maxBeat = Math.max(0, ...impact.cues.map(({ beat }) => beat));
-  const beatSpacing = maxBeat
-    ? Math.min(0.13, Math.max(0, tail - (hasHit ? 0.36 : DEFENCE_RECOVERY)) / maxBeat)
-    : 0;
+  const beatSpacing =
+    maxBeat && !volley
+      ? Math.min(0.13, Math.max(0, tail - (hasHit ? 0.36 : DEFENCE_RECOVERY)) / maxBeat)
+      : 0;
   const recovery = Math.min(SPELL_HIT_DURATION, tail - beatSpacing * maxBeat);
   const targets = impact.cues.flatMap((cue) => {
     const target = gm.placedTokens.find(({ id }) => id === cue.targetId);
@@ -119,7 +127,7 @@ export async function prepareSpellPlayback(adapter, caster, definition, duration
     flights.push({ prop, point, at, start: release + at - firstHit, from: null });
   };
   if (flash) project(flash.position, firstHit);
-  else if (impact.kind === 'direct') {
+  else if (impact.kind === 'direct' && !volley) {
     for (const { cue, center, direction, at } of targets) {
       const endpoint = center.clone().add(new three.Vector3(0, tile * 0.45, 0));
       if (direction && ['evade', 'whiff'].includes(cue.outcome))
