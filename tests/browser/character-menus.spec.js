@@ -101,6 +101,45 @@ async function floorPoint(page, gridX, gridY) {
   );
 }
 
+test('Terrain Mode fits the sidebar without a Wall tool', async ({ page }) => {
+  await openCampaign(page, 'Terrain tools layout');
+  await page.getByRole('tab', { name: /Map creation/ }).click();
+  await page.getByText('Terrain Mode', { exact: true }).click();
+  const tools = page.locator('#terrain-tools');
+  await expect(tools).toBeVisible();
+  for (const width of [1280, 800, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    const overflow = await tools.evaluate((root) => {
+      const bounds = root.getBoundingClientRect();
+      return [
+        ...root.querySelectorAll('.tool-group, .tool-buttons, .scale-mark, .setting-item, button'),
+      ]
+        .filter((element) => {
+          const box = element.getBoundingClientRect();
+          return (
+            box.width > 0 &&
+            (box.x < bounds.x - 1 ||
+              box.right > bounds.right + 1 ||
+              element.scrollWidth > element.clientWidth + 1)
+          );
+        })
+        .map((element) => element.id || element.className || element.textContent.trim());
+    });
+    expect.soft(overflow, `Terrain Mode at ${width}px`).toEqual([]);
+  }
+  expect.soft(await tools.getByRole('button', { name: /\bwall\b/i }).count()).toBe(0);
+  for (const name of [
+    'Raise terrain height',
+    'Lower terrain height',
+    'Paint difficult ground',
+    'Erase manual difficult ground',
+    'Undo terrain edit',
+    'Redo terrain edit',
+  ]) {
+    await expect(tools.getByRole('button', { name, exact: true })).toBeVisible();
+  }
+});
+
 test('difficult terrain painting is visible, undoable and persistent without changing ground height', async ({
   page,
 }) => {

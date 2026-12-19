@@ -16,20 +16,10 @@ export function getCreatureButtons() {
 /** Returns terrain tool buttons. */
 export function getTerrainToolButtons() {
   return {
-    raiseBtn: document.getElementById('terrain-raise-btn'),
-    lowerBtn: document.getElementById('terrain-lower-btn'),
-    wallBtn: document.getElementById('terrain-wall-btn'),
-    difficultBtn: document.getElementById('terrain-difficult-btn'),
-    clearDifficultBtn: document.getElementById('terrain-clear-difficult-btn'),
-  };
-}
-
-export function getTerrainWallControls() {
-  return {
-    controlsEl: document.getElementById('terrain-wall-controls'),
-    heightInput: document.getElementById('terrain-wall-height'),
-    fillSelect: document.getElementById('terrain-wall-fill'),
-    brushControlsEl: document.getElementById('terrain-brush-size-controls'),
+    raise: document.getElementById('terrain-raise-btn'),
+    lower: document.getElementById('terrain-lower-btn'),
+    difficult: document.getElementById('terrain-difficult-btn'),
+    'clear-difficult': document.getElementById('terrain-clear-difficult-btn'),
   };
 }
 

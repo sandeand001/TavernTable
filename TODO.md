@@ -57,12 +57,10 @@ Backlog status (reconciled 2026-12-03):
 
 - [x] **Restore normal colors after Terrain Mode** - Refresh baked mesh colors
       after saving heights, including selected biome colors and delayed exits.
-- [x] **Simple wall and box drawing** - Click-drag lines, Filled rectangles or
-      hollow Outline boxes in any direction, with separate style/height controls,
-      live 3D preview, release-to-place, and
-      cancellation before committing. Set the exact target elevation, including
-      cutting higher terrain and negative-level trenches.
-- [x] **Transactional height editing and history** - Raise, Lower and Wall
+- [x] **Retire the Terrain Mode Wall button** - Remove its menu binding without
+      changing existing walls or saved terrain. The remaining buttons and
+      height labels fit the sidebar on desktop and narrow screens.
+- [x] **Transactional height editing and history** - Raise and Lower
       preview without changing gameplay or saved heights; commit on release and
       cancel safely. Undo/Redo restores whole gestures and Clear Grid, with a
       100-edit session history and explicit load/resize/generation resets.

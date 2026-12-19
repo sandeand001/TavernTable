@@ -899,9 +899,10 @@ The active-character selector is wired into the authenticated player viewer.
 ## Terrain editing and walls
 
 Open **Map creation**, scroll to **Terrain Tools** and enable **Terrain Mode**.
-Elevation colors are an editing
-aid only: turning the mode off restores the normal grid color or the selected
-biome palette while keeping the edited heights.
+The editing buttons and height scale fit the sidebar at narrow widths. The
+manual **Wall** button is retired; existing walls and saved terrain are unchanged.
+Elevation colors are an editing aid only: turning the mode off restores the
+normal grid color or the selected biome palette while keeping the edited heights.
 
 **Difficult ground** paints explicit five-foot map cells; **Erase difficulty**
 removes those manual markings. The ochre tint follows existing terrain faces:
@@ -927,11 +928,10 @@ Cross-room/floor propagation, partial/conditional changes, nonstandard costs suc
 as Plant Growth, and remaining climbing/swimming/squeezing, dedicated-speed and
 terrain-ignoring feature rules require manual adjudication pending the rules audit.
 
-Raise, Lower and Wall now preview the complete gesture without changing
+Raise and Lower preview the complete gesture without changing
 gameplay heights. Release on the board to commit it as one edit. Escape, losing
 focus, leaving the canvas, changing tools or brush size, or turning Terrain Mode
-off discards the unfinished preview. Wall height and Filled/Outline settings can
-be adjusted while a wall preview is open without applying it.
+off discards the unfinished preview.
 
 For manual trees, the brush shows teal where the trunk fits, amber where it
 will be reduced, and red where the ground cannot support it. Family buttons
@@ -1203,10 +1203,9 @@ The outline builder remains planned. Changing the viewed map is not a creature t
 
 #### Visual structure builder
 
-Open **Terrain Mode → Build**. Illustrated cards select **Wall**, **Turret**,
-**Dome**, **Building**, **Cave**, **Tunnel**, **Castle wall** or **Cellar**. This replaces the numeric
-Add/Carve/proof panel and consolidates the old Wall button into the same workflow;
-Raise/Lower sculpting and flora controls remain.
+The manual **Build** and **Wall** menus are retired. These notes describe the
+previous builder workflow and the geometry retained in saved or generated maps,
+not commands available in Terrain Mode.
 
 - Drag a wall or tunnel to choose its length and direction, including diagonals.
   A translucent ghost and a length readout preview the placement; release commits.

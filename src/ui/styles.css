@@ -1729,11 +1729,6 @@ body.right-sidebar-collapsed #game-container {
   max-width: 60px;
 }
 
-#terrain-wall-fill {
-  width: 100px;
-  max-width: 100px;
-}
-
 /* Settings Panel */
 .setting-item {
   display: flex;
@@ -1958,13 +1953,14 @@ body.right-sidebar-collapsed #game-container {
 
 /* Tool buttons */
 .tool-buttons {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 .terrain-tool-btn {
-  flex: 1;
-  padding: 10px 14px;
+  padding: 10px 8px;
+  overflow-wrap: anywhere;
   background: linear-gradient(180deg, rgba(72, 84, 110, 0.85), rgba(32, 37, 48, 0.92));
   color: #ecf0ff;
   border: 1px solid rgba(148, 163, 184, 0.2);
@@ -2166,7 +2162,7 @@ body.right-sidebar-collapsed #game-container {
 
 .height-scale {
   display: grid;
-  grid-template-columns: repeat(21, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(1.25rem, 1fr));
   margin-top: 8px;
   padding: 2px 0;
   background: rgba(255, 255, 255, 0.06);
@@ -2298,16 +2294,6 @@ body.right-sidebar-collapsed #game-container {
 
 /* Responsive adjustments for terrain tools */
 @media (width <=768px) {
-  .tool-buttons {
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .terrain-tool-btn {
-    padding: 10px;
-    font-size: 16px;
-  }
-
   .brush-controls {
     gap: 15px;
   }

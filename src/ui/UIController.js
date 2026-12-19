@@ -24,7 +24,6 @@ import { persistPlayerDiceColor, readPlayerDiceColor } from '../config/PlayerDic
 
 import {
   getTerrainToolButtons,
-  getTerrainWallControls,
   getTerrainHistoryControls,
   getGridSizeInputs,
   getTerrainResetButton,
@@ -471,20 +470,9 @@ function attachDynamicUIHandlers() {
     ensureTokenDropTargets();
 
     // Terrain tool buttons
-    const { raiseBtn, lowerBtn, wallBtn, difficultBtn, clearDifficultBtn } =
-      getTerrainToolButtons();
-    for (const [tool, button] of [
-      ['raise', raiseBtn],
-      ['lower', lowerBtn],
-      ['wall', wallBtn],
-      ['difficult', difficultBtn],
-      ['clear-difficult', clearDifficultBtn],
-    ]) {
+    for (const [tool, button] of Object.entries(getTerrainToolButtons())) {
       if (button && !button.dataset.boundTerrainHandler) {
-        button.addEventListener('click', () => {
-          if (tool === 'wall') window.gameManager?.terrainEngine?.setConstructionTool('wall');
-          else setTerrainTool(tool);
-        });
+        button.addEventListener('click', () => setTerrainTool(tool));
         button.dataset.boundTerrainHandler = 'true';
       }
     }
@@ -729,20 +717,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function syncTerrainToolControls(tool) {
   const construction = window.gameManager?.terrainEngine?.constructionTool;
-  const { raiseBtn, lowerBtn, wallBtn, difficultBtn, clearDifficultBtn } = getTerrainToolButtons();
-  for (const [value, button] of [
-    ['raise', raiseBtn],
-    ['lower', lowerBtn],
-    ['wall', wallBtn],
-    ['difficult', difficultBtn],
-    ['clear-difficult', clearDifficultBtn],
-  ]) {
+  for (const [value, button] of Object.entries(getTerrainToolButtons())) {
     if (!button) continue;
-    const active = construction ? construction === 'wall' && value === 'wall' : tool === value;
+    const active = !construction && tool === value;
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
   }
-  const { brushControlsEl } = getTerrainWallControls();
+  const brushControlsEl = document.getElementById('terrain-brush-size-controls');
   if (brushControlsEl) brushControlsEl.hidden = !!construction || tool === 'wall';
 }
 
@@ -770,7 +751,7 @@ function syncTerrainHistoryControls() {
 
 /**
  * Set the active terrain tool
- * @param {string} tool - Tool name ('raise', 'lower', or 'wall')
+ * @param {string} tool - Tool name ('raise', 'lower', 'difficult', or 'clear-difficult')
  */
 function setTerrainTool(tool) {
   try {
@@ -786,7 +767,7 @@ function setTerrainTool(tool) {
     logger.log(LOG_LEVEL.DEBUG, 'Terrain tool selected', LOG_CATEGORY.USER, {
       context: 'setTerrainTool',
       selectedTool: tool,
-      uiUpdated: !!getTerrainToolButtons().wallBtn,
+      uiUpdated: !!getTerrainToolButtons()[tool],
     });
   } catch (error) {
     new ErrorHandler().handle(error, ERROR_SEVERITY.MEDIUM, ERROR_CATEGORY.INPUT, {
