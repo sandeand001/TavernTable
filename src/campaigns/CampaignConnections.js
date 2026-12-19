@@ -384,7 +384,19 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     throw new Error('Connection travel requires a ground or flying movement mode');
   const flying = options.travelMode === 'fly';
   const ladder = connection.kind === 'ladder';
-  const physicalLadderMode = ladder && !flying && world.getMovementRules().walking === 'physical';
+  // Inclined rails use the authored floor-to-floor path, not vertical grip stops.
+  const inclinedLadder =
+    ladder &&
+    connection.pathFeet.some((point, i, path) => {
+      if (!i) return false;
+      const previous = path[i - 1];
+      return (
+        Math.abs(point.y - previous.y) > EPSILON &&
+        Math.hypot(point.x - previous.x, point.z - previous.z) > EPSILON
+      );
+    });
+  const physicalLadderMode =
+    ladder && !inclinedLadder && !flying && world.getMovementRules().walking === 'physical';
   const dimensions =
     connection.kind === 'window' || physicalLadderMode
       ? windowCreatureDimensions(options.creatureSize)
@@ -584,7 +596,7 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     // The run of an inclined ladder is not a separate horizontal walk.
     // Charge twice the length along the rails, and normal cost on the decks.
     cost +=
-      ladder && !flying && Math.abs(previous.y - current.y) > EPSILON
+      inclinedLadder && !flying && Math.abs(previous.y - current.y) > EPSILON
         ? 2 * Math.hypot(current.x - previous.x, current.y - previous.y, current.z - previous.z)
         : distance(previous, current);
   }
