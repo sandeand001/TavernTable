@@ -112,6 +112,7 @@ test('a follow-up completed after clearing appears once even when its original u
   const sword = library.add(token.characterSheetId, 'item:longsword');
   library.equip(token.characterSheetId, sword, true);
   const session = sheets.gameManager.characterServices.combat;
+  session.setWeaponDrawn(token, true, sword);
   const used = session.useAction(token, `attack:${sword}`);
   const followup = used.followups[0];
   const scope = session.captureRoll(token);

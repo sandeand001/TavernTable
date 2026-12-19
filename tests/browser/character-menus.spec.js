@@ -1125,6 +1125,9 @@ test('character groups collapse, creation uses a dialog, and map removal keeps t
     'Female Archer',
     'Armored Knight',
     'Zombie',
+    ...(process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+      ? ['Elf (female)', 'Elf (male)', 'Orc (female)', 'Orc (male)', 'Imp', 'Puglin']
+      : []),
   ]);
   await expect(dialog.getByLabel('NPC disposition')).toBeHidden();
   await dialog.getByLabel('Character type').selectOption('npc');

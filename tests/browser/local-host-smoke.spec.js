@@ -346,6 +346,8 @@ test('Enlarge and Reduce resize the actual creature model and restore it after r
   await expect(sharedStatus).toContainText('up to date');
   const characters = await page.evaluate(async () => {
     const gm = window.gameManager;
+    // Measure constant-speed grid strides; physical pivots and turns modulate cadence.
+    await gm.sceneAutosave.changeWalkingMetric('grid');
     const library = gm.characterServices.library;
     const casterId = await library.create('Size caster');
     await library.edit(casterId, { classId: 'wizard', level: 10 });
@@ -3698,6 +3700,8 @@ test('a player can pick and walk on a generated ramp', async ({ page, browser })
       },
       { seed: 1, densityMultiplier: 1.65, assetPack: 'hearthfold' }
     );
+    // Grid traversal offers a fixed-cost confirmation rather than walking straight through.
+    await gm.sceneAutosave.changeWalkingMetric('grid');
     const library = gm.characterServices.library;
     const id = await library.create('Ramp explorer');
     await library.edit(id, { speed: 80 });
@@ -5811,6 +5815,8 @@ test('a player can use a level entrance and a guarded proportional staircase', a
       const { generateHearthfoldAllBuildingsOverview } =
         await import('/src/campaigns/CampaignBiomeGeneration.js');
       await generateHearthfoldAllBuildingsOverview(gm);
+      // A foot click offers the whole staircase in grid mode, not an individual tread.
+      await gm.sceneAutosave.changeWalkingMetric('grid');
       const world = gm.campaignWorld;
       const exteriorId = gm.campaignMapId;
       const door = world

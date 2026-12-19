@@ -1655,12 +1655,12 @@ export default class CombatSession {
       if (
         this.active &&
         entry.reset === 'turn' &&
-        (this._state(token).customTurnUses[entry.id] || 0) >= entry.maximum
+        (this.states.get(token)?.customTurnUses[entry.id] || 0) >= entry.maximum
       )
         return false;
     }
     if (!this.active) return !action.requiresCombat;
-    const state = this._state(token);
+    const state = this.states.get(token) ?? createInitialCombatState();
     if (action.offTurnOnly && this.activeToken === token) return false;
     if (action.npcOwnTurnLimit && (state.customTurnUses[action.id] || 0) >= action.npcOwnTurnLimit)
       return false;

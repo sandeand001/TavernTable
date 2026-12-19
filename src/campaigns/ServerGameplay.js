@@ -241,8 +241,7 @@ function combatRuntime(scene, library, undo, getLocationId) {
     const retained = entries.filter((entry) =>
       history.some((row) => row.sequence === entry.sequence && !row.undone)
     );
-    combat.status(actor);
-    combat.states.get(actor).undo = copy(retained);
+    if (retained.length) combat._state(actor).undo = copy(retained);
   }
   return { actors, combat };
 }

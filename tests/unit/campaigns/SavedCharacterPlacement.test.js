@@ -4,6 +4,7 @@ import { TextDecoder } from 'node:util';
 
 import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import CampaignAutosave from '../../../src/campaigns/CampaignAutosave.js';
+import { encodeScene } from '../../../src/campaigns/CampaignScene.js';
 import { placeSavedCharacter } from '../../../src/campaigns/SavedCharacterPlacement.js';
 import { getTokenCharacter } from '../../../src/ui/characters/characterServices.js';
 import { SavedCharacterSheets } from '../../../src/ui/sessions/PlayerCharacterSheets.js';
@@ -53,7 +54,13 @@ beforeEach(async () => {
     library: services.library,
     combat: gm.characterServices.combat,
   });
-  await autosave.start(sceneState({ ruleset: '2024', name: 'Unlinked creature' }));
+  const scene = sceneState({ ruleset: '2024', name: 'Unlinked creature' });
+  // A legacy board must already have a checkpoint before autosave starts.
+  await services.library.saveScene((library) => ({
+    scene,
+    value: encodeScene(scene, { ruleset: '2024', library }),
+  }));
+  await autosave.start(scene);
 });
 
 afterEach(() => {

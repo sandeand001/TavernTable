@@ -1717,11 +1717,19 @@ for (const [entryId, targeting] of [
         ...(targeting.targets ? { choice: { slotLevel: 2 } } : {}),
       };
       const accepted = await connection.call('playerCommand', [f.campaign.id, command]);
-      assert.deepEqual(accepted.receipt.visual, {
+      const { spellImpact, ...cast } = accepted.receipt.visual;
+      assert.deepEqual(cast, {
         actionId: 'action-cast-quick',
         animationKey: 'actionCastQuick',
         ...(targeting.targets ? { missiles: targeting.targets } : {}),
       });
+      if (targeting.targets) {
+        assert.equal(spellImpact.kind, 'direct');
+        assert.deepEqual(
+          spellImpact.cues.map(({ beat, targetId }) => [beat, targetId]),
+          [0, 1, 2, 3].map((beat) => [beat, 'token-2'])
+        );
+      } else assert.equal(spellImpact, undefined);
       assert.deepEqual(
         accepted.receipt.followupRolls?.map(({ part, expression, targetTokenId }) => [
           part,
@@ -1734,10 +1742,11 @@ for (const [entryId, targeting] of [
       const memberChange = (await member.next()).value;
       for (const change of [ownerChange, memberChange]) {
         const visual = change.delta.presentations[0];
-        assert.equal(visual.commandId, command.commandId);
+        assert.equal(visual.commandId, spellImpact?.castId ?? command.commandId);
         assert.equal(visual.actionId, 'action-cast-quick');
         assert.equal(visual.animationKey, 'actionCastQuick');
         assert.deepEqual(visual.missiles, targeting.targets);
+        assert.deepEqual(visual.spellImpact, spellImpact);
         assert.equal(JSON.stringify(visual).includes(spellId), false);
       }
       const repeated = await f.member.client.commitWorldCommand(
