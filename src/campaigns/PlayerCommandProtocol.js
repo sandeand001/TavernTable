@@ -1,5 +1,5 @@
 // @ts-check
-import { FLIGHT_ELEVATION_STEPS } from '../config/TokenMovementConfig.js';
+import { FLIGHT_ELEVATION_STEPS, MOVEMENT_CONDITIONS } from '../config/TokenMovementConfig.js';
 import { validBunk } from '../entities/creatures/BunkOccupancy.js';
 import {
   isManualBonusDamage,
@@ -11,6 +11,7 @@ export const PLAYER_COMMAND_KINDS = Object.freeze([
   'move',
   'turn.end',
   'stand',
+  'condition.set',
   'roll',
   'action.use',
   'weapon.draw',
@@ -140,6 +141,13 @@ export function validatePlayerCommand(command) {
       !identifier(command.payload.target.mapId) ||
       !Number.isSafeInteger(command.payload.target.gridX) ||
       !Number.isSafeInteger(command.payload.target.gridY))
+  )
+    invalid();
+  if (
+    command.kind === 'condition.set' &&
+    (!only(command.payload, ['condition', 'active']) ||
+      !MOVEMENT_CONDITIONS.includes(command.payload.condition) ||
+      typeof command.payload.active !== 'boolean')
   )
     invalid();
   if (

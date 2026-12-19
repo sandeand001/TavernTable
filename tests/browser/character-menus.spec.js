@@ -384,6 +384,170 @@ async function openNpcSheet(page, characterId) {
   return sheet;
 }
 
+test('the creature wheel shares committed statuses with the owner and keeps combat previews out', async ({
+  page,
+  browser,
+}) => {
+  const campaign = 'Radial statuses';
+  await openCampaign(page, campaign);
+  const ids = await page.evaluate(async () => {
+    const gm = window.gameManager,
+      { library } = gm.characterServices;
+    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+    const character = await library.create('Wheel tester', { tokenAppearance: 'knight' });
+    const { token } = await placeSavedCharacter(gm, character, 12, 12, { appearance: 'knight' });
+    const other = await library.create('Other creature', { tokenAppearance: 'mannequin' });
+    const { token: otherToken } = await placeSavedCharacter(gm, other, 15, 12, {
+      appearance: 'mannequin',
+    });
+    const invite = await library.store.sessionCall('createInvite', [
+      gm.campaign.id,
+      { name: 'Wheel player' },
+    ]);
+    await library.store.sessionCall('assignCharacter', [
+      gm.campaign.id,
+      invite.id,
+      character,
+      true,
+    ]);
+    await gm.sceneAutosave.flush();
+    return { character, token: token.id, other: otherToken.id, invite: invite.invite };
+  });
+  const context = await browser.newContext();
+  const player = await context.newPage();
+  const openWheel = async (viewer) => {
+    await viewer.bringToFront();
+    await expect(viewer.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden();
+    const point = await viewer.waitForFunction((id) => {
+      const gm = window.gameManager,
+        token = gm?.placedTokens.find((entry) => entry.id === id);
+      if (!token?.__threeMesh || gm.campaignViewBusy) return false;
+      const { camera, renderer, three } = gm.threeSceneManager;
+      const canvas = renderer.domElement,
+        rect = canvas.getBoundingClientRect();
+      for (const joint of ['Spine2', 'Hips', 'Head']) {
+        const bone = token.__threeMesh.getObjectByName(`mixamorig${joint}`);
+        if (!bone) continue;
+        const p = bone.getWorldPosition(new three.Vector3()).project(camera);
+        const x = Math.round(rect.left + ((p.x + 1) / 2) * rect.width);
+        const y = Math.round(rect.top + ((1 - p.y) / 2) * rect.height);
+        if (
+          document.elementFromPoint(x, y) === canvas &&
+          gm.pickingService.pickGroundSync(x, y, canvas)?.token === token
+        )
+          return { x, y };
+      }
+      return false;
+    }, ids.token);
+    const { x, y } = await point.jsonValue();
+    await viewer.mouse.click(x, y, { button: 'right' });
+    const menu = viewer.getByRole('dialog', { name: 'Token commands for Wheel tester' });
+    await expect(menu).toBeVisible();
+    return menu;
+  };
+  try {
+    await player.goto(`${url}/player.html#invite=${encodeURIComponent(ids.invite)}`);
+    await player.waitForFunction(() => window.gameManager?.playerApplication);
+    const dmWheel = await openWheel(page);
+    await expect(dmWheel.locator('path[data-action-id]')).toHaveCount(3);
+    const clickIcon = async (viewer, icon) => {
+      const { x, y, width, height } = await icon.boundingBox();
+      await viewer.mouse.click(x + width / 2, y + height / 2);
+    };
+    await clickIcon(page, dmWheel.locator('.radial-action-node[data-action-id="statuses"]'));
+    const marked = (wheel, status) => wheel.getByRole('button', { name: status, exact: true });
+    await expect(marked(dmWheel, 'Blinded')).toBeVisible();
+    await clickIcon(
+      page,
+      dmWheel.locator('.radial-status-name[data-sub-action-id="status-blinded"]')
+    );
+    await expect(marked(dmWheel, 'Blinded')).toHaveAttribute('aria-pressed', 'true');
+    await player.waitForFunction(
+      (id) => window.gameManager?.characterServices?.library.get(id).conditions.includes('blinded'),
+      ids.character
+    );
+    const ownWheel = await openWheel(player);
+    await ownWheel.getByRole('button', { name: 'Statuses', exact: true }).press('Enter');
+    await expect(ownWheel.locator('path[aria-pressed]')).toHaveCount(10);
+    await expect(marked(ownWheel, 'Blinded')).toHaveAttribute('aria-pressed', 'true');
+    await marked(ownWheel, 'Restrained').press('Enter');
+    await expect(marked(ownWheel, 'Restrained')).toHaveAttribute('aria-pressed', 'true');
+    await expect(marked(dmWheel, 'Restrained')).toHaveAttribute('aria-pressed', 'true');
+    await ownWheel.getByRole('button', { name: 'Character Sheet', exact: true }).press('Enter');
+    const sheet = player.getByRole('dialog', { name: 'Character sheets' });
+    await sheet.getByRole('button', { name: 'Core', exact: true }).click();
+    await expect(sheet.getByLabel('Restrained condition')).toBeChecked();
+    await sheet.getByLabel('Blinded condition').click();
+    await expect(sheet.getByLabel('Blinded condition')).not.toBeChecked();
+    await expect(marked(dmWheel, 'Blinded')).toHaveAttribute('aria-pressed', 'false');
+    await sheet.getByRole('button', { name: 'Close character sheets' }).click();
+    await openWheel(player);
+    await ownWheel.getByRole('button', { name: 'Statuses', exact: true }).press('Enter');
+    await page.evaluate(async (id) => {
+      const gm = window.gameManager;
+      gm.characterServices.combat.startTurn(gm.placedTokens.find((t) => t.id === id));
+      await gm.sceneAutosave.flush();
+    }, ids.other);
+    await expect(marked(ownWheel, 'Restrained')).toHaveAttribute('aria-disabled', 'true');
+    await page.evaluate(async (id) => {
+      const gm = window.gameManager;
+      gm.characterServices.combat.endTurn();
+      gm.characterServices.combat.startTurn(gm.placedTokens.find((t) => t.id === id));
+      await gm.sceneAutosave.flush();
+    }, ids.token);
+    await expect(marked(ownWheel, 'Restrained')).not.toHaveAttribute('aria-disabled', 'true');
+    await marked(ownWheel, 'Blinded').press('Space');
+    await expect(marked(dmWheel, 'Blinded')).toHaveAttribute('aria-pressed', 'true');
+    await marked(ownWheel, 'Blinded').press('Space');
+    await expect(marked(dmWheel, 'Blinded')).toHaveAttribute('aria-pressed', 'false');
+    await page.evaluate(async () => {
+      const gm = window.gameManager;
+      gm.characterServices.combat.endCombat();
+      await gm.sceneAutosave.flush();
+    });
+    await player.keyboard.press('Escape');
+    await page.reload();
+    await page
+      .getByRole('dialog', { name: 'Choose your campaign' })
+      .locator('article', { hasText: campaign })
+      .getByRole('button', { name: 'Open', exact: true })
+      .click();
+    await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+    const reopened = await openWheel(page);
+    await reopened.getByRole('button', { name: 'Statuses', exact: true }).press('Enter');
+    await expect(marked(reopened, 'Restrained')).toHaveAttribute('aria-pressed', 'true');
+    await marked(reopened, 'Restrained').click();
+    await expect(marked(reopened, 'Restrained')).toHaveAttribute('aria-pressed', 'false');
+    await reopened.getByRole('button', { name: 'Emotes', exact: true }).press('Enter');
+    await expect(reopened.getByRole('button', { name: 'Wave', exact: true })).toBeVisible();
+    await reopened.getByRole('button', { name: 'Next emotes' }).press('Enter');
+    await reopened.getByRole('button', { name: 'Previous emotes' }).press('Enter');
+    await page.keyboard.press('Escape');
+    await openWheel(player);
+    await ownWheel.getByRole('button', { name: 'Emotes', exact: true }).press('Enter');
+    const drink = ownWheel.getByRole('button', { name: /drink/i });
+    for (let i = 0; i < 3 && !(await drink.count()); i++)
+      await ownWheel.getByRole('button', { name: 'Next emotes' }).press('Enter');
+    await drink.press('Enter');
+    await Promise.all(
+      [player, page].map((viewer) =>
+        expect
+          .poll(() =>
+            viewer.evaluate((id) => {
+              const gm = window.gameManager,
+                t = gm.placedTokens.find((actor) => actor.id === id);
+              const data = gm.token3DAdapter._tokenAnimationData.get(t);
+              return data?.actions[data.current]?.getClip().name;
+            }, ids.token)
+          )
+          .toBe('Drink')
+      )
+    );
+  } finally {
+    await context.close();
+  }
+});
+
 test('the local app opens a real campaign when external engine CDNs are unavailable', async ({
   page,
 }) => {

@@ -377,11 +377,16 @@ loop hints, Standard availability, current runtime keys and proposed
 implementation task. Category and loop hints are planning metadata, not visual
 approval. The [main asset inventory](./ASSET-INVENTORY.csv) reconciles existing
 animation rows rather than duplicating variants, adding 168 motion entries.
-Of the 252 distinct motion names, **24 now feed runtime subsets** and **228 are
-not yet integrated**, including 65 previously available Standard motions.
+At the first unarmed milestone, **24 of the 252 distinct motion names fed
+runtime subsets** and **228 were not yet integrated**, including 65 previously
+available Standard motions.
 Nine motions were already used at intake; the first melee milestone below
 added four, followed by six guard motions, two complete blade cycles and three
-equipment-compatible unarmed strikes.
+equipment-compatible unarmed strikes. Subsequent on-demand derivatives include
+[21 named expressive motions](./proposals/quaternius-animation-rollout.md#named-expressive-subsets)
+in six rig-only files. Their individual manifests record the source and output
+fingerprints and exact track signatures; their corresponding inventory rows
+identify the manual animation key and runtime file.
 
 Raw archives, extracted GLBs/FBXs/Blender files and the optional Blender addons
 remain Git-ignored and blocked by the local public-file resolver. No addon was

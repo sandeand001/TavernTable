@@ -412,6 +412,15 @@ test.each(['2014', '2024'])(
       ])
     ).body.result;
     const offered = own.gameplay.ownedTokens.find((token) => token.tokenId === 'token-2');
+    expect(offered.availability['condition.set']).toMatchObject({
+      allowed: false,
+      code: 'condition-busy',
+    });
+    const busy = await defender.request('playerCommand', [
+      campaignId,
+      actorCommand(own, 'condition.set', { condition: 'blinded', active: true }),
+    ]);
+    expect(busy).toMatchObject({ status: 422, body: { code: 'condition-busy' } });
     expect(offered.armorClass).toBe(10);
     const shield = offered.availableActions.find(
       (action) => action.defenceFor?.decision === 'shield'
@@ -862,6 +871,157 @@ test.each([
   30000
 );
 
+async function actorState(player, observerTokenId) {
+  const response = await player.request('playerState', [
+    { observerTokenId, presentationVersion: 1 },
+  ]);
+  expect(response.status).toBe(200);
+  return response.body.result;
+}
+
+function actorCommand(state, kind, payload) {
+  return {
+    version: 1,
+    commandId: randomUUID(),
+    sceneRevision: state.sceneRevision,
+    charactersRevision: state.revision,
+    observerTokenId: state.observerTokenId,
+    tokenId: state.observerTokenId,
+    kind,
+    payload,
+  };
+}
+
+test.each(['2014', '2024'])(
+  '%s assigned condition changes preserve other statuses and cost no action or movement',
+  async (ruleset) => {
+    const { campaignId, player, characterId, npcCharacterId } = await table(ruleset, {
+      activeTurn: ruleset === '2024',
+      npcPosition: { gridX: 2, gridY: 1 },
+      conditions: ['petrified'],
+    });
+    const { player: peer } = await assignedParticipant(campaignId, npcCharacterId);
+    let state = await actorState(player, 'token-1');
+    const submit = (command) => player.request('playerCommand', [campaignId, command]);
+    const set = async (condition, active) => {
+      const command = actorCommand(state, 'condition.set', { condition, active });
+      const response = await submit(command);
+      expect(response.status).toBe(200);
+      const result = validatePlayerCommandResult(response.body.result);
+      expect(result.receipt).toMatchObject({ kind: 'condition.set', tokenId: 'token-1' });
+      state = result.state;
+      return command;
+    };
+    const record = (records) =>
+      JSON.parse(
+        records.find(({ key }) => key === `taverntable.character.v1.${characterId}`).value
+      );
+    const before = (await host.request('readCharacters', [campaignId])).body.result;
+    expect(state.gameplay.ownedTokens[0].availability['condition.set']).toMatchObject({
+      allowed: true,
+    });
+    const changed = await set('grappled', true);
+    expect(record(state.records).conditions).toEqual(['petrified', 'grappled']);
+    const revision = state.revision;
+    expect((await submit(changed)).body.result.outcome).toBe('duplicate');
+    const conflict = await submit({
+      ...changed,
+      payload: { condition: 'grappled', active: false },
+    });
+    expect(conflict).toMatchObject({ status: 409, body: { code: 'command-id-conflict' } });
+    await set('grappled', true);
+    expect(state.revision).toBe(revision);
+    await set('petrified', false);
+    expect(record(state.records).conditions).toEqual(['grappled']);
+    expect(state.gameplay.ownedTokens[0].movement.spentFeet).toBe(0);
+    const saved = (await host.request('readCharacters', [campaignId])).body.result;
+    expect(JSON.parse(saved.scene)).toEqual(JSON.parse(before.scene));
+    expect(record(saved.records).conditions).toEqual(['grappled']);
+    const seen = await actorState(peer, 'token-2');
+    expect(seen.publicScene.actors.find(({ id }) => id === 'token-1')).toMatchObject({
+      owned: false,
+      characterId: null,
+    });
+    expect(seen.gameplay.ownedTokens.map(({ tokenId }) => tokenId)).toEqual(['token-2']);
+    expect(JSON.stringify(seen)).not.toContain(characterId);
+    expect(JSON.stringify(seen)).not.toContain('grappled');
+  },
+  30000
+);
+
+test('a condition intent cannot replace a newer owner edit or edit a foreign or off-turn creature', async () => {
+  const { campaignId, player, playerId, characterId, npcCharacterId } = await table('2024', {
+    conditions: ['restrained'],
+  });
+  const { player: peer } = await assignedParticipant(campaignId, npcCharacterId);
+  const state = await actorState(player, 'token-1');
+  const offTurn = await actorState(peer, 'token-2');
+  const change = { condition: 'grappled', active: false };
+  const stale = actorCommand(state, 'condition.set', change);
+  expect(offTurn.gameplay.ownedTokens[0].availability['condition.set']).toMatchObject({
+    allowed: false,
+    code: 'not-your-turn',
+  });
+  const original = (await host.request('readCharacters', [campaignId])).body.result;
+  const offTurnResult = await peer.request('playerCommand', [
+    campaignId,
+    actorCommand(offTurn, 'condition.set', change),
+  ]);
+  expect(offTurnResult).toMatchObject({ status: 422, body: { code: 'not-your-turn' } });
+  const foreign = await player.request('playerCommand', [
+    campaignId,
+    { ...stale, tokenId: 'token-2' },
+  ]);
+  expect(foreign).toMatchObject({ status: 403, body: { code: 'actor-forbidden' } });
+  const withGrapple = (records) =>
+    records.map((row) =>
+      row.key === `taverntable.character.v1.${characterId}`
+        ? {
+            ...row,
+            value: JSON.stringify({
+              ...JSON.parse(row.value),
+              conditions: ['restrained', 'grappled'],
+            }),
+          }
+        : row
+    );
+  const directEdit = await player.request('playerCommit', [
+    campaignId,
+    { ruleset: '2024', revision: state.revision, records: withGrapple(state.records) },
+  ]);
+  expect(directEdit.status).toBe(403);
+  expect((await host.request('readCharacters', [campaignId])).body.result).toEqual(original);
+  const ownerEdit = await host.request('commitCharacters', [
+    campaignId,
+    { ruleset: '2024', revision: original.revision, records: withGrapple(original.records) },
+  ]);
+  expect(ownerEdit.status).toBe(200);
+  const updated = (await host.request('readCharacters', [campaignId])).body.result;
+  expect(await player.request('playerCommand', [campaignId, stale])).toMatchObject({
+    status: 409,
+    body: { code: 'stale-revision' },
+  });
+  expect((await host.request('readCharacters', [campaignId])).body.result).toEqual(updated);
+  const assignment = await host.request('assignCharacter', [
+    campaignId,
+    playerId,
+    npcCharacterId,
+    true,
+  ]);
+  expect(assignment.status).toBe(200);
+  const both = await actorState(player, 'token-1');
+  expect(
+    both.gameplay.ownedTokens.find(({ tokenId }) => tokenId === 'token-2').availability[
+      'condition.set'
+    ]
+  ).toMatchObject({ allowed: false, code: 'actor-forbidden' });
+  const inactive = { ...actorCommand(both, 'condition.set', change), tokenId: 'token-2' };
+  expect(await player.request('playerCommand', [campaignId, inactive])).toMatchObject({
+    status: 403,
+    body: { code: 'actor-forbidden' },
+  });
+}, 30000);
+
 test('the host authorizes only the drawn weapon and shares its placement without item ids', async () => {
   const { campaignId, player, npcCharacterId, characterId } = await table('2014', {
     equipment: ['item:longsword', 'item:dagger'],
@@ -1122,7 +1282,11 @@ test('a player releases their completed attack rolls in order and can roll only 
     expect(owned()).toMatchObject({
       queuedAttacks: count,
       economy: { actions: 0, attacksRemaining: 2 - count },
-      availability: { 'attack.finish': { allowed: true }, 'turn.end': { allowed: true } },
+      availability: {
+        'attack.finish': { allowed: true },
+        'turn.end': { allowed: true },
+        'condition.set': { allowed: false, code: 'condition-busy' },
+      },
     });
     expect(owned().attackDamage).toBeUndefined();
     rolled.push(receipt);
@@ -4578,6 +4742,7 @@ test('another authorized client sees the committed canonical placement and exact
       'move',
       'turn.end',
       'stand',
+      'condition.set',
       'roll',
       'action.use',
       'weapon.draw',
@@ -4843,36 +5008,40 @@ test('a player initiative roll through the host completes the turn order without
   expect(saved.combat).toMatchObject({ activeTokenId: first, tracker: { cursorTokenId: first } });
 }, 30000);
 
-test('standing preserves action economy and spends half maximum movement while clearing persistent prone', async () => {
-  const { campaignId, player } = await table('2024', { conditions: ['prone'] });
-  const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
-  const stood = await player.request('playerCommand', [
-    campaignId,
-    {
-      version: 1,
-      commandId: randomUUID(),
-      sceneRevision: before.body.result.sceneRevision,
-      charactersRevision: before.body.result.revision,
-      observerTokenId: 'token-1',
-      tokenId: 'token-1',
-      kind: 'stand',
-      payload: {},
-    },
-  ]);
-  expect(stood.status).toBe(200);
-  const after = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
-  const owned = JSON.parse(
-    after.body.result.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
-  );
-  expect(owned.conditions).not.toContain('prone');
-  const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
-  const state = canonical.combat.states.find((entry) => entry.tokenId === 'token-1');
-  expect(state).toMatchObject({
-    movementSpent: 15,
-    budget: { actions: 1, bonusActions: 1, reactions: 1 },
-  });
-  expect(after.body.result.gameplay.ownedTokens[0].movement.remainingFeet).toBe(15);
-}, 30000);
+test.each(['2014', '2024'])(
+  '%s standing preserves action economy and spends half maximum movement while clearing persistent prone',
+  async (ruleset) => {
+    const { campaignId, player } = await table(ruleset, { conditions: ['blinded'] });
+    const before = await actorState(player, 'token-1');
+    const send = (state, kind, payload) =>
+      player.request('playerCommand', [campaignId, actorCommand(state, kind, payload)]);
+    const prone = await send(before, 'condition.set', { condition: 'prone', active: true });
+    expect(prone.status).toBe(200);
+    const lowered = prone.body.result.state;
+    expect(lowered.publicScene.actors.find(({ id }) => id === 'token-1').flags.prone).toBe(true);
+    const clear = { condition: 'prone', active: false };
+    const stopped = await send(lowered, 'condition.set', clear);
+    expect(stopped).toMatchObject({ status: 422, body: { code: 'stand-unavailable' } });
+    const stood = await send(lowered, 'stand', {});
+    expect(stood.status).toBe(200);
+    const after = stood.body.result.state;
+    const noop = await send(after, 'condition.set', clear);
+    expect(noop.status).toBe(200);
+    expect(noop.body.result.state.revision).toBe(after.revision);
+    const owned = JSON.parse(
+      after.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+    );
+    expect(owned.conditions).toEqual(['blinded']);
+    const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    const state = canonical.combat.states.find((entry) => entry.tokenId === 'token-1');
+    expect(state).toMatchObject({
+      movementSpent: 15,
+      budget: { actions: 1, bonusActions: 1, reactions: 1 },
+    });
+    expect(after.gameplay.ownedTokens[0].movement.remainingFeet).toBe(15);
+  },
+  30000
+);
 
 test.each(['normal', 'advantage', 'disadvantage'])(
   'an owned d20 request in %s mode is resolved by host physical dice and records a real roll without changing action budget',

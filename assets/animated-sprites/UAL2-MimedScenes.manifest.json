@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "creator": "Quaternius",
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-2-quaternius/contents/Source/Unreal-Godot/UAL2.glb",
+  "sourceURL": "https://quaternius.itch.io/universal-animation-library-2",
+  "sourceSha256": "ad3ae049c7d3d4846133b59dba6218fdabebe05d3aec646caef6665f6c540684",
+  "output": "assets/animated-sprites/UAL2-MimedScenes.glb",
+  "bytes": 950804,
+  "sha256": "28f2b3b0f86eb13d277740324065e0b864468c1e1ac9d8a5275cec70595ef771",
+  "clips": [
+    {
+      "name": "Idle_Lantern_Loop",
+      "sources": [
+        "Idle_Lantern_Loop"
+      ],
+      "sourceDurations": [
+        2.5
+      ],
+      "duration": 2.5,
+      "channels": 195,
+      "tracksSha256": "41d816dee29a6c340f75b94332410ee1de823656f13d31765e1b8c4c657e3e8b"
+    },
+    {
+      "name": "Idle_Rail_Call",
+      "sources": [
+        "Idle_Rail_Call"
+      ],
+      "sourceDurations": [
+        2.5
+      ],
+      "duration": 2.5,
+      "channels": 195,
+      "tracksSha256": "fea1590ad3a1cd42297bb0db222ccd829c5b74792d7add913a6418b885619a4f"
+    },
+    {
+      "name": "Idle_Rail_Loop",
+      "sources": [
+        "Idle_Rail_Loop"
+      ],
+      "sourceDurations": [
+        2.5
+      ],
+      "duration": 2.5,
+      "channels": 195,
+      "tracksSha256": "ceae86cc687c99dbabfd7624ceadec9504b0da1e9c64e42c4fe19e4e689d65b3"
+    },
+    {
+      "name": "Idle_TalkingPhone_Loop",
+      "sources": [
+        "Idle_TalkingPhone_Loop"
+      ],
+      "sourceDurations": [
+        2.933333396911621
+      ],
+      "duration": 2.933333396911621,
+      "channels": 195,
+      "tracksSha256": "13ce7cb9e3338210b5494b077d7ee50479d4b9a0171431b90e8e23449e8af29e"
+    }
+  ]
+}

@@ -19,7 +19,8 @@
 
 import { GRID_CONFIG } from '../config/GameConstants.js';
 import { TOKEN_COMMANDS, getTokenCommand } from '../config/TokenCommandConfig.js';
-import { MANUAL_ACTIONS } from '../config/HumanoidActionCatalog.js';
+import { RADIAL_EMOTES } from '../config/HumanoidActionCatalog.js';
+import { getTokenConditions } from '../entities/creatures/TokenMovement.js';
 import { persistPlayerDiceColor, readPlayerDiceColor } from '../config/PlayerDiceCatalog.js';
 
 import {
@@ -58,7 +59,10 @@ import { loadCloudAccount } from '../campaigns/CloudAccount.js';
 import CloudAccountConnection from '../campaigns/CloudAccountConnection.js';
 import CampaignWorkspace from '../campaigns/CampaignWorkspace.js';
 import { preparePlayerApplication } from './sessions/PlayerApplication.js';
-import { connectCharacterServices } from './characters/characterServices.js';
+import {
+  connectCharacterServices,
+  conditionEditAvailability,
+} from './characters/characterServices.js';
 import CampaignAutosave from '../campaigns/CampaignAutosave.js';
 import TerrainViewControls from './terrain/TerrainViewControls.js';
 import MapCreationControls from './terrain/MapCreationControls.js';
@@ -76,6 +80,7 @@ const TOKEN_DRAG_MIME = 'application/taverntable-token';
 // ── Private Helpers ─────────────────────────────────────────
 
 let radialMenuInstance = null;
+const pendingRadialStatuses = new WeakSet();
 let characterSheetWindow = null;
 let applicationStartup = null;
 let terrainViewControls = null;
@@ -117,14 +122,14 @@ function getRadialMenuInstance() {
     if (mountTarget) {
       radialMenuInstance.attach(mountTarget);
     }
-    radialMenuInstance.onAction(({ actionId, token }) => {
-      handleRadialCommand(actionId, token);
+    radialMenuInstance.onAction(({ actionId, token, active }) => {
+      handleRadialCommand(actionId, token, active);
     });
   }
   return radialMenuInstance;
 }
 
-async function handleRadialCommand(actionId, token) {
+async function handleRadialCommand(actionId, token, active) {
   try {
     if (!actionId) return;
     const gm = window.gameManager;
@@ -138,8 +143,21 @@ async function handleRadialCommand(actionId, token) {
     if (!gm || typeof gm.applyTokenCommand !== 'function') {
       throw new Error('Creature actions require an active game session');
     }
+    const command = getTokenCommand(actionId);
+    if (command?.condition) {
+      if (pendingRadialStatuses.has(token)) return;
+      pendingRadialStatuses.add(token);
+      try {
+        refreshOpenRadial(gm);
+        await gm.applyTokenCommand(token, actionId, active);
+      } finally {
+        pendingRadialStatuses.delete(token);
+        if (radialMenuInstance?.token === token) refreshOpenRadial(gm);
+      }
+      return;
+    }
     const applied = await gm.applyTokenCommand(token, actionId);
-    if (applied && !getTokenCommand(actionId)?.flight) {
+    if (applied && !command?.flight) {
       const normalized = actionId === 'clear' ? null : actionId;
       getRadialMenuInstance().setActiveCommand(normalized, token);
     }
@@ -157,6 +175,63 @@ function canOpenRadialMenu(gm, token) {
   return !gm.playerInput || gm.playerInput.canOpenRadial?.(token) === true;
 }
 
+function radialAvailability(gm, token) {
+  const adapter = gm?.token3DAdapter;
+  const availability = gm?.playerInput
+    ? gm.playerInput.radialAvailability(token)
+    : typeof adapter?.getManualActionAvailability === 'function'
+      ? Object.fromEntries(
+          RADIAL_EMOTES.map(({ id }) => [id, adapter.getManualActionAvailability(token, id)])
+        )
+      : {};
+  if (!gm?.playerInput && typeof adapter?.getFlightCommandAvailability === 'function') {
+    for (const action of TOKEN_COMMANDS.filter((entry) => entry.flight)) {
+      for (const entry of [action, ...(action.subActions || [])]) {
+        availability[entry.id] = adapter.getFlightCommandAvailability(
+          token,
+          entry.flight.kind,
+          entry.flight.feet
+        );
+      }
+    }
+  }
+  const statuses = getTokenCommand('statuses').subActions;
+  if (!gm.playerInput) {
+    const services = gm.characterServices;
+    const character =
+      token.characterSheetId && services?.library
+        ? services.library.get(token.characterSheetId)
+        : null;
+    const conditions = getTokenConditions(token, character);
+    for (const { id, condition } of statuses) {
+      const pressed = conditions.includes(condition);
+      availability[id] = {
+        pressed,
+        ...conditionEditAvailability(gm, services, token, condition, !pressed, character),
+      };
+    }
+  }
+  if (pendingRadialStatuses.has(token)) {
+    for (const { id } of statuses)
+      availability[id] = {
+        ...availability[id],
+        allowed: false,
+        reason: 'Saving the status change.',
+      };
+  }
+  return availability;
+}
+
+function refreshOpenRadial(gm) {
+  const token = radialMenuInstance?.token;
+  if (!token) return;
+  if (!canOpenRadialMenu(gm, token)) radialMenuInstance.hide();
+  else
+    radialMenuInstance.setActionAvailability(radialAvailability(gm, token), {
+      preserveSubmenu: true,
+    });
+}
+
 function showRadialMenu(detail = {}) {
   const gm = window.gameManager;
   if (!canOpenRadialMenu(gm, detail.token)) {
@@ -164,32 +239,10 @@ function showRadialMenu(detail = {}) {
     return;
   }
   const radial = getRadialMenuInstance();
-  const adapter = gm?.token3DAdapter;
-  const availability = gm?.playerInput
-    ? gm.playerInput.radialAvailability(detail.token)
-    : typeof adapter?.getManualActionAvailability === 'function'
-      ? Object.fromEntries(
-          MANUAL_ACTIONS.map(({ id }) => [
-            id,
-            adapter.getManualActionAvailability(detail.token, id),
-          ])
-        )
-      : {};
-  if (!gm?.playerInput && typeof adapter?.getFlightCommandAvailability === 'function') {
-    for (const action of TOKEN_COMMANDS.filter((entry) => entry.flight)) {
-      for (const entry of [action, ...(action.subActions || [])]) {
-        availability[entry.id] = adapter.getFlightCommandAvailability(
-          detail.token,
-          entry.flight.kind,
-          entry.flight.feet
-        );
-      }
-    }
-  }
-  radial.setActionAvailability(availability);
+  radial.setActionAvailability(radialAvailability(gm, detail.token));
   radial.show({
     ...detail,
-    getFlightStatus: () => adapter?.getFlightStatus?.(detail.token) || null,
+    getFlightStatus: () => gm.token3DAdapter?.getFlightStatus?.(detail.token) || null,
   });
   const activeCommand = detail.token?.quickCommand || null;
   radial.setActiveCommand(activeCommand);
@@ -675,9 +728,29 @@ if (typeof window !== 'undefined') {
     try {
       showRadialMenu(event?.detail || {});
     } catch (error) {
-      logger.debug('Failed to show radial menu', { error: error?.message }, LOG_CATEGORY.UI);
+      new ErrorHandler().handle(error, ERROR_SEVERITY.MEDIUM, ERROR_CATEGORY.UI, {
+        context: 'showRadialMenu',
+      });
     }
   });
+  for (const kind of [
+    'characterChanged',
+    'combatChanged',
+    'tokenRemoved',
+    'campaignViewStateChanged',
+  ]) {
+    window.addEventListener(`taverntable:${kind}`, ({ detail }) => {
+      if (!radialMenuInstance?.token || detail?.gameManager !== window.gameManager) return;
+      try {
+        refreshOpenRadial(window.gameManager);
+      } catch (error) {
+        radialMenuInstance.hide();
+        new ErrorHandler().handle(error, ERROR_SEVERITY.MEDIUM, ERROR_CATEGORY.UI, {
+          context: 'refreshOpenRadial',
+        });
+      }
+    });
+  }
 }
 
 // Attach after DOM ready & when game manager exists

@@ -1,6 +1,10 @@
 import { DEFAULT_CHARACTER_ID } from '../../../../src/config/CharacterCatalog.js';
 import * as three from 'three';
-import { getManualAction, MANUAL_ACTIONS } from '../../../../src/config/HumanoidActionCatalog.js';
+import {
+  getManualAction,
+  MANUAL_ACTIONS,
+  RADIAL_EMOTES,
+} from '../../../../src/config/HumanoidActionCatalog.js';
 import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
 import CombatSession from '../../../../src/entities/characters/CombatSession.js';
 import { playAttackVisuals } from '../../../../src/scene/token-adapter/AttackCombination.js';
@@ -143,6 +147,80 @@ test('all combat practice clips are playable once and do not move the actor', as
     expect(f.token.world).toEqual(anchor);
     expect(horizontalTravel).toBeLessThan(0.001);
   }
+}, 120000);
+
+test('named emotes load on demand, animate the equipped rig in place, and yield to another action or movement', async () => {
+  const files = three.FileLoader.prototype.load;
+  const start = files.mock.calls.length;
+  const f = await fixture('knight', 0);
+  const { adapter, token, mesh, data } = f;
+  adapter._animationClipCache = new Map();
+  adapter._animationSourceCache = new Map();
+  const library = new CharacterLibrary({
+    ruleset: '2014',
+    catalog: snapshot.entries,
+    classes: snapshot.classes,
+    storage: localStorage,
+  });
+  const id = library.create('Emote performer', { conditions: ['blinded'] });
+  const sword = library.add(id, 'item:longsword', { equip: true });
+  const combat = bindEquipment(f, library, id);
+  combat.setWeaponDrawn(token, true, sword);
+  await adapter.refreshTokenWeapon(token, null, { settle: true });
+  const hand = mesh.getObjectByName('mixamorigRightHand');
+  const weapon = mesh.getObjectByName('EquippedWeapon');
+  expect(weapon.parent).toBe(hand);
+  const sheet = library.get(id);
+  const world = { ...token.world };
+  const position = mesh.position.clone();
+  const placement = [token.gridX, token.gridY, token.facingAngle];
+  const emotes = RADIAL_EMOTES.filter(({ animation }) => animation.format === 'GLB');
+  const paths = [...new Set(emotes.map(({ animation }) => animation.path))];
+  const downloads = () =>
+    files.mock.calls
+      .slice(start)
+      .map(([url]) => url)
+      .filter((url) => paths.includes(url));
+  expect(downloads()).toHaveLength(0);
+  for (const {
+    id: command,
+    animation: { key, clipName },
+  } of emotes) {
+    expect(adapter.hasAnimation(token, key)).toBe(false);
+    await adapter.playTokenAction(token, command);
+    expect(data.current).toBe(key);
+    const action = data.actions[key];
+    expect(action.getClip().name).toBe(clipName);
+    const before = handPositions(f);
+    let travel = 0;
+    // Let a one-shot recover and a loop run past its end. Interrupt the other takes mid-motion.
+    const seconds = ['Drink', 'Idle_TalkingPhone_Loop'].includes(clipName)
+      ? action.getClip().duration + 0.4
+      : 0.6;
+    for (let frame = 0; frame < Math.ceil(seconds * 30); frame++) {
+      stepHumanoid(f, 1 / 30);
+      travel = Math.max(travel, ...handPositions(f).map((p, i) => p.distanceTo(before[i])));
+      expect(mesh.position.distanceTo(position)).toBeLessThan(0.001);
+    }
+    if (
+      ['Celebration', 'Drink', 'Sitting_Nodding_Loop', 'Idle_TalkingPhone_Loop'].includes(clipName)
+    )
+      expect(travel).toBeGreaterThan(0.01);
+    expect(data.current).toBe(clipName === 'Drink' ? 'idle' : key);
+    expect(token.world).toEqual(world);
+    expect([token.gridX, token.gridY, token.facingAngle]).toEqual(placement);
+    expect(mesh.getObjectByName('EquippedWeapon')).toBe(weapon);
+    expect(weapon.parent).toBe(hand);
+    expect(library.get(id)).toEqual(sheet);
+  }
+  expect(downloads()).toEqual(paths);
+  expect(adapter.requestMoveToGrid(token, 4, 4)?.cost).toBe(5);
+  finishHumanoid(f);
+  expect(token.world).toEqual({ x: 4.5, y: 0, z: 4.5 });
+  expect(data.current).toBe('idle');
+  expect(adapter._getManualAnimationState(token)).toBeNull();
+  expect(weapon.parent).toBe(hand);
+  expect(library.get(id)).toEqual(sheet);
 }, 120000);
 
 test.each(

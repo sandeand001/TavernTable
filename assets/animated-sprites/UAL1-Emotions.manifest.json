@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "creator": "Quaternius",
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-quaternius/contents/Source/Unreal-Godot/UAL1.glb",
+  "sourceURL": "https://quaternius.itch.io/universal-animation-library",
+  "sourceSha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+  "output": "assets/animated-sprites/UAL1-Emotions.glb",
+  "bytes": 917064,
+  "sha256": "27b37ba51a2dd2b258bd7f895a6221a91dc8f7f8086824f76ba73dce6e8c2d6d",
+  "clips": [
+    {
+      "name": "Celebration",
+      "sources": [
+        "Celebration"
+      ],
+      "sourceDurations": [
+        4
+      ],
+      "duration": 4,
+      "channels": 195,
+      "tracksSha256": "bd282a87a0b31b6f540f78083a229168dcc325d6ca5d0c29e4122bb04c322967"
+    },
+    {
+      "name": "Crying",
+      "sources": [
+        "Crying"
+      ],
+      "sourceDurations": [
+        4.833333492279053
+      ],
+      "duration": 4.833333492279053,
+      "channels": 195,
+      "tracksSha256": "080f9da6d0cc5f4cd2502f47761db2d84e1b189955dcbcd1065e47ad7ce30630"
+    },
+    {
+      "name": "Dance_Loop",
+      "sources": [
+        "Dance_Loop"
+      ],
+      "sourceDurations": [
+        1
+      ],
+      "duration": 1,
+      "channels": 195,
+      "tracksSha256": "64ae8636419145e994ae8b9c92f9234c6df690521ed5e9038fdcb660c5ae28f1"
+    }
+  ]
+}

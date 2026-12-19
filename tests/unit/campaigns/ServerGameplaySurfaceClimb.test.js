@@ -112,4 +112,22 @@ test('exhausted players retain Drop and cannot forge a wall on an empty floor', 
   const state = playerGameplayState(climbed.scene, library, [characterId]);
   expect(state.ownedTokens[0].availability['surface.climb'].allowed).toBe(false);
   expect(state.ownedTokens[0].availability['flight.drop'].allowed).toBe(true);
+  expect(state.ownedTokens[0].availability['condition.set']).toMatchObject({
+    allowed: false,
+    code: 'condition-pose',
+  });
+  await expect(
+    executePlayerCommand(
+      climbed.scene,
+      library,
+      {
+        kind: 'condition.set',
+        tokenId: 'token-1',
+        observerTokenId: 'token-1',
+        payload: { condition: 'prone', active: true },
+      },
+      { ownedIds: [characterId] }
+    )
+  ).rejects.toMatchObject({ code: 'condition-pose' });
+  expect(library.get(characterId).conditions).toEqual([]);
 });

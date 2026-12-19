@@ -15,6 +15,7 @@ const { CloudCampaignStore } = require('../../tools/cloud/campaign-store.js');
 const { PhysicalDice } = require('../../tools/physical-dice.js');
 
 const { default: CampaignCharacters } = require('../../src/campaigns/CampaignCharacters.js');
+const { setCharacterCondition } = require('../../src/entities/characters/CharacterConditions.js');
 
 const { default: CampaignWorld } = require('../../src/campaigns/CampaignWorld.js');
 
@@ -1472,6 +1473,65 @@ test(
       code: 'cover-unavailable',
     });
     assert.deepEqual(await f.owner.client.readCharacters(f.campaign.id), unchanged);
+  }
+);
+
+test(
+  'hosted condition commands preserve owner edits and publish only assigned records',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t, { cleanup: true });
+    await setCharacterCondition(f.library, f.hero, 'blinded', true);
+    await setCharacterCondition(f.library, f.npc, 'petrified', true);
+    const connection = f.track(
+      new CloudPlayerSessionConnection({
+        store: f.member.client,
+        campaignId: f.campaign.id,
+        access: f.grant.access,
+        sessionId: f.live.sessionId,
+      })
+    );
+    await connection.open({ observerTokenId: 'token-1', mapId: 'map-main' });
+    const intent = (condition, active) => ({
+      ...playerMove(f, { state: connection.state }).command,
+      kind: 'condition.set',
+      payload: { condition, active },
+    });
+    const submit = (command) => connection.call('playerCommand', [f.campaign.id, command]);
+    const first = intent('prone', true);
+    const accepted = await submit(first);
+    assert.equal(accepted.receipt.kind, 'condition.set');
+    assert.equal(accepted.receipt.costFeet, 0);
+    assert.equal(accepted.state.gameplay.ownedTokens[0].movement.spentFeet, 0);
+    assert.equal((await submit(first)).outcome, 'duplicate');
+    const saved = await f.owner.client.readCharacters(f.campaign.id);
+    const library = new CampaignCharacters({ ...saved, catalog: f.catalog });
+    assert.deepEqual(library.get(f.hero).conditions, ['blinded', 'prone']);
+    assert.deepEqual(library.get(f.npc).conditions, ['petrified']);
+    assert.ok(!JSON.stringify(accepted.state).includes(f.npc));
+    assert.ok(!JSON.stringify(accepted.state).includes('petrified'));
+    await assert.rejects(submit(intent('prone', false)), {
+      status: 422,
+      code: 'stand-unavailable',
+    });
+    await assert.rejects(submit({ ...first, commandId: randomUUID() }), {
+      status: 409,
+      code: 'stale-revision',
+    });
+    await assert.rejects(submit({ ...intent('blinded', false), tokenId: 'token-2' }), {
+      status: 403,
+      code: 'actor-forbidden',
+    });
+    assert.deepEqual(await f.owner.client.readCharacters(f.campaign.id), saved);
+    const unchanged = await submit(intent('prone', true));
+    assert.equal(unchanged.applied.charactersRevision, saved.revision);
+    const cleared = await submit(intent('blinded', false));
+    const refreshed = (await (await f.openMember()).next()).value.checkpoint.state;
+    assert.equal(refreshed.revision, cleared.applied.charactersRevision);
+    assert.deepEqual(
+      new CampaignCharacters({ ...refreshed, catalog: f.catalog }).get(f.hero).conditions,
+      ['prone']
+    );
   }
 );
 
@@ -3171,6 +3231,18 @@ for (const ruleset of ['2014', '2024']) {
       );
       assert.equal(blocked.state.gameplay.ownedTokens[0].availability.move.allowed, false);
       const before = await f.owner.client.readCharacters(f.campaign.id);
+      assert.equal(
+        blocked.state.gameplay.ownedTokens[0].availability['condition.set'].code,
+        'not-your-turn'
+      );
+      const condition = playerMove(f, blocked);
+      Object.assign(condition.command, {
+        kind: 'condition.set',
+        payload: { condition: 'blinded', active: true },
+      });
+      const refusedCondition = await publishPlayer(f, condition);
+      assert.equal(refusedCondition.status, 422);
+      assert.equal(refusedCondition.body.code, 'not-your-turn');
       const denied = await publishPlayer(f, playerMove(f, blocked));
       assert.equal(denied.status, 422);
       assert.equal(denied.body.code, 'not-your-turn');

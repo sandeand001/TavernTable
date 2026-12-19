@@ -51,6 +51,12 @@ const BLADE_IMPACT_TIMES = { a: 8 / 30, b: 8 / 30, c: 20 / 30 };
 const UAL_FURNITURE = 'assets/animated-sprites/UAL-Furniture.glb';
 const UAL2_FURNITURE = 'assets/animated-sprites/UAL2-Furniture.glb';
 const UAL_LOCOMOTION = 'assets/animated-sprites/UAL1-Locomotion.glb';
+const UAL1_EMOTIONS = 'assets/animated-sprites/UAL1-Emotions.glb';
+const UAL1_HAND_SIGNS = 'assets/animated-sprites/UAL1-HandSigns.glb';
+const UAL1_SOCIAL_IDLES = 'assets/animated-sprites/UAL1-SocialIdles.glb';
+const UAL1_MIMED_SCENES = 'assets/animated-sprites/UAL1-MimedScenes.glb';
+const UAL2_REACTIONS = 'assets/animated-sprites/UAL2-Reactions.glb';
+const UAL2_MIMED_SCENES = 'assets/animated-sprites/UAL2-MimedScenes.glb';
 
 const POSTURE_ANIMATIONS = Object.fromEntries(
   [
@@ -159,6 +165,157 @@ const VISUAL_PLAYBACK = {
   movementLockMs: Infinity,
   releaseOnMovement: true,
 };
+
+function emote(id, label, icon, path, name, description) {
+  const repeat = name.endsWith('_Loop');
+  const key = `emote${name.replaceAll('_', '')}`;
+  return {
+    id: `emote-${id}`,
+    group: 'emotes',
+    label,
+    description,
+    icon,
+    animation: (repeat ? stanceClip : combatClip)(key, path, name),
+    playback: VISUAL_PLAYBACK,
+    ...(repeat ? {} : { revertTo: 'idle' }),
+  };
+}
+
+const SOURCE_EMOTES = [
+  emote('celebration', 'Celebration', '🎉', UAL1_EMOTIONS, 'Celebration', 'Celebrate in place.'),
+  emote('crying', 'Crying', '😢', UAL1_EMOTIONS, 'Crying', 'Act out a sob.'),
+  emote('dance', 'Dance', '🕺', UAL1_EMOTIONS, 'Dance_Loop', 'Keep dancing in place.'),
+  emote(
+    'drink',
+    'Drink',
+    '🥤',
+    UAL1_MIMED_SCENES,
+    'Drink',
+    'Sip from an imaginary cup. No drink is consumed.'
+  ),
+  emote(
+    'look-around',
+    'Look Around',
+    '👀',
+    UAL1_SOCIAL_IDLES,
+    'Idle_LookAround_Loop',
+    'Glance around without making a Perception check.'
+  ),
+  emote(
+    'paper',
+    'Paper',
+    '✋',
+    UAL1_HAND_SIGNS,
+    'Idle_Paper',
+    'Show an open hand for paper in rock-paper-scissors.'
+  ),
+  emote(
+    'rock',
+    'Rock',
+    '✊',
+    UAL1_HAND_SIGNS,
+    'Idle_Rock',
+    'Make a fist for rock in rock-paper-scissors.'
+  ),
+  emote(
+    'scissors',
+    'Scissors',
+    '✌️',
+    UAL1_HAND_SIGNS,
+    'Idle_Scissors',
+    'Show two fingers for scissors in rock-paper-scissors.'
+  ),
+  emote(
+    'talking',
+    'Talking',
+    '💬',
+    UAL1_SOCIAL_IDLES,
+    'Idle_Talking_Loop',
+    'Gesture as though in conversation.'
+  ),
+  emote(
+    'tired',
+    'Tired',
+    '🥱',
+    UAL1_SOCIAL_IDLES,
+    'Idle_Tired_Loop',
+    'Look tired without gaining Exhaustion.'
+  ),
+  emote(
+    'torch',
+    'Hold Torch',
+    '🔥',
+    UAL1_MIMED_SCENES,
+    'Idle_Torch_Loop',
+    'Mime holding a torch. No torch is equipped or light cast.'
+  ),
+  emote(
+    'seated-nod',
+    'Seated Nod',
+    '🪑',
+    UAL1_MIMED_SCENES,
+    'Sitting_Nodding_Loop',
+    'Nod as if seated. No seat is needed or occupied.'
+  ),
+  emote(
+    'seated-talk',
+    'Seated Talk',
+    '💬',
+    UAL1_MIMED_SCENES,
+    'Sitting_Talking_Loop',
+    'Converse as if seated. No seat is needed or occupied.'
+  ),
+  emote(
+    'fold-arms',
+    'Fold Arms',
+    '🙅',
+    UAL2_REACTIONS,
+    'Idle_FoldArms_Loop',
+    'Stand with arms folded.'
+  ),
+  emote(
+    'lantern',
+    'Hold Lantern',
+    '🏮',
+    UAL2_MIMED_SCENES,
+    'Idle_Lantern_Loop',
+    'Mime carrying a lantern. No lantern is equipped or light cast.'
+  ),
+  emote('no', 'No', '↔️', UAL2_REACTIONS, 'Idle_No_Loop', 'Shake the head from side to side.'),
+  emote(
+    'rail-call',
+    'Call from Rail',
+    '📣',
+    UAL2_MIMED_SCENES,
+    'Idle_Rail_Call',
+    'Call out from an imaginary rail. No railing is needed or placed.'
+  ),
+  emote(
+    'rail-lean',
+    'Lean on Rail',
+    '🛤️',
+    UAL2_MIMED_SCENES,
+    'Idle_Rail_Loop',
+    'Lean against an imaginary rail. No railing is needed or placed.'
+  ),
+  emote(
+    'surprise',
+    'Surprise',
+    '😮',
+    UAL2_REACTIONS,
+    'Surprise',
+    'Act startled without applying a condition.'
+  ),
+  emote('yes', 'Yes', '👍', UAL2_REACTIONS, 'Yes', 'Nod in agreement.'),
+  emote(
+    'phone',
+    'Phone Call',
+    '📞',
+    UAL2_MIMED_SCENES,
+    'Idle_TalkingPhone_Loop',
+    'Mime a phone conversation. No phone is equipped.'
+  ),
+];
 
 export const LIGHT_SWORD_ACTIONS = Object.freeze(
   [
@@ -495,7 +652,7 @@ export const MANUAL_ACTIONS = [
     id: 'emote-defeated',
     group: 'emotes',
     label: 'Defeated',
-    description: 'Collapse into the defeated pose.',
+    description: 'Take a defeated pose without changing health or conditions.',
     icon: '\uD83D\uDC80',
     accent: '#f87171',
     animation: { key: 'defeated', ...clip('Defeated', 'once') },
@@ -777,6 +934,7 @@ export const MANUAL_ACTIONS = [
   ...EXTRA_COMBAT_PREVIEWS,
   ...SOURCE_PRACTICE_ACTIONS,
   ...SHOVE_ACTIONS,
+  ...SOURCE_EMOTES,
 ];
 
 export const HUMANOID_ANIMATIONS = {
@@ -800,6 +958,13 @@ export const HUMANOID_MOTION_PATHS = new Set(
 );
 
 const manualActions = new Map(MANUAL_ACTIONS.map((action) => [action.id, action]));
+
+export const RADIAL_EMOTES = Object.freeze([
+  ...['action-wave', 'emote-rumba', 'emote-fancy-pose', 'emote-dynamic-pose', 'emote-defeated'].map(
+    (id) => manualActions.get(id)
+  ),
+  ...SOURCE_EMOTES,
+]);
 
 export function getManualAction(commandId) {
   return manualActions.get(commandId === 'emote-jump' ? 'emote-rumba' : commandId) || null;

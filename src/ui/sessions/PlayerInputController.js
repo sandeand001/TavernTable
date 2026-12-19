@@ -6,6 +6,8 @@ import { pickedGroundSurface } from '../../campaigns/PlayerCommandProtocol.js';
 import { SURFACE_BODY_RADIUS_FEET } from '../../terrain/SurfaceNavigation.js';
 import { repeatAttackLimit } from '../characters/attackTargetSelection.js';
 import { previewTargetingFacing } from '../../coordinators/TargetingBoard.js';
+import { MOVEMENT_CONDITIONS } from '../../config/TokenMovementConfig.js';
+import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
 
 const protocolKind = (action) =>
   action.flight
@@ -281,10 +283,11 @@ export default class PlayerInputController {
     });
   }
 
-  async applyRadial(token, actionId) {
+  async applyRadial(token, actionId, active) {
     const action = getTokenCommand(actionId);
     if (!action || action.disabled || action.subActions?.length || actionId === 'character-sheet')
       throw new Error('Choose an available creature sub-action');
+    if (action.condition) return this.setCondition(token, action.condition, active);
     const kind = protocolKind(action);
     const available = this.commands.availability(kind, token.id);
     if (!available.allowed)
@@ -318,6 +321,34 @@ export default class PlayerInputController {
     if (!this.gameManager.placedTokens.includes(token))
       throw new Error('Choose the active assigned character before standing');
     return this.commands.send('stand', token.id, {});
+  }
+
+  conditionAvailability(token, condition, active) {
+    if (!this.canOpenRadial(token))
+      return { allowed: false, reason: 'Choose your active assigned creature.' };
+    const gm = this.gameManager;
+    if (
+      this.commands.pending ||
+      gm.campaignViewBusy ||
+      gm.characterServices?.library?.isSaving ||
+      gm.token3DAdapter?.isMovementInProgress?.(token)
+    )
+      return { allowed: false, reason: 'Finish the current movement, save or host command first.' };
+    const kind = condition === 'prone' && !active ? 'stand' : 'condition.set';
+    const result = this.commands.availability(kind, token.id);
+    return {
+      ...result,
+      reason: result.reason || (!result.allowed ? result.code.replaceAll('-', ' ') : null),
+    };
+  }
+
+  setCondition(token, condition, active) {
+    if (!MOVEMENT_CONDITIONS.includes(condition) || typeof active !== 'boolean')
+      throw new Error('Choose an existing status to apply or remove.');
+    const permission = this.conditionAvailability(token, condition, active);
+    if (!permission.allowed) throw new Error(permission.reason);
+    if (condition === 'prone' && !active) return this.stand(token);
+    return this.commands.send('condition.set', token.id, { condition, active });
   }
 
   traverse(token, connectionId, { action = 'cross' } = {}) {
@@ -540,10 +571,11 @@ export default class PlayerInputController {
 
   radialAvailability(token) {
     const owned = this.canOpenRadial(token);
+    const conditions = owned ? getTokenConditions(token) : [];
     const entries = TOKEN_COMMANDS.flatMap((action) => [action, ...(action.subActions || [])]);
     return Object.fromEntries(
       entries.map((action) => {
-        if (action.id === 'character-sheet')
+        if (action.id === 'character-sheet' || action.id === 'statuses')
           return [
             action.id,
             {
@@ -551,6 +583,13 @@ export default class PlayerInputController {
               reason: owned ? null : 'This character sheet is not assigned to the player.',
             },
           ];
+        if (action.condition) {
+          const pressed = conditions.includes(action.condition);
+          return [
+            action.id,
+            { pressed, ...this.conditionAvailability(token, action.condition, !pressed) },
+          ];
+        }
         if (!owned)
           return [
             action.id,

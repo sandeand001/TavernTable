@@ -331,9 +331,8 @@ Restart the local host after changing server code or bundled resource manifests.
 - Click directly on a creature's visible body, held gear, or overhead portrait
   to select it. Right-click the same surfaces to open its radial menu. An
   empty part of its tile, a selection ring, or a label does not select it.
-  Menus retain emotes, offer visual-only **Actions**, and open an in-app
-  tabbed character sheet. Other planned commands share a
-  disabled placeholder.
+  The wheel opens **Character Sheet**, **Emotes**, or **Statuses**. Flight
+  controls appear only for a creature that can fly or is already airborne.
 - Dice can use one of seven player-selected CC BY dice colors. A single d4,
   d6, d8, d10, d12 or d20 uses rigid-body physics and reads its actual resting
   face. The separate **DM Gold d20** button retains the original large gold die
@@ -717,9 +716,10 @@ Gameplay remains capability-gated:
   turn changes, external canonical edits, expired history and a new sign-in can
   end their availability. Retrying an acknowledged Undo never refunds it twice.
   Private Undo receipts are not included in public snapshots or campaign backups.
-- World conditions, flight protection and concentration still require DM
-  adjudication. Manual assigned-sheet editing is not a replacement for validated
-  gameplay commands.
+- Players can apply or remove the ten supported conditions on their active
+  assigned creature, in free play or on its own turn, through a host command.
+  Removing Prone still uses Stand Up. Direct assigned-record edits cannot
+  change world conditions, flight protection or concentration.
 - Terrain, decorative placeables and creature animations reuse the production
   game systems. Shared rolls and action effects require authoritative receipts;
   a client physical d20 face is not accepted as proof of a gameplay result.
@@ -1737,11 +1737,24 @@ players load encrypted models through the existing authorized asset provider.
 
 Left- or right-click a creature and choose **Character Sheet** to open its sheet
 inside the app. Use **Pop out** in the sheet title bar to move the sheets to a
-separate browser window, which you can drag to another monitor. **Emotes** retain their existing
-animations. **Actions** offers Wave, Sit, Take Cover, Jump, Punch, Sword Strike,
-Heavy Sword Combo, Ranged Attack, Hit Reaction, Dodge, Cast Spell and Quick
-Spell. Other unfinished commands are represented by one disabled **Not yet
-available** option.
+separate browser window, which you can drag to another monitor.
+
+**Emotes** opens an outer ring of named gestures, dances and poses. Use the
+arrows to change pages. Wave, Rumba Dance, Fancy Pose, Dynamic Pose and the
+theatrical Defeated pose are available alongside gestures such as Celebrate,
+Rock/Paper/Scissors and Fold Arms. Seated or prop-dependent emotes are
+motion-only previews: they do not supply a chair, cup, torch, lantern, phone
+or railing. No emote changes HP, position, equipment, or conditions.
+Random Idle and combat, action and traversal previews are not wheel choices.
+
+**Statuses** opens one ring of ten toggles. A checkmark means the condition
+is active. Select a status to apply or remove it; the ring stays open and
+changes the checkmark only once the save succeeds. The sheet reflects the
+same conditions. The DM can edit placed creatures. Players can edit only
+their active assigned creature in free play or on its own turn. Removing
+**Prone** uses the normal Stand Up rules and movement cost, not a free reset.
+Applicable **Take flight**, **Raise**, **Lower** and **Drop** controls stay
+on the main wheel.
 
 The Knight (Mixamo's **Knight D Pelegrini**), Mutant, Female Archer
 (**Erika Archer**), Armored Knight (**Paladin J Nordstrom**) and Zombie
@@ -1761,28 +1774,10 @@ refresh to Zombie when a board is saved or reopened. Custom names and saved
 character names are retained. This appearance label is independent of the
 **Monk** character-sheet class.
 
-The new actions are animation previews, not combat or movement rules:
-
-- Wave and Sit loop. Take Cover requires an adjacent wall high enough for the
-  crouched creature; it turns and makes a short within-cell adjustment to put
-  the creature's back against the wall. It then holds the crouch. Moving,
-  changing facing, or removing the wall releases cover. No armor/cover bonus
-  is applied.
-- Jump, Punch, weapon strikes, Hit Reaction, Dodge and spell previews return to idle when their
-  animation finishes. Jump is a complete jump in place, not the existing
-  Rumba Dance animation.
-- Dodge now visibly sidesteps and then takes an authored recovery step back,
-  rather than playing in place or rewinding. Its gameplay position and
-  allowance stay unchanged; the short out-and-back performance completes
-  before another movement or facing request can begin.
-- Other preview actions keep the token's gameplay position and allowance unchanged,
-  except Take Cover's permitted alignment within its existing cell.
-  They do not deal damage, grant cover, evade attacks, create spell effects,
-  or add new traversal abilities.
-- Manual actions require a stationary creature on the ground. They cannot
-  interrupt a route, a climb, a held wall pose or a fall.
-- New clips load on first use. A failed or interrupted load is reported instead
-  of being marked as successfully played.
+Emotes require a stationary creature on the ground. They cannot interrupt a
+route, climb, furniture pose or fall. Additional clips load on first use;
+unavailable actions report the reason. Combat, draw/stow, movement and
+furniture still play their own animations during gameplay.
 
 ### Chairs and beds
 

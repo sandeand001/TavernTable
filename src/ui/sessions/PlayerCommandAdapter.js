@@ -309,6 +309,8 @@ export default class PlayerCommandAdapter {
     if (
       error?.status !== 409 ||
       error?.code !== 'stale-revision' ||
+      // The public rebase baseline does not include the character's private condition list.
+      command.kind === 'condition.set' ||
       Date.now() - request.startedAt >= STALE_REBASE_WINDOW_MS
     )
       return false;

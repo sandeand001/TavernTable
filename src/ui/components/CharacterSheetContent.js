@@ -13,6 +13,8 @@ import {
   connectCharacterServices,
   loadCharacterServices,
   notifyCharacterChanged,
+  conditionEditAvailability,
+  editTokenCondition,
 } from '../characters/characterServices.js';
 import { getTokenDisplayName } from '../../entities/creatures/creatureHelpers.js';
 import { renameCreature, notifyCreatureNames } from '../../entities/creatures/CreatureNames.js';
@@ -955,21 +957,13 @@ export default class CharacterSheetContent {
       const token = this.token;
       const condition = element.dataset.characterCondition;
       const wasChecked = getTokenConditions(token, this._renderCharacter).includes(condition);
-      const result = this._run(() => {
-        if (condition === 'prone' && !element.checked) {
-          if (this.services.sheetContext === 'library')
-            throw new Error('Place this character on the board to stand using its movement');
-          return this.services.falling.stand(token);
-        }
-        const adapter = this.gameManager.token3DAdapter;
-        if (adapter?.isMovementInProgress?.(this.token) || adapter?.isWallAttached?.(this.token)) {
-          throw new Error('Finish movement and return to ground before editing conditions');
-        }
-        const character = this.services.library.get(this.characterId);
-        const conditions = (character.conditions || []).filter((entry) => entry !== condition);
-        if (element.checked) conditions.push(condition);
-        return this.services.library.edit(character.id, { conditions });
-      }, 'Condition updated.');
+      const active = element.checked;
+      element.checked = wasChecked;
+      const result = this._run(
+        () => editTokenCondition(this.gameManager, this.services, token, condition, active),
+        'Condition updated.',
+        !this.services.playerGameplay
+      );
       const restore = (saved) => {
         if (!saved && this.token === token && element.isConnected) element.checked = wasChecked;
       };
@@ -1574,14 +1568,19 @@ export default class CharacterSheetContent {
     )) {
       input.disabled =
         busy || !!movementBusy || !!this.gameManager.token3DAdapter?.isWallAttached?.(this.token);
-      if (
-        input.dataset.characterCondition === 'prone' &&
-        conditions.includes('prone') &&
-        (this.services.playerGameplay ||
-          this.services.sheetContext === 'library' ||
-          !this.services.combat.standingAvailability(this.token, this._renderCharacter).allowed)
-      )
-        input.disabled = true;
+      const condition = input.dataset.characterCondition;
+      if (condition) {
+        const status = conditionEditAvailability(
+          this.gameManager,
+          this.services,
+          this.token,
+          condition,
+          !conditions.includes(condition),
+          this._renderCharacter
+        );
+        input.disabled ||= !status.allowed;
+        input.title = status.reason || '';
+      }
     }
     this._restrictContextControls();
     if (this._renderCharacter) {
@@ -1622,7 +1621,7 @@ export default class CharacterSheetContent {
           ? '[data-sheet-action="movement-mode"],[data-sheet-action="movement-style"]'
           : '[data-sheet-section="combat"],[data-sheet-section="noncombat"]') +
         (libraryContext ? ',[data-targeting-tag]' : '') +
-        (player ? ',[data-character-condition],[data-character-field^="fallTraits."]' : '')
+        (player ? ',[data-character-field^="fallTraits."]' : '')
     )) {
       control.disabled = true;
       control.title = libraryContext

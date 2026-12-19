@@ -1,5 +1,6 @@
 import RadialMenu from '../../../src/ui/components/RadialMenu.js';
-import { MANUAL_ACTIONS } from '../../../src/config/HumanoidActionCatalog.js';
+import { RADIAL_EMOTES } from '../../../src/config/HumanoidActionCatalog.js';
+import { MOVEMENT_CONDITIONS } from '../../../src/config/TokenMovementConfig.js';
 
 describe('Available token radial actions', () => {
   let menu;
@@ -17,16 +18,18 @@ describe('Available token radial actions', () => {
     menu.root.remove();
   });
 
-  test('an unavailable wall-cover action is disabled for pointer and keyboard input', () => {
-    menu.setActionAvailability({ 'action-cover': { allowed: false, reason: 'No eligible wall.' } });
+  test('an unavailable status cannot be applied by pointer or keyboard', () => {
+    menu.setActionAvailability({
+      'status-prone': { allowed: false, pressed: true, reason: 'Not enough movement to stand.' },
+    });
     menu.root
-      .querySelector('path[data-action-id="actions"]')
+      .querySelector('path[data-action-id="statuses"]')
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    const cover = menu.root.querySelector('path[data-sub-action-id="action-cover"]');
-    expect(cover.getAttribute('aria-disabled')).toBe('true');
-    expect(cover.getAttribute('tabindex')).toBe('-1');
-    cover.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const prone = menu.root.querySelector('path[data-sub-action-id="status-prone"]');
+    expect(prone.getAttribute('aria-disabled')).toBe('true');
+    expect(prone.textContent).toContain('Not enough movement to stand.');
+    prone.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    prone.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(action).not.toHaveBeenCalled();
     expect(menu.root.classList.contains('hidden')).toBe(false);
   });
@@ -34,11 +37,9 @@ describe('Available token radial actions', () => {
   test('keeps naming on the sheet, not in the radial menu', () => {
     const buttons = [...menu.root.querySelectorAll('path[data-action-id]')];
     expect(buttons.map((button) => button.getAttribute('aria-label')).sort()).toEqual([
-      'Actions',
       'Character Sheet',
-      'Combat poses',
-      'Combat practice',
       'Emotes',
+      'Statuses',
     ]);
     expect(menu.root.querySelector('[data-action-id="rename"]')).toBeNull();
     expect(menu.root.textContent).toContain('Mannequin 1');
@@ -58,16 +59,7 @@ describe('Available token radial actions', () => {
       [...menu.root.querySelectorAll('path[data-action-id]')]
         .map((entry) => entry.getAttribute('aria-label'))
         .sort()
-    ).toEqual([
-      'Actions',
-      'Character Sheet',
-      'Combat poses',
-      'Combat practice',
-      'Drop',
-      'Emotes',
-      'Lower',
-      'Raise',
-    ]);
+    ).toEqual(['Character Sheet', 'Drop', 'Emotes', 'Lower', 'Raise', 'Statuses']);
   });
 
   test('a flyer with hidden support reports that ground height is unavailable', () => {
@@ -138,54 +130,68 @@ describe('Available token radial actions', () => {
     }
   );
 
-  test.each([
-    ['actions', 'action-sword-heavy'],
-    ['combat-practice', 'action-light-combo-preview'],
-    ['combat-poses', 'action-hold-cast-preview'],
-  ])(
-    'the %s submenu keeps every visible target separated and keyboard accessible',
-    (group, choice) => {
-      menu.root
-        .querySelector(`path[data-action-id="${group}"]`)
-        .dispatchEvent(
-          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-        );
-      const actions = MANUAL_ACTIONS.filter((entry) => entry.group === group && !entry.hidden);
-      expect(
-        [...menu.root.querySelectorAll('path[data-sub-action-id]')].map(
-          (entry) => entry.dataset.subActionId
-        )
-      ).toEqual(actions.map((entry) => entry.id));
-      const parentLabel = menu.root.querySelector(`.radial-sublabel[data-action-id="${group}"]`);
-      expect(parentLabel.style.visibility).toBe('hidden');
-      const angles = [...menu.root.querySelectorAll('.radial-submenu-icon')].map((icon) =>
-        Number.parseFloat(icon.style.getPropertyValue('--angle'))
+  test('the outer status ring shows independent committed conditions and stays open for edits', () => {
+    const status = (name) => menu.root.querySelector(`path[data-sub-action-id="status-${name}"]`);
+    const available = { 'status-prone': { pressed: true, allowed: true } };
+    menu.setActionAvailability(available);
+    menu.root
+      .querySelector('path[data-action-id="statuses"]')
+      .dispatchEvent(new MouseEvent('click'));
+    expect(
+      [...menu.root.querySelectorAll('path[aria-pressed]')].map((node) => node.dataset.subActionId)
+    ).toEqual(MOVEMENT_CONDITIONS.map((condition) => `status-${condition}`));
+    expect(
+      menu.root.querySelector('.radial-status-name[data-sub-action-id="status-prone"]').textContent
+    ).toContain('\u2713');
+    status('stunned').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(action).toHaveBeenLastCalledWith(
+      expect.objectContaining({ actionId: 'status-stunned', active: true })
+    );
+    expect(status('stunned').getAttribute('aria-pressed')).toBe('false');
+    menu.setActionAvailability(
+      { ...available, 'status-stunned': { allowed: true, pressed: true } },
+      { preserveSubmenu: true }
+    );
+    expect(status('stunned').getAttribute('aria-pressed')).toBe('true');
+    expect(status('prone').getAttribute('aria-pressed')).toBe('true');
+    status('prone').dispatchEvent(new MouseEvent('click'));
+    expect(action).toHaveBeenLastCalledWith(
+      expect.objectContaining({ actionId: 'status-prone', active: false })
+    );
+    expect(menu.root.classList.contains('hidden')).toBe(false);
+  });
+
+  test('emote pages expose every named emote without consuming a command or crowding the wheel', () => {
+    menu.root.querySelector('path[data-action-id="emotes"]').dispatchEvent(new MouseEvent('click'));
+    const ids = [];
+    for (let page = 0; page < 4; page++) {
+      const buttons = [...menu.root.querySelectorAll('path[data-sub-action-id]')];
+      expect(buttons.length).toBeLessThanOrEqual(10);
+      ids.push(
+        ...buttons
+          .map((entry) => entry.dataset.subActionId)
+          .filter((id) => !id.startsWith('emotes-'))
       );
-      expect(angles).toHaveLength(actions.length);
-      for (let i = 1; i < angles.length; i++) {
-        expect(angles[i] - angles[i - 1]).toBeGreaterThanOrEqual(24 - 1e-8);
-      }
-      menu.root
-        .querySelector(`path[data-sub-action-id="${choice}"]`)
-        .dispatchEvent(
-          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-        );
-      expect(action).toHaveBeenCalledWith(expect.objectContaining({ actionId: choice }));
-      expect(parentLabel.style.visibility).toBe('');
+      buttons
+        .find((entry) => entry.dataset.subActionId === 'emotes-next')
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
     }
-  );
+    expect(ids).toEqual(RADIAL_EMOTES.map((emote) => emote.id));
+    expect(ids).toContain('action-wave');
+    expect(ids).not.toContain('emote-idle');
+    expect(action).not.toHaveBeenCalled();
+    expect(menu.root.querySelector('path[data-sub-action-id="emote-rumba"]')).not.toBeNull();
+  });
 
   test('an asynchronous result for a previous token cannot mark the current menu active', () => {
     const previous = { id: 'previous' };
     const current = { id: 'current' };
     menu.show({ token: previous });
-    menu.setActiveCommand('actions', previous);
-    expect(menu.root.querySelector('path[data-action-id="actions"]').dataset.active).toBe('true');
+    menu.setActiveCommand('emotes', previous);
+    expect(menu.root.querySelector('path[data-action-id="emotes"]').dataset.active).toBe('true');
     menu.show({ token: current });
-    menu.setActiveCommand('actions', previous);
-    expect(
-      menu.root.querySelector('path[data-action-id="actions"]').dataset.active
-    ).toBeUndefined();
+    menu.setActiveCommand('emotes', previous);
+    expect(menu.root.querySelector('path[data-action-id="emotes"]').dataset.active).toBeUndefined();
   });
 
   test('opens the character sheet action directly for its own token', () => {
@@ -199,7 +205,7 @@ describe('Available token radial actions', () => {
     expect(menu.root.classList.contains('hidden')).toBe(true);
   });
 
-  test('keyboard activation opens the same emote submenu and keeps every current emote', () => {
+  test('keyboard activation selects a specific emote from the first page', () => {
     menu.root
       .querySelector('path[data-action-id="emotes"]')
       .dispatchEvent(
@@ -207,7 +213,6 @@ describe('Available token radial actions', () => {
       );
     const emote = menu.root.querySelector('path[data-sub-action-id="emote-rumba"]');
     expect(emote).not.toBeNull();
-    expect(menu.root.querySelectorAll('path[data-sub-action-id]')).toHaveLength(5);
     emote.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
     expect(action).toHaveBeenCalledWith(expect.objectContaining({ actionId: 'emote-rumba' }));

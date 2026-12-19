@@ -303,8 +303,8 @@ class GameManager {
   }
 
   /** Apply a quick command selected from the radial menu. */
-  applyTokenCommand(tokenEntry, commandId) {
-    return applyTokenCommandImpl(this, tokenEntry, commandId);
+  applyTokenCommand(tokenEntry, commandId, active) {
+    return applyTokenCommandImpl(this, tokenEntry, commandId, active);
   }
 
   /**

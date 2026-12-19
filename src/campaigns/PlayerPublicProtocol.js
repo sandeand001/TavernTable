@@ -1316,6 +1316,12 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
   )
     invalid('The public command receipt contains unsupported or private data');
   if (
+    receipt.kind === 'condition.set' &&
+    (!only(receipt, ['kind', 'tokenId', 'budget', 'costFeet']) ||
+      (receipt.costFeet !== undefined && receipt.costFeet !== 0))
+  )
+    invalid('A condition change cannot report a movement cost or private sheet details');
+  if (
     receipt.visualDeferred !== undefined &&
     (receipt.kind !== 'action.use' || receipt.visualDeferred !== true || receipt.rerollRequired)
   )
@@ -1981,6 +1987,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !/^[a-zA-Z0-9_-]{8,100}$/.test(update.commandId) ||
       !actors.has(update.tokenId) ||
       !PLAYER_COMMAND_KINDS.includes(update.kind) ||
+      update.kind === 'condition.set' ||
       !revision(update.sceneRevision) ||
       update.sceneRevision > state.sceneRevision ||
       !revision(update.charactersRevision) ||

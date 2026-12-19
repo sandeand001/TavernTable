@@ -19,6 +19,9 @@ import {
 import { presentCommittedCombatVisual } from './playActions.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { postureChangeAvailability } from '../../entities/creatures/movement/postureClearance.js';
+import { setCharacterCondition } from '../../entities/characters/CharacterConditions.js';
+import { MOVEMENT_CONDITIONS } from '../../config/TokenMovementConfig.js';
+import { queueCampaignOperation } from '../../campaigns/SceneWorld.js';
 
 const pendingCharacters = new WeakMap();
 
@@ -88,6 +91,16 @@ export function connectCharacterServices(gameManager, services) {
   const connected = {
     ...services,
     combat,
+    setCondition: (token, condition, active) =>
+      queueCampaignOperation(gameManager, 'pointer', () =>
+        afterCharacterCommit(
+          editTokenCondition(gameManager, connected, token, condition, active),
+          () => {
+            notifyCharacterChanged(gameManager, token.characterSheetId);
+            return true;
+          }
+        )
+      ),
     chooseFurnitureBunk: (token, levels) => chooseFurnitureBunk({ gameManager, token, levels }),
   };
   gameManager.characterServices = connected;
@@ -185,6 +198,62 @@ export function getTokenCharacter(gameManager, token, services) {
   });
   pendingCharacters.set(token, pending);
   return pending;
+}
+
+export function conditionEditAvailability(
+  gm,
+  services,
+  token,
+  condition,
+  active,
+  character = null
+) {
+  const unavailable = (reason) => ({ allowed: false, reason });
+  if (!services?.library || !token) return unavailable('Wait for the character data to load.');
+  if (services.sessionRole === 'player' || services.playerGameplay) {
+    if (!services.playerGameplay || ['library', 'assigned'].includes(services.sheetContext))
+      return unavailable('Use the active assigned creature on the board to edit statuses.');
+    return services.playerGameplay.conditionAvailability(token, condition, active);
+  }
+  if (services.sheetContext !== 'library' && !gm.placedTokens?.includes(token))
+    return unavailable('Choose a creature on this board.');
+  if (gm.campaignMapFailure || gm.sceneAutosave?.error)
+    return unavailable((gm.campaignMapFailure || gm.sceneAutosave.error).message);
+  if (
+    gm.campaignViewBusy ||
+    services.library.isSaving ||
+    services.combat?.hasPendingDefence?.() ||
+    services.combat?.isActorBusy?.(token) ||
+    gm.token3DAdapter?.isMovementInProgress?.(token) ||
+    gm.token3DAdapter?.isWallAttached?.(token)
+  )
+    return unavailable('Finish the current action, movement, or save before changing statuses.');
+  if (condition === 'prone' && !active) {
+    if (services.sheetContext === 'library')
+      return unavailable('Place this character on the board to stand using its movement.');
+    if (token.characterSheetId) return services.combat.standingAvailability(token, character);
+  }
+  return { allowed: true, reason: null };
+}
+
+export function editTokenCondition(gm, services, token, condition, active) {
+  if (!MOVEMENT_CONDITIONS.includes(condition) || typeof active !== 'boolean')
+    throw new Error('Choose a supported status and whether to apply or remove it.');
+  const allowed = conditionEditAvailability(gm, services, token, condition, active);
+  if (!allowed.allowed) throw new Error(allowed.reason);
+  if (services.playerGameplay)
+    return services.playerGameplay.setCondition(token, condition, active);
+  const { library } = services;
+  return afterCharacterCommit(
+    token.characterSheetId
+      ? library.get(token.characterSheetId)
+      : getTokenCharacter(gm, token, services),
+    (character) => {
+      if (character.conditions.includes(condition) === active) return false;
+      if (condition === 'prone' && !active) return services.falling.stand(token);
+      return setCharacterCondition(library, character.id, condition, active);
+    }
+  );
 }
 
 export function notifyCharacterChanged(gameManager, characterId, entryKind = null, origin = null) {

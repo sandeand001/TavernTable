@@ -49,3 +49,9 @@ It contains Sword_Heavy_A, Bow_Aim_Neutral and Idle_Shield_Loop, without
 character geometry or textures. The heavy guard holds the attack's opening
 pose; it does not play an extra attack. Source/output fingerprints are
 recorded in assets/animated-sprites/UAL2-CombatStances.manifest.json.
+
+Expressive motions: UAL2-Reactions.glb and UAL2-MimedScenes.glb retain eight
+named takes from the in-place Source UAL2.glb. Each derivative's matching
+manifest lists clip signatures and the input/output SHA-256. The lantern,
+rail and phone are mimed: no prop, equipment, geometry or texture is included.
+The original source stays local.

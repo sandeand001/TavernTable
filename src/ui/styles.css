@@ -2482,7 +2482,7 @@ body.right-sidebar-collapsed #game-container {
 
   width: var(--menu-size, 280px);
   height: var(--menu-size, 280px);
-  transform: translate(-50%, -50%) scale(1);
+  transform: translate(-50%, -50%) scale(var(--radial-fit, 1));
   z-index: 1500;
   opacity: 1;
   overflow: visible;
@@ -2609,6 +2609,19 @@ body.right-sidebar-collapsed #game-container {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.radial-submenu-icon.radial-status-name {
+  width: max-content;
+  height: auto;
+  padding: 4px 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.radial-submenu-group path.radial-submenu-path[aria-pressed='true'] {
+  fill: var(--accent);
+  stroke: #e5f8ff;
 }
 
 .radial-submenu-icon[data-hover='true'] {

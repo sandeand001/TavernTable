@@ -52,3 +52,9 @@ preparing an off-hand strike does not swing the held weapon.
 Connected punches reuse the already-integrated Sword_Attack lower-body approach
 and its reverse around the full punch timeline. This is a runtime retargeted
 composition; the Source files and derivative GLB bytes remain unchanged.
+
+Expressive motions: UAL1-Emotions.glb, UAL1-HandSigns.glb, UAL1-SocialIdles.glb
+and UAL1-MimedScenes.glb retain 13 named takes from the in-place Source
+UAL1.glb. Each derivative's matching manifest lists clip signatures and the
+input/output SHA-256. These subsets contain no character geometry, textures,
+props or seats. The original source stays local.

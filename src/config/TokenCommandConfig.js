@@ -1,5 +1,9 @@
-import { MANUAL_ACTIONS } from './HumanoidActionCatalog.js';
-import { FLIGHT_ELEVATION_STEPS, FLIGHT_TAKEOFF_FEET } from './TokenMovementConfig.js';
+import { MANUAL_ACTIONS, RADIAL_EMOTES } from './HumanoidActionCatalog.js';
+import {
+  FLIGHT_ELEVATION_STEPS,
+  FLIGHT_TAKEOFF_FEET,
+  MOVEMENT_CONDITIONS,
+} from './TokenMovementConfig.js';
 
 // ── Constants ──────────────────────────────────────────────────
 const DEFAULT_COMMANDS = [
@@ -19,31 +23,21 @@ const DEFAULT_COMMANDS = [
     icon: '😊',
     accent: '#FFBD80',
     tint: 0xffbd80,
-    subActions: MANUAL_ACTIONS.filter((action) => action.group === 'emotes'),
+    subActions: RADIAL_EMOTES,
   },
   {
-    id: 'actions',
-    label: 'Actions',
-    description: 'Visual actions for a stationary, grounded creature. No gameplay rules.',
-    icon: '\u2728',
-    accent: '#a5b4fc',
-    subActions: MANUAL_ACTIONS.filter((action) => action.group === 'actions' && !action.hidden),
-  },
-  {
-    id: 'combat-practice',
-    label: 'Combat practice',
-    description: 'Preview attack and equipment motions without resolving combat.',
-    icon: '\u2694\uFE0F',
-    accent: '#fdba74',
-    subActions: MANUAL_ACTIONS.filter((action) => action.group === 'combat-practice'),
-  },
-  {
-    id: 'combat-poses',
-    label: 'Combat poses',
-    description: 'Preview reactions, ready poses, casts and recovery without applying conditions.',
-    icon: '\u26E8',
-    accent: '#a5b4fc',
-    subActions: MANUAL_ACTIONS.filter((action) => action.group === 'combat-poses'),
+    id: 'statuses',
+    label: 'Statuses',
+    description: 'Apply or remove a condition. Checked conditions are active.',
+    icon: '\u2611',
+    accent: '#a7e6be',
+    subActions: MOVEMENT_CONDITIONS.map((condition) => ({
+      id: `status-${condition}`,
+      label: condition[0].toUpperCase() + condition.slice(1),
+      condition,
+      description:
+        condition === 'prone' ? 'Removing Prone uses Stand Up.' : 'Toggle this condition.',
+    })),
   },
   {
     id: 'take-flight',
@@ -99,10 +93,7 @@ function _registerCommand(map, command) {
   }
 }
 
-const TOKEN_COMMAND_LOOKUP = [
-  ...TOKEN_COMMANDS,
-  ...MANUAL_ACTIONS.filter((action) => action.hidden),
-].reduce((map, command) => {
+const TOKEN_COMMAND_LOOKUP = [...MANUAL_ACTIONS, ...TOKEN_COMMANDS].reduce((map, command) => {
   _registerCommand(map, command);
   return map;
 }, Object.create(null));

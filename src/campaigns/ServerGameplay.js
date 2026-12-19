@@ -1,9 +1,13 @@
 import CampaignWorld, { focusCampaignSceneView } from './CampaignWorld.js';
 import CombatSession from '../entities/characters/CombatSession.js';
+import { setCharacterCondition } from '../entities/characters/CharacterConditions.js';
 import { createMovementMediaContext, waterRequiresSwimming } from '../terrain/MovementMedia.js';
 import { planSurfaceClimb, openingSurfaceGrip } from './CampaignSurfaceClimb.js';
 import { planSurfaceClimbApproach } from './CampaignSurfaceApproach.js';
-import { postureChangeAvailability } from '../entities/creatures/movement/postureClearance.js';
+import {
+  postureChangeAvailability,
+  proneConditionClearance,
+} from '../entities/creatures/movement/postureClearance.js';
 import {
   createMediumMovementContext,
   planMediumTransition,
@@ -135,6 +139,31 @@ function canPlayerEmote(saved, character, library, world) {
     !library.rules.movementImpaired(character) &&
     !character.conditions.includes('prone')
   );
+}
+
+function conditionAvailability(actor, combat, activeAssigned, status = null) {
+  if (!activeAssigned)
+    return {
+      allowed: false,
+      code: 'actor-forbidden',
+      reason: 'Choose your active assigned creature',
+    };
+  status ??= combat.status(actor);
+  if (status.active && !status.isTurn)
+    return { allowed: false, code: 'not-your-turn', reason: "Wait for this creature's turn" };
+  if (status.busy || status.queuedAttacks || combat.hasPendingDefence())
+    return {
+      allowed: false,
+      code: 'condition-busy',
+      reason: 'Finish the current action, movement or save before editing conditions',
+    };
+  if (['wall', 'grip', 'ledge'].includes(actor.pose.kind))
+    return {
+      allowed: false,
+      code: 'condition-pose',
+      reason: 'Leave the wall or ledge before editing conditions',
+    };
+  return { allowed: true, code: 'allowed', reason: null };
 }
 
 export function gameplayError(message, code, status = 422) {
@@ -440,6 +469,12 @@ export function playerGameplayState(
           mapId: actor.mapId,
           ...(carry ? { weaponCarry: { itemId: carry.itemId, drawn: carry.drawn } } : {}),
           availability: {
+            'condition.set': conditionAvailability(
+              actor,
+              runtime.combat,
+              !observerSight || observerSight.tokenId === actor.id,
+              status
+            ),
             'weapon.draw': runtime.combat.weaponCarryAvailability(actor, true),
             'weapon.stow': runtime.combat.weaponCarryAvailability(actor, false),
             'action.undo': {
@@ -2019,6 +2054,32 @@ export async function executePlayerCommand(
         route: result.receipt.route,
       };
     return result;
+  }
+  if (command.kind === 'condition.set') {
+    const availability = conditionAvailability(
+      actor,
+      runtime.combat,
+      actor?.characterSheetId &&
+        ownedIds.includes(actor.characterSheetId) &&
+        actor.id === command.observerTokenId
+    );
+    if (!availability.allowed)
+      throw gameplayError(
+        availability.reason,
+        availability.code,
+        availability.code === 'actor-forbidden' ? 403 : 422
+      );
+    const { condition, active } = command.payload;
+    if (condition === 'prone' && active) {
+      const clearance = proneConditionClearance(
+        postureGeometryContext(runtime, actor),
+        actor,
+        library.get(actor.characterSheetId)
+      );
+      if (!clearance.allowed) throw gameplayError(clearance.reason, 'condition-pose');
+    }
+    await setCharacterCondition(library, actor.characterSheetId, condition, active);
+    return { scene, receipt: { type: command.kind, tokenId: actor.id, costFeet: 0 } };
   }
   if (command.kind === 'weapon.draw' || command.kind === 'weapon.stow') {
     if (

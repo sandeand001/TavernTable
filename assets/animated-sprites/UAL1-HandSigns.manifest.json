@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "creator": "Quaternius",
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-quaternius/contents/Source/Unreal-Godot/UAL1.glb",
+  "sourceURL": "https://quaternius.itch.io/universal-animation-library",
+  "sourceSha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+  "output": "assets/animated-sprites/UAL1-HandSigns.glb",
+  "bytes": 464200,
+  "sha256": "8231e3d99af84038c459af59d0bae5f77ebc5a552823e58f30c7df6bbb2029ba",
+  "clips": [
+    {
+      "name": "Idle_Paper",
+      "sources": [
+        "Idle_Paper"
+      ],
+      "sourceDurations": [
+        3.133333444595337
+      ],
+      "duration": 3.133333444595337,
+      "channels": 195,
+      "tracksSha256": "2fc86c5ba60f8bbfa99acc03cdc16b120ccbc00360ffb6753c02ed7836776302"
+    },
+    {
+      "name": "Idle_Rock",
+      "sources": [
+        "Idle_Rock"
+      ],
+      "sourceDurations": [
+        3.133333444595337
+      ],
+      "duration": 3.133333444595337,
+      "channels": 195,
+      "tracksSha256": "7b4942bb35cf894fa1e00de5f07f7fb15e14de18fa701c9f22c9212748f78fcc"
+    },
+    {
+      "name": "Idle_Scissors",
+      "sources": [
+        "Idle_Scissors"
+      ],
+      "sourceDurations": [
+        3.133333444595337
+      ],
+      "duration": 3.133333444595337,
+      "channels": 195,
+      "tracksSha256": "31b2652faaca14a44b6d5817215289770a7cdcdc638f235e2a2f941a9437ab4e"
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import { TOKEN_COMMANDS } from '../../config/TokenCommandConfig.js';
 import { getTokenDisplayName } from '../../entities/creatures/creatureHelpers.js';
 import { ErrorHandler, ERROR_SEVERITY, ERROR_CATEGORY } from '../../utils/error/ErrorHandler.js';
+import { sameJsonValue } from '../../utils/JsonValue.js';
 
 // ── Constants ─────────────────────────────────────────────
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -20,23 +21,20 @@ const MENU_OFFSET = {
   x: Math.round(MENU_SIZE * 0.65),
   y: -Math.round(MENU_SIZE * 0.55),
 };
-const ICON_OUTSET = 10;
-const ICON_HOVER_OUTSET = 22;
 const LABEL_OUTSET = 38;
 const LABEL_VISIBLE_OUTSET = 48;
-const ICON_DISTANCE = (OUTER_RADIUS + ICON_OUTSET) * MENU_SCALE;
-const ICON_HOVER_DISTANCE = (OUTER_RADIUS + ICON_HOVER_OUTSET) * MENU_SCALE;
+const ICON_DISTANCE = ((INNER_RADIUS + OUTER_RADIUS) / 2) * MENU_SCALE;
+const ICON_HOVER_DISTANCE = ICON_DISTANCE + SEGMENT_HOVER_OFFSET * MENU_SCALE;
 const LABEL_DISTANCE = (OUTER_RADIUS + LABEL_OUTSET) * MENU_SCALE;
 const LABEL_VISIBLE_DISTANCE = (OUTER_RADIUS + LABEL_VISIBLE_OUTSET) * MENU_SCALE;
-const SUBMENU_ICON_OUTSET = 8;
-const SUBMENU_ICON_HOVER_OUTSET = 18;
 const SUBMENU_LABEL_OUTSET = 30;
 const SUBMENU_LABEL_VISIBLE_OUTSET = 42;
-const SUBMENU_ICON_DISTANCE = (SUBMENU_OUTER_RADIUS + SUBMENU_ICON_OUTSET) * MENU_SCALE;
-const SUBMENU_ICON_HOVER_DISTANCE = (SUBMENU_OUTER_RADIUS + SUBMENU_ICON_HOVER_OUTSET) * MENU_SCALE;
+const SUBMENU_ICON_DISTANCE = ((SUBMENU_INNER_RADIUS + SUBMENU_OUTER_RADIUS) / 2) * MENU_SCALE;
+const SUBMENU_ICON_HOVER_DISTANCE = SUBMENU_ICON_DISTANCE + SEGMENT_HOVER_OFFSET * MENU_SCALE;
 const SUBMENU_LABEL_DISTANCE = (SUBMENU_OUTER_RADIUS + SUBMENU_LABEL_OUTSET) * MENU_SCALE;
 const SUBMENU_LABEL_VISIBLE_DISTANCE =
   (SUBMENU_OUTER_RADIUS + SUBMENU_LABEL_VISIBLE_OUTSET) * MENU_SCALE;
+const EMOTES_PER_PAGE = 8;
 
 // ── SVG Geometry Helpers ──────────────────────────────────
 function polarToCartesian(cx, cy, radius, angleDeg) {
@@ -88,6 +86,16 @@ function describeRingSegment(
 
 function midpointAngle(startDeg, endDeg) {
   return startDeg + (endDeg - startDeg) / 2;
+}
+
+function addLabelText(label, action) {
+  const title = document.createElement('span');
+  title.className = 'radial-label-title';
+  title.textContent = action.label;
+  const hint = document.createElement('span');
+  hint.className = 'radial-label-hint';
+  hint.textContent = action.description || '';
+  label.append(title, hint);
 }
 
 // ── RadialMenu Class ──────────────────────────────────────
@@ -158,7 +166,12 @@ export default class RadialMenu {
     return () => {};
   }
 
+  get token() {
+    return this._context?.token ?? null;
+  }
+
   show(rawContext = {}) {
+    this._clearSubmenu();
     this._context = {
       token: rawContext.token || null,
       tokenId: rawContext.tokenId || rawContext.token?.id || null,
@@ -207,7 +220,14 @@ export default class RadialMenu {
     this._applyActiveState(commandId);
   }
 
-  setActionAvailability(availability) {
+  setActionAvailability(availability, { preserveSubmenu = false } = {}) {
+    if (preserveSubmenu && sameJsonValue(this._actionAvailability, availability)) return;
+    const submenu = preserveSubmenu && this._activeSubmenu;
+    const focused = this.root.ownerDocument.activeElement?.dataset;
+    const focusId =
+      preserveSubmenu && this.root.contains(this.root.ownerDocument.activeElement)
+        ? focused?.subActionId || focused?.actionId
+        : null;
     this._actionAvailability = { ...availability };
     this._clearSubmenu();
     this.actions = this._configuredActions
@@ -225,6 +245,12 @@ export default class RadialMenu {
     this._build();
     this._updateTokenName();
     this._applyActiveState(this._context?.token?.quickCommand || null);
+    if (submenu) {
+      const meta = this._actionMeta.get(submenu.actionId);
+      if (meta && !meta.action.disabled)
+        this._renderSubmenu(meta, meta.action.subActions, submenu.page);
+    }
+    if (focusId) (this._submenuSegments.get(focusId) ?? this._segments.get(focusId))?.focus();
   }
 
   // ── DOM Build ─────────────────────────────────────────
@@ -282,6 +308,7 @@ export default class RadialMenu {
       path.setAttribute('tabindex', action.disabled ? '-1' : '0');
       path.setAttribute('role', 'button');
       if (action.disabled) path.setAttribute('aria-disabled', 'true');
+      if (action.subActions?.length) path.setAttribute('aria-expanded', 'false');
       path.dataset.actionId = action.id;
       path.dataset.index = String(index);
       path.style.setProperty('--accent', action.accent || BASE_ACCENT);
@@ -323,10 +350,7 @@ export default class RadialMenu {
       label.className = 'radial-sublabel';
       label.dataset.actionId = action.id;
       label.style.setProperty('--angle', `${midAngle}deg`);
-      label.innerHTML = `
-        <span class="radial-label-title">${action.label}</span>
-        <span class="radial-label-hint">${action.description || ''}</span>
-      `;
+      addLabelText(label, action);
       labelLayer.appendChild(label);
 
       this._segments.set(action.id, path);
@@ -367,8 +391,14 @@ export default class RadialMenu {
     if (!pos) return;
     const offsetX = MENU_OFFSET?.x ?? 0;
     const offsetY = MENU_OFFSET?.y ?? 0;
-    this.root.style.left = `${Math.round(pos.x + offsetX)}px`;
-    this.root.style.top = `${Math.round(pos.y + offsetY)}px`;
+    const margin = this._activeSubmenu
+      ? SUBMENU_ICON_HOVER_DISTANCE + 57
+      : ICON_HOVER_DISTANCE + 25;
+    const scale = Math.min(1, window.innerWidth / (2 * margin), window.innerHeight / (2 * margin));
+    const inset = margin * scale;
+    this.root.style.setProperty('--radial-fit', String(scale));
+    this.root.style.left = `${Math.round(Math.max(inset, Math.min(window.innerWidth - inset, pos.x + offsetX)))}px`;
+    this.root.style.top = `${Math.round(Math.max(inset, Math.min(window.innerHeight - inset, pos.y + offsetY)))}px`;
   }
 
   _updateTokenName() {
@@ -418,7 +448,7 @@ export default class RadialMenu {
   }
 
   // ── Action Dispatch ────────────────────────────────────
-  _handleAction(actionId) {
+  _handleAction(actionId, options = {}) {
     if (
       !this._context ||
       this._actionMeta.get(actionId)?.action.disabled ||
@@ -431,6 +461,7 @@ export default class RadialMenu {
       tokenId: this._context.tokenId,
       gridX: this._context.gridX,
       gridY: this._context.gridY,
+      ...options,
     };
     this._listeners.forEach((listener) => {
       try {
@@ -455,21 +486,6 @@ export default class RadialMenu {
     }
   }
 
-  _getSubActions(action) {
-    if (Array.isArray(action.subActions) && action.subActions.length > 0) {
-      return action.subActions;
-    }
-    return [
-      {
-        id: action.id,
-        label: action.label,
-        icon: action.icon,
-        description: action.description || '',
-        accent: action.accent,
-      },
-    ];
-  }
-
   // ── Submenu Management ─────────────────────────────────
   _toggleSubmenu(meta, subActions) {
     if (this._activeSubmenu?.actionId === meta.action.id) {
@@ -479,16 +495,31 @@ export default class RadialMenu {
     this._renderSubmenu(meta, subActions);
   }
 
-  _renderSubmenu(meta, providedSubActions) {
+  _renderSubmenu(meta, entries, page = 0) {
     this._clearSubmenu();
-    const subActions =
-      Array.isArray(providedSubActions) && providedSubActions.length
-        ? providedSubActions
-        : this._getSubActions(meta.action);
-    if (!subActions.length || !this._submenuGroup) return;
-    this._activeSubmenu = { actionId: meta.action.id };
+    if (!entries?.length || !this._submenuGroup) return;
+    const pages = meta.action.id === 'emotes' ? Math.ceil(entries.length / EMOTES_PER_PAGE) : 1;
+    let subActions = entries;
+    if (pages > 1) {
+      const navigation = (step, label, icon) => ({
+        id: step < 0 ? 'emotes-previous' : 'emotes-next',
+        label,
+        icon,
+        page: (page + step + pages) % pages,
+        description: `Page ${page + 1} of ${pages}`,
+      });
+      subActions = [
+        navigation(-1, 'Previous emotes', '\u2190'),
+        ...entries.slice(page * EMOTES_PER_PAGE, (page + 1) * EMOTES_PER_PAGE),
+        navigation(1, 'Next emotes', '\u2192'),
+      ];
+    }
+    this._activeSubmenu = { actionId: meta.action.id, page };
     this._setSegmentRetracted(meta.action.id, true);
-    const totalSpan = Math.min(360, Math.max(meta.end - meta.start, subActions.length * 24));
+    const totalSpan =
+      meta.action.id === 'statuses'
+        ? 360
+        : Math.min(360, Math.max(meta.end - meta.start, subActions.length * 24));
     const firstAngle = (meta.start + meta.end - totalSpan) / 2;
     const segmentSize = totalSpan / subActions.length;
     subActions.forEach((entry, index) => {
@@ -507,12 +538,18 @@ export default class RadialMenu {
       );
       path.classList.add('radial-submenu-path');
       path.setAttribute('role', 'button');
-      path.setAttribute('tabindex', subAction.disabled ? '-1' : '0');
+      path.setAttribute('tabindex', subAction.disabled && !entry.condition ? '-1' : '0');
       if (subAction.disabled) {
         path.setAttribute('aria-disabled', 'true');
+        path.setAttribute('aria-description', subAction.description);
         path.style.opacity = '0.35';
       }
       path.setAttribute('aria-label', subAction.label);
+      if (entry.condition)
+        path.setAttribute('aria-pressed', String(availability?.pressed === true));
+      const hint = document.createElementNS(SVG_NS, 'title');
+      hint.textContent = subAction.description;
+      path.append(hint);
       path.dataset.subActionId = subAction.id;
       path.style.setProperty('--accent', subAction.accent || meta.action.accent || BASE_ACCENT);
       const angleRad = ((midAngle - 90) * Math.PI) / 180;
@@ -526,18 +563,26 @@ export default class RadialMenu {
       path.addEventListener('mouseleave', () => this._setSubHover(subAction.id, false));
       path.addEventListener('focus', () => this._setSubHover(subAction.id, true));
       path.addEventListener('blur', () => this._setSubHover(subAction.id, false));
+      const activate = () => {
+        if (subAction.disabled) return;
+        if (entry.page !== undefined) {
+          this._renderSubmenu(meta, entries, entry.page);
+          this._submenuSegments.get(entry.id)?.focus();
+        } else if (entry.condition) {
+          this._handleAction(entry.id, { active: !availability?.pressed });
+        } else {
+          this._handleAction(entry.id);
+          this.hide();
+        }
+      };
       path.addEventListener('click', (event) => {
         event.stopPropagation();
-        if (subAction.disabled) return;
-        this._handleAction(subAction.id);
-        this.hide();
+        activate();
       });
       path.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
-          if (subAction.disabled) return;
-          this._handleAction(subAction.id);
-          this.hide();
+          activate();
         }
       });
       this._submenuGroup.appendChild(path);
@@ -549,9 +594,12 @@ export default class RadialMenu {
         icon.dataset.subActionId = subAction.id;
         icon.style.setProperty('--angle', `${midAngle}deg`);
         icon.style.setProperty('--accent', subAction.accent || meta.action.accent || BASE_ACCENT);
-        icon.textContent = subAction.iconText || subAction.icon || '•';
+        icon.textContent = entry.condition
+          ? `${availability?.pressed ? '\u2713 ' : ''}${entry.label}`
+          : subAction.iconText || subAction.icon || '•';
+        if (entry.condition) icon.classList.add('radial-status-name');
         if (subAction.iconText) icon.classList.add('radial-submenu-text');
-        if (subAction.disabled) icon.style.opacity = '0.35';
+        if (subAction.disabled && !entry.condition) icon.style.opacity = '0.35';
         this._submenuIconLayer.appendChild(icon);
         this._submenuIcons.set(subAction.id, icon);
       }
@@ -561,10 +609,7 @@ export default class RadialMenu {
         label.className = 'radial-submenu-label';
         label.dataset.subActionId = subAction.id;
         label.style.setProperty('--angle', `${midAngle}deg`);
-        label.innerHTML = `
-          <span class="radial-label-title">${subAction.label}</span>
-          <span class="radial-label-hint">${subAction.description || ''}</span>
-        `;
+        addLabelText(label, subAction);
         this._submenuLabelLayer.appendChild(label);
         this._submenuLabels.set(subAction.id, label);
       }
@@ -639,6 +684,7 @@ export default class RadialMenu {
     const label = this._labels.get(actionId);
     if (label) label.style.visibility = isRetracted ? 'hidden' : '';
     if (segment) {
+      segment.setAttribute('aria-expanded', String(isRetracted));
       if (isRetracted) {
         segment.dataset.submenuOpen = 'true';
       } else {
