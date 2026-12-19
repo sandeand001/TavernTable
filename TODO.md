@@ -2928,7 +2928,7 @@ not close the larger rollout or the current indoor timing/performance gate.
       and work with exhausted movement. Actual pointer regressions and a native
       keyless-dev browser round trip verify physical rope/base clicks without
       changing manual costs or replenishing the movement ledger.
-- [x] **Opt-in continuous physical movement** - Replace cell-priced movement with
+- [x] **Continuous physical movement** - Replace cell-priced movement with
       fractional physical distance along the approved natural route, including
       bends and 3D travel. Keep the five-foot grid for measurements, authoring and
       indexing, not destinations or movement angles. Retain rule-sized occupied
@@ -2939,8 +2939,9 @@ not close the larger rollout or the current indoor timing/performance gate.
       Reproduce the reported range-limit bypass in both Free Play and combat;
       loading, missing or stale outlines must never remove movement restrictions.
       Redirects retain one allowance and refund only the untravelled reserved tail.
-      Existing campaigns opt in without changing their positions, edition or
-      character/resources. The agreed opt-in core now has consistent owner/player
+      Physical walking is the default for new campaigns. Existing campaigns keep
+      their saved rules; explicitly switching a legacy board preserves
+      positions, edition and character resources. The core has consistent owner/player
       authority, physical holds, posture/media persistence and native presentation.
       Do not deploy unfinished other-session building conversions as part of this
       checkpoint; their separate source/integration tasks remain blocked.

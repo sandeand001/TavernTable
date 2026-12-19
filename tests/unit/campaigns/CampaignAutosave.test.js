@@ -11,10 +11,11 @@ import {
 } from '../../helpers/connectedTravelBoard.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import { testIndexedDB } from '../../helpers/indexedDB.js';
+import CampaignMapControls from '../../../src/ui/campaigns/CampaignMapControls.js';
 
 let board;
 
-async function fixture({ timers = false, shared = false } = {}) {
+async function fixture({ timers = false, shared = false, legacy = false } = {}) {
   const store = new CampaignStore({
     indexedDB: testIndexedDB(),
     packs: [{ id: 'srd-2014', ruleset: '2014', version: '5.1', core: true }],
@@ -33,8 +34,14 @@ async function fixture({ timers = false, shared = false } = {}) {
   const scene = sceneState({ characterId: id, name: 'Scout' });
   scene.grid.cols = 12;
   scene.terrain.heights = Array.from({ length: 5 }, () => Array(12).fill(0));
-  const world = CampaignWorld.fromScene(scene, { ruleset: '2014', library });
-  const gm = await createConnectedTravelBoard({ library, scene: world.save() });
+  const context = { ruleset: '2014', library };
+  if (legacy) await library.saveScene(() => ({ scene, value: encodeScene(scene, context) }));
+  const world = CampaignWorld.fromScene(scene, context);
+  world.setWalkingMetric('grid');
+  const gm = await createConnectedTravelBoard({
+    library,
+    scene: legacy ? scene : world.save(),
+  });
   Object.assign(board, { gm, library, catalog, campaign });
   const combat = gm.characterServices.combat;
   const autosave = new CampaignAutosave({ gameManager: gm, library, combat });
@@ -83,6 +90,68 @@ afterEach(() => {
   board?.store.close();
   board = null;
   jest.useRealTimers();
+});
+
+test('the movement selector switches an existing single-board campaign without moving its actors', async () => {
+  const { gm, library, store, campaign, actor } = await fixture({ legacy: true });
+  const controls = new CampaignMapControls({ gameManager: gm });
+  const read = async () => {
+    const state = await store.readCharacters(campaign.id);
+    return {
+      scene: decodeScene(state.scene, { ruleset: library.ruleset, library }),
+      records: state.records,
+    };
+  };
+  try {
+    const before = await read();
+    expect(gm.campaignWorld).toBeNull();
+    expect(controls.walking.value).toBe('grid');
+    expect(controls.walking.disabled).toBe(false);
+    await controls.changeWalkingMetric('physical');
+    const { scene, records } = await read();
+    expect([scene.version, scene.movementRules?.walking]).toEqual([3, 'physical']);
+    expect(scene).toMatchObject({
+      maps: [{ grid: before.scene.grid, terrain: before.scene.terrain }],
+      view: { camera: before.scene.camera, focusTokenId: before.scene.selection },
+      combat: before.scene.combat,
+    });
+    expect(scene.creatures).toEqual(
+      before.scene.creatures.map((token) => ({ ...token, mapId: scene.view.mapId }))
+    );
+    expect(records).toEqual(before.records);
+    expect(gm.placedTokens[0]).toBe(actor);
+    expect(controls.walking.value).toBe('physical');
+    await controls.changeWalkingMetric('grid');
+    expect((await read()).scene.movementRules).toEqual({ version: 1, walking: 'grid' });
+  } finally {
+    controls.dispose();
+  }
+});
+
+test('a failed movement-rule commit leaves the old board and selection untouched', async () => {
+  const { autosave, gm, store, campaign, actor, writes } = await fixture({ legacy: true });
+  const before = await store.readScene(campaign.id);
+  writes.mockRejectedValueOnce(new Error('Save denied'));
+  await expect(autosave.changeWalkingMetric('physical')).rejects.toThrow('Save denied');
+  expect(await store.readScene(campaign.id)).toEqual(before);
+  expect(gm.campaignWorld).toBeNull();
+  expect(gm.placedTokens[0]).toBe(actor);
+  expect(gm.campaignViewBusy).toBe(false);
+});
+
+test('a movement-rule change cannot commit during combat or moving', async () => {
+  const { autosave, combat, begin, finish, writes, gm } = await fixture();
+  combat.active = true;
+  await expect(autosave.changeWalkingMetric('physical')).rejects.toThrow(/end combat/i);
+  combat.active = false;
+  begin();
+  try {
+    await expect(autosave.changeWalkingMetric('physical')).rejects.toThrow(/finish.*action/i);
+    expect(gm.campaignWorld.getMovementRules().walking).toBe('grid');
+    expect(writes).not.toHaveBeenCalled();
+  } finally {
+    finish();
+  }
 });
 
 test('a saved external player step reconciles at an idle checkpoint and cannot be overwritten by the next DM autosave', async () => {
