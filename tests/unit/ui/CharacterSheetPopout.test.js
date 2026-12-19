@@ -6,6 +6,7 @@ import { getTokenMovementSettings } from '../../../src/entities/creatures/TokenM
 import { notifyCharacterChanged } from '../../../src/ui/characters/characterServices.js';
 import { ErrorHandler } from '../../../src/utils/error/ErrorHandler.js';
 import snapshot from '../../../assets/data/srd2014.json';
+import snapshot2024 from '../../../assets/data/resources/srd-2024-5.2.1-seed.1.json';
 
 describe('Character sheet pop-out windows', () => {
   let sheets;
@@ -24,6 +25,20 @@ describe('Character sheet pop-out windows', () => {
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   const control = (label) => sheets.root.querySelector(`[aria-label="${label}"]`);
 
+  function attachSheets(source, ruleset) {
+    const catalog = new CompendiumCatalog({ ...source, ruleset, version: 1 });
+    library = new CharacterLibrary({
+      ruleset,
+      storage: localStorage,
+      catalog: catalog.entries,
+      classes: catalog.classes,
+    });
+    sheets = new CharacterSheetWindow({
+      gameManager,
+      characterServices: { catalog, library },
+    }).attach();
+  }
+
   beforeEach(() => {
     localStorage.clear();
     hero = { id: 'hero', type: 'knight', name: 'Hero', world: { x: 1, y: 0, z: 1 } };
@@ -41,17 +56,7 @@ describe('Character sheet pop-out windows', () => {
     };
     installSelectionMethods(adapter);
     gameManager.token3DAdapter = adapter;
-    const catalog = new CompendiumCatalog({ ...snapshot, ruleset: '2014' });
-    library = new CharacterLibrary({
-      ruleset: '2014',
-      storage: localStorage,
-      catalog: catalog.entries,
-      classes: catalog.classes,
-    });
-    sheets = new CharacterSheetWindow({
-      gameManager,
-      characterServices: { catalog, library },
-    }).attach();
+    attachSheets(snapshot, '2014');
     frame = document.createElement('iframe');
     document.body.append(frame);
     popout = frame.contentWindow;
@@ -389,6 +394,83 @@ describe('Character sheet pop-out windows', () => {
     expect(sheets.root.querySelector('[data-sheet-action="recent-roll"]')).toBeNull();
     sheets.dock({ focus: false });
     expect(attackPopout.close).toHaveBeenCalledTimes(1);
+  });
+
+  test('the detached chooser becomes separately rollable damage for each assigned dart', async () => {
+    sheets.destroy();
+    attachSheets(snapshot2024, '2024');
+    await sheets.open(hero);
+    await sheets.open(scout);
+    await sheets.open(hero);
+    library.edit(hero.characterSheetId, { classId: 'wizard', level: 5 });
+    const spellId = library.add(hero.characterSheetId, 'spell:magic-missile');
+    library.prepare(hero.characterSheetId, spellId, true);
+    const combat = gameManager.characterServices.combat;
+    const root = document.createElement('section');
+    const targeting = {
+      root,
+      beginQuery: () => {},
+      availability: () => ({ allowed: true }),
+      choose: async (_, __, host) => {
+        host.append(root);
+        return {
+          manual: false,
+          targets: [
+            { tokenId: scout.id, count: 3, name: scout.name },
+            { tokenId: hero.id, count: 1, name: hero.name },
+          ],
+          slotLevel: 2,
+        };
+      },
+      validate: (_, __, selection) => selection,
+      finish: () => root.remove(),
+      cancelFor: () => {},
+    };
+    combat.targeting = targeting;
+    gameManager.characterServices.targeting = targeting;
+    const diceResult = document.createElement('output');
+    diceResult.setAttribute('data-dice-result', '');
+    diceResult.textContent = 'Previous board roll';
+    document.body.append(diceResult);
+    const dice = await import('../../../src/systems/dice/dice3d.js');
+    const roll = jest.spyOn(dice, 'playPlayerDieRoll');
+    roll.mockResolvedValueOnce({ success: true, value: 4 }).mockResolvedValueOnce({
+      success: true,
+      value: 1,
+    });
+    sheets.popOut();
+    sheets.root.querySelector('[data-sheet-section="spells"]').click();
+    sheets.root.querySelector(`[data-sheet-action="cast"][data-instance-id="${spellId}"]`).click();
+    await flush();
+    const damage = attackPopout.document.querySelector('[aria-label="Damage and follow-up rolls"]');
+    expect(damage).not.toBeNull();
+    const buttons = () => [...damage.querySelectorAll('[data-combat-window="followup"]')];
+    expect(buttons().map(({ textContent }) => textContent)).toEqual([
+      expect.stringMatching(/dart 1.*Scout.*1d4\+1/i),
+      expect.stringMatching(/dart 2.*Scout.*1d4\+1/i),
+      expect.stringMatching(/dart 3.*Scout.*1d4\+1/i),
+      expect.stringMatching(/dart 4.*Hero.*1d4\+1/i),
+    ]);
+    buttons()[3].click();
+    await flush();
+    expect(buttons()).toHaveLength(3);
+    expect(damage.querySelector('output').textContent).toBe('5');
+    buttons()[0].click();
+    await flush();
+    expect(roll.mock.calls).toEqual(
+      Array(2).fill([expect.objectContaining({ sides: 4, diceCount: 1 })])
+    );
+    expect(
+      combat
+        .history(hero)
+        .filter(({ parentSequence }) => parentSequence)
+        .map(({ expression, parentPart, rollResult }) => [expression, parentPart, rollResult.total])
+    ).toEqual([
+      ['1d4+1', 0, 2],
+      ['1d4+1', 3, 5],
+    ]);
+    expect(buttons()).toHaveLength(2);
+    expect(diceResult.textContent).toBe('Previous board roll');
   });
 
   test('an in-flight shared dice roll completes in the pop-out and survives docking without a second roll', async () => {

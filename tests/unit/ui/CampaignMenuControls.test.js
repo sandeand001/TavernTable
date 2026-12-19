@@ -140,6 +140,15 @@ test('sharing and backup buttons open the same campaign dialogs from Settings', 
   expect(CampaignBackupPanel.mock.results[0].value.open).toHaveBeenCalledTimes(1);
 });
 
+test('repeat sharing activation uses the same local panel', () => {
+  const controls = mountCampaignControls(gm, services);
+  const sharing = button(controls, 'Players & sharing');
+  sharing.click();
+  sharing.click();
+  expect(CampaignSharingPanel).toHaveBeenCalledTimes(1);
+  expect(CampaignSharingPanel.mock.results[0].value.open).toHaveBeenCalledTimes(2);
+});
+
 test('returning to Campaigns still rejects unfinished movement and reports the error in Settings', () => {
   const report = jest.spyOn(ErrorHandler.prototype, 'handle').mockImplementation(() => {});
   const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);

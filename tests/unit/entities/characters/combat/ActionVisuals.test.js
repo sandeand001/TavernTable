@@ -119,9 +119,7 @@ test.each(['sword', 'axe', 'dagger', 'revised-sword', 'revised-axe', 'revised-da
       const command = getTokenCommand(selected.actionId);
       expect(getManualAction(selected.actionId).animation.key).toBe(selected.animationKey);
       expect(command.hidden).toBe(true);
-      expect(TOKEN_COMMANDS.find((entry) => entry.id === 'actions').subActions).not.toContain(
-        command
-      );
+      expect(TOKEN_COMMANDS.flatMap((entry) => entry.subActions ?? [])).not.toContain(command);
       seen.add(selected.actionId);
       previous = selected;
     }

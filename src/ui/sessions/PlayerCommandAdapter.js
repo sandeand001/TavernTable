@@ -145,7 +145,7 @@ export default class PlayerCommandAdapter {
         return {
           allowed: false,
           code: 'appearance-required',
-          reason: 'Choose a canonical Next sprite before placement.',
+          reason: 'Ask the DM to save a creature type for this character before placement.',
         };
       return { allowed: true, code: 'allowed' };
     }
@@ -309,6 +309,8 @@ export default class PlayerCommandAdapter {
     if (
       error?.status !== 409 ||
       error?.code !== 'stale-revision' ||
+      // The public rebase baseline does not include the character's private condition list.
+      command.kind === 'condition.set' ||
       Date.now() - request.startedAt >= STALE_REBASE_WINDOW_MS
     )
       return false;

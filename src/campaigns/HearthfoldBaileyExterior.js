@@ -78,15 +78,12 @@ function baileyPlacement(state, key, x, y, z, yaw = 0, type = 'path') {
   );
 }
 
-function foundation(owner, source) {
-  const frame = { x: -157.5, y: 0, z: -135 };
-  const cols = 63,
-    rows = 60;
+export function castleFoundation(owner, source, { castle, name, frame, cols, rows }) {
   const map = {
     ...owner,
-    id: `${owner.id}:bailey-exterior`,
-    name: 'Three-Gate Bailey - Wards',
-    locationId: `${owner.locationId}:bailey-exterior`,
+    id: `${owner.id}:${castle}-exterior`,
+    name,
+    locationId: `${owner.locationId}:${castle}-exterior`,
     originFeet: mapFeetToCampaign(owner, frame),
     grid: { ...owner.grid, cols, rows },
     terrain: {
@@ -115,10 +112,22 @@ function foundation(owner, source) {
     point: (x, y, z) => ({ x: feet(x) - frame.x, y: feet(y), z: feet(z) - frame.z }),
     place(part, key) {
       const original = models.get(part.name);
-      if (!original) throw new Error(`Missing original Bailey masonry: ${part.name}`);
+      if (!original) throw new Error(`Missing original ${source.name} masonry: ${part.name}`);
       nativePlacement(state, part, original, key);
     },
   };
+  return state;
+}
+
+function foundation(owner, source) {
+  const state = castleFoundation(owner, source, {
+    castle: 'bailey',
+    name: 'Three-Gate Bailey - Wards',
+    frame: { x: -157.5, y: 0, z: -135 },
+    cols: 63,
+    rows: 60,
+  });
+  const { geometry } = state;
   // Clear only the buried volume of the custody stack, leaving the yard at grade.
   geometry.carve({
     id: `${state.prefix}cellars`,
@@ -130,18 +139,23 @@ function foundation(owner, source) {
 
 // ── Native gatehouses and patrol circuit ────────────────────────
 
-function gatehouse(state, scene, source, ward) {
+export function castleGatehouse(
+  state,
+  scene,
+  ward,
+  part,
+  { track = ALDER_GRATE_FIT.track, model = ALDER_TURRET_MODELS.gateVault } = {}
+) {
   const z = ward.corners[0][1];
-  const part = source.recipe.exterior.find((o) => o.name === gate && o.position[2] === z);
-  if (!part || part.position[0] !== 0)
+  if (!part || part.position[0] !== 0 || part.position[2] !== z)
     throw new Error(`Missing original vault at ${ward.name} Gate`);
   const name = ward.gate;
   const vault = state.models.get(gate);
-  state.place(part, ALDER_TURRET_MODELS.gateVault);
+  state.place(part, model);
   addMasonry(state, part, vault, name, []);
   const id = state.prefix + name;
   carveAlderGateArch(state, `${id}:gate-arch`, part, vault.min[2] - 0.025, vault.max[2] + 0.025);
-  const { track, sill } = ALDER_GRATE_FIT;
+  const { sill } = ALDER_GRATE_FIT;
   const slot = `${id}:portcullis-slot`;
   carveAlderGateArch(state, slot, part, track - 0.13, track + 0.13);
   baileyPlacement(state, ALDER_GATE_LEVER, 2.15, 1.06, z + 2.04);
@@ -154,12 +168,15 @@ function gatehouse(state, scene, source, ward) {
     open: true,
     locked: false,
     feature: { mapId, volumeIds: [slot] },
-    ends: [-1.76, 1.76].map((d) => ({ mapId, positionFeet: state.point(0, sill, z + d) })),
+    ends: [-1.76, 1.76].map((d) => ({
+      mapId,
+      positionFeet: state.point(0, part.position[1] + sill, z + d),
+    })),
     pathFeet: [],
   });
 }
 
-function curtain(state, { id, x, z, dx, dz, inset, end, bays, yaw }) {
+export function castleCurtain(state, { id, x, z, dx, dz, inset, end, bays, yaw }) {
   const prefix = state.prefix + id;
   const strip = (a, b, c, d) =>
     rect(a, b, c, d).map(([u, v]) => [x + dx * u + dz * v, z + dz * u - dx * v]);
@@ -187,8 +204,14 @@ function curtain(state, { id, x, z, dx, dz, inset, end, bays, yaw }) {
 }
 
 function patrol(state, scene, source) {
-  for (const run of BAILEY_CURTAINS) curtain(state, run);
-  for (const ward of BAILEY_WARDS) gatehouse(state, scene, source, ward);
+  for (const run of BAILEY_CURTAINS) castleCurtain(state, run);
+  for (const ward of BAILEY_WARDS)
+    castleGatehouse(
+      state,
+      scene,
+      ward,
+      source.recipe.exterior.find((o) => o.name === gate && o.position[2] === ward.corners[0][1])
+    );
   for (const site of BAILEY_TURRETS) {
     for (const [key, y, yaw, model] of [
       [base, 0, site.baseYaw],
@@ -305,16 +328,7 @@ function approaches(state) {
       ],
     ]),
   ];
-  const pave = (id, points, top = 0.012) =>
-    volume(state, `${state.map.id}:road:${id}`, points, -0.04, top, paving);
-  for (const [i, [width, points]] of routes.entries()) {
-    for (let j = 1; j < points.length; j++) {
-      const [x, z] = points[j];
-      pave(`${i}:${j}`, castleWall(points[j - 1], points[j], width));
-      if (j < points.length - 1)
-        pave(`${i}:${j}:joint`, alderTurretCircle({ x, z }, width / 2, 12));
-    }
-  }
+  const pave = castlePaths(state, routes);
   // One cart turning apron joins the two shop approaches without a dip between them.
   pave('loading', rect(loadingWest, -15 - cartWidth / 2, 29 + cartWidth / 2, -12));
   pave('apron', rect(-7.6, 4.5, 2.8, 7.9));
@@ -333,6 +347,24 @@ function approaches(state) {
       });
     }
   }
+  workingBays(state, pave);
+}
+
+export function castlePaths(state, routes) {
+  const pave = (id, points, top = 0.012) =>
+    volume(state, `${state.map.id}:road:${id}`, points, -0.04, top, paving);
+  for (const [i, [width, points]] of routes.entries()) {
+    for (let j = 1; j < points.length; j++) {
+      const [x, z] = points[j];
+      pave(`${i}:${j}`, castleWall(points[j - 1], points[j], width));
+      if (j < points.length - 1)
+        pave(`${i}:${j}:joint`, alderTurretCircle({ x, z }, width / 2, 12));
+    }
+  }
+  return pave;
+}
+
+function workingBays(state, pave) {
   for (const [x, z, n] of [
     [-18, -22, 'stable'],
     [15, -22, 'tally'],

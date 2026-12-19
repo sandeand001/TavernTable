@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "creator": "Quaternius",
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-quaternius/contents/Source/Unreal-Godot/UAL1.glb",
+  "sourceURL": "https://quaternius.itch.io/universal-animation-library",
+  "sourceSha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+  "output": "assets/animated-sprites/UAL1-SocialIdles.glb",
+  "bytes": 917188,
+  "sha256": "663b03996c35353c3045447ac363e86353189825ba90a5eb0ae22faac764f04f",
+  "clips": [
+    {
+      "name": "Idle_LookAround_Loop",
+      "sources": [
+        "Idle_LookAround_Loop"
+      ],
+      "sourceDurations": [
+        4.599999904632568
+      ],
+      "duration": 4.599999904632568,
+      "channels": 195,
+      "tracksSha256": "beb861e5743ab24f93e59e18c7f868da050637aac2f57336dbbf4280330b82dc"
+    },
+    {
+      "name": "Idle_Talking_Loop",
+      "sources": [
+        "Idle_Talking_Loop"
+      ],
+      "sourceDurations": [
+        2.933333396911621
+      ],
+      "duration": 2.933333396911621,
+      "channels": 195,
+      "tracksSha256": "e8b226d1ee248547bd692cf68215d76c4d3c67baeef1bf125468d8a84d7382df"
+    },
+    {
+      "name": "Idle_Tired_Loop",
+      "sources": [
+        "Idle_Tired_Loop"
+      ],
+      "sourceDurations": [
+        2.299999952316284
+      ],
+      "duration": 2.299999952316284,
+      "channels": 195,
+      "tracksSha256": "4eb89a546d21b0d4092b7b683d8f93e07faad0dfa7bfca02aac786a94a5847a1"
+    }
+  ]
+}

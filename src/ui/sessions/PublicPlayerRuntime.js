@@ -14,6 +14,35 @@ import { samePlacement } from '../../scene/token-adapter/SavedPlacements.js';
 import { configureConstructionMaterial } from '../../scene/terrain/ConstructionMaterials.js';
 import { PlaceableMeshPool } from '../../scene/terrain/PlaceableMeshPool.js';
 import { physicalTerrainSightObstacles } from '../../campaigns/CreatureVisibility.js';
+import { GameErrors } from '../../utils/error/ErrorHandler.js';
+
+function applyPublicWeapons(token, actor) {
+  token.publicWeaponVisual = actor.weaponVisual ?? null;
+  token.publicWeaponDrawn = actor.weaponDrawn;
+  if (Object.hasOwn(actor, 'weaponLoadout')) token.publicWeaponLoadout = actor.weaponLoadout;
+  else delete token.publicWeaponLoadout;
+}
+
+function syncActorSheet(gm, token, actor) {
+  if (actor.owned && actor.characterId)
+    linkTokenCharacter(token, gm.characterServices.library, actor.characterId);
+  else unlinkTokenCharacter(token, actor.movement);
+  gm.token3DAdapter.refreshTokenStatus(token);
+}
+
+async function refreshPublicWeapons(adapter, token, settle = false) {
+  try {
+    await adapter.refreshTokenWeapon?.(token, null, { settle });
+    return true;
+  } catch (error) {
+    GameErrors.rendering(error, {
+      component: 'PublicPlayerRuntime',
+      operation: 'refreshTokenWeapon',
+      tokenId: token.id,
+    });
+    return false;
+  }
+}
 
 export default class PublicPlayerRuntime {
   constructor({ gameManager }) {
@@ -238,6 +267,7 @@ export default class PublicPlayerRuntime {
         gm.token3DAdapter.onTokenRemoved(token);
         token.creature = gm.tokenManager.createCreatureByType(actor.type);
       }
+      applyPublicWeapons(token, actor);
       const moving = gm.token3DAdapter.isMovementInProgress(token);
       const reachedByRoute = moving && gm.token3DAdapter.reconcileApprovedMovement?.(token, actor);
       if (
@@ -258,17 +288,13 @@ export default class PublicPlayerRuntime {
           },
           conditions: actor.flags.prone ? ['prone'] : [],
           publicPortraitImage: actor.portraitImage,
-          publicWeaponVisual: actor.weaponVisual ?? null,
-          publicWeaponDrawn: actor.weaponDrawn,
           publicCombatStance: actor.combatStance ?? null,
           publicSizeMultiplier: actor.sizeMultiplier ?? 1,
           creatureSize: actor.creatureSize || 'medium',
           owned: actor.owned,
         });
-        if (actor.owned && actor.characterId)
-          linkTokenCharacter(token, gm.characterServices.library, actor.characterId);
-        else unlinkTokenCharacter(token, actor.movement);
-        await adapter.refreshTokenWeapon?.(token);
+        syncActorSheet(gm, token, actor);
+        await refreshPublicWeapons(adapter, token);
         continue;
       }
       if (moving) gm.token3DAdapter.cancelApprovedMovement(token);
@@ -290,16 +316,12 @@ export default class PublicPlayerRuntime {
         },
         conditions: actor.flags.prone ? ['prone'] : [],
         publicPortraitImage: actor.portraitImage,
-        publicWeaponVisual: actor.weaponVisual ?? null,
-        publicWeaponDrawn: actor.weaponDrawn,
         publicCombatStance: actor.combatStance ?? null,
         publicSizeMultiplier: actor.sizeMultiplier ?? 1,
         creatureSize: actor.creatureSize || 'medium',
         owned: actor.owned,
       });
-      if (actor.owned && actor.characterId)
-        linkTokenCharacter(token, gm.characterServices.library, actor.characterId);
-      else unlinkTokenCharacter(token, actor.movement);
+      syncActorSheet(gm, token, actor);
       const placement = {
         gridX: presented.gridX,
         gridY: presented.gridY,
@@ -307,7 +329,7 @@ export default class PublicPlayerRuntime {
         pose: presented.pose,
       };
       await gm.token3DAdapter.onTokenAdded(token, placement);
-      await gm.token3DAdapter.refreshTokenWeapon?.(token, null, { settle: !continuingView });
+      await refreshPublicWeapons(adapter, token, !continuingView);
       if (!current()) {
         if (!this.visibleIds.has(token.id)) {
           if (gm.placedTokens.includes(token)) gm.tokenManager.removeToken(token);
@@ -562,9 +584,12 @@ export default class PublicPlayerRuntime {
         actor.squeezing,
         actor.hold,
         actor.weaponVisual,
+        actor.weaponDrawn,
+        actor.weaponLoadout,
         actor.combatStance,
       ]);
       let entry = this.logicalActors.get(key);
+      if (entry?.signature === signature) return;
       if (!entry) {
         const creature = gm.tokenManager.createCreatureByType(actor.type);
         if (!creature) throw new Error('A visible connected-room creature model is unavailable');
@@ -585,11 +610,10 @@ export default class PublicPlayerRuntime {
           },
           conditions: actor.prone ? ['prone'] : [],
           publicSizeMultiplier: actor.sizeMultiplier,
-          publicWeaponVisual: actor.weaponVisual ?? null,
-          publicWeaponDrawn: actor.weaponDrawn,
           publicCombatStance: actor.combatStance ?? null,
           presentationOnly: true,
         };
+        applyPublicWeapons(token, actor);
         entry = { token, signature: null };
         this.logicalActors.set(key, entry);
         const mesh = await adapter.onTokenAdded(token, {}, { parent: root });
@@ -600,18 +624,15 @@ export default class PublicPlayerRuntime {
           return;
         }
         mesh.userData.logicalTargetId = actor.id;
-      }
-      if (entry.signature === signature) return;
+      } else applyPublicWeapons(entry.token, actor);
       Object.assign(entry.token, {
         mapId: map.id,
         name: actor.name,
         gridX: Math.floor(actor.world.x / map.grid.tileWorldSize),
         gridY: Math.floor(actor.world.z / map.grid.tileWorldSize),
-        publicWeaponVisual: actor.weaponVisual ?? null,
-        publicWeaponDrawn: actor.weaponDrawn,
         publicCombatStance: actor.combatStance ?? null,
       });
-      await adapter.refreshTokenWeapon?.(entry.token);
+      const weaponsReady = await refreshPublicWeapons(adapter, entry.token);
       await adapter.updatePresentationToken(entry.token, {
         ...(actor.squeezing === true ? { squeezing: true } : {}),
         world: actor.world,
@@ -620,7 +641,7 @@ export default class PublicPlayerRuntime {
         prone: actor.prone,
         hold: actor.hold,
       });
-      entry.signature = signature;
+      entry.signature = weaponsReady ? signature : null;
     });
     const settled = await Promise.allSettled(pending);
     const failure = settled.find((result) => result.status === 'rejected');

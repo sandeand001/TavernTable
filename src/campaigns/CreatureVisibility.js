@@ -8,6 +8,7 @@ import {
   isBiomeSceneryFormation,
 } from '../config/assets/BiomeSceneryAssets.js';
 import { getTokenBodyDimensions } from '../entities/creatures/TokenMovement.js';
+import { isMinsterUnderground, minsterPlayerSight } from './HearthfoldMinsterSight.js';
 
 export function playerCreatureVisibility({
   world,
@@ -57,6 +58,7 @@ export function playerCreatureVisibility({
       token.characterId && library ? library.get(token.characterId) : null
     );
   const origin = world.toCampaignPosition(observer.mapId, observer.pose.world);
+  const area = minsterPlayerSight(world, observer);
   const geometry = {
     mapId: observer.mapId,
     obstacles: physicalSightObstacles(world, observer.mapId),
@@ -74,15 +76,17 @@ export function playerCreatureVisibility({
       world.sharesLocation(observer.mapId, token.mapId) &&
       token.pose.kind !== 'burrow' &&
       (token === observer ||
-        world.hasLineOfSight(origin, world.toCampaignPosition(token.mapId, token.pose.world), {
-          ...geometry,
-          targetHeightFeet: dimensions(token).height,
-        }))
+        ((!area || area.seesWorld(token.pose.world)) &&
+          world.hasLineOfSight(origin, world.toCampaignPosition(token.mapId, token.pose.world), {
+            ...geometry,
+            targetHeightFeet: dimensions(token).height,
+          })))
   );
-  return { observer, observers, visible, visibleMapIds, sightGeometry: geometry };
+  return { observer, observers, visible, visibleMapIds, sightGeometry: geometry, area };
 }
 
 export function visiblePlayerMapIds(world, observer, options = {}) {
+  if (isMinsterUnderground(world, observer.mapId)) return new Set([observer.mapId]);
   const origin = world.toCampaignPosition(observer.mapId, observer.world);
   const sight = {
     mapId: observer.mapId,

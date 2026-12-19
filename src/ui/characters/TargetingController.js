@@ -1,5 +1,6 @@
 import {
   previewTargetingFacing,
+  spellAreaInMap,
   targetingBoard,
   targetingPositions,
 } from '../../coordinators/TargetingBoard.js';
@@ -135,6 +136,13 @@ export default class TargetingController {
   }
   getAttackTarget(tokenId) {
     return this.gameManager.placedTokens.find((token) => token.id === tokenId) || null;
+  }
+  spellImpactPlacement(token, selection) {
+    return spellAreaInMap(
+      this.gameManager.campaignWorld,
+      token.mapId ?? 'map-main',
+      selection.area
+    );
   }
   effectRecipients() {
     return this.session.effects.flatMap((effect) =>

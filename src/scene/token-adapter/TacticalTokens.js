@@ -25,6 +25,7 @@ function getTokenVisual(token) {
 }
 
 function refreshTokenAppearance(token, character) {
+  this.refreshTokenStatus(token, character);
   void this.refreshTokenWeapon(token, character).catch((error) =>
     GameErrors.rendering(error, {
       component: 'Token3DAdapter',
@@ -131,7 +132,7 @@ function _syncTacticalTokens() {
       }
     }
     if (!visual) continue;
-    visual.mesh.visible = this._tacticalView;
+    if (!overview) visual.mesh.visible = this._tacticalView;
     const model = token.__threeMesh;
     if (visual.hiddenModel && (!this._tacticalView || visual.hiddenModel !== model)) {
       visual.hiddenModel.visible = visual.modelVisibility;
@@ -144,8 +145,11 @@ function _syncTacticalTokens() {
     if (this._tacticalView && model) model.visible = false;
     if (!this._tacticalView) continue;
     const world = this.getTokenViewPosition(token);
-    visual.mesh.position.set(world.x, world.y + tile * 0.12, world.z);
-    visual.mesh.scale.setScalar(tile * this._getTokenSizeMultiplier(token));
+    visual.anchor.set(world.x, world.y + tile * 0.12, world.z);
+    if (!overview) {
+      visual.mesh.position.copy(visual.anchor);
+      visual.mesh.scale.setScalar(tile * this._getTokenSizeMultiplier(token));
+    }
     visual.mesh.material.depthTest = !overview && !this.gameManager.publicPlayerPresentation;
     visual.mesh.renderOrder = overview ? 1000 : 0;
     camera.getWorldQuaternion(visual.mesh.quaternion);
@@ -156,7 +160,7 @@ function _syncTacticalTokens() {
     if (visual.name !== getTokenDisplayName(token) || visual.highlight !== highlight) {
       this._drawTacticalToken(token, visual);
     }
-    if (overview) overviewTokens.push({ token, mesh: visual.mesh });
+    if (overview) overviewTokens.push({ token, mesh: visual.mesh, anchor: visual.anchor });
   }
   if (overview) {
     this._tacticalOverview.update(
@@ -192,7 +196,7 @@ function _createTacticalToken(token, three, scene) {
   mesh.name = `TacticalToken:${token.id}`;
   mesh.userData.__ttTacticalToken = true;
   mesh.visible = false;
-  const visual = { mesh, canvas, context, texture, hiddenModel: null };
+  const visual = { mesh, canvas, context, texture, anchor: new three.Vector3(), hiddenModel: null };
   this._tacticalTokens.set(token, visual);
   scene.add(mesh);
   this.refreshTokenAppearance(token);

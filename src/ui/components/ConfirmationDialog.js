@@ -3,11 +3,12 @@ let activeConfirmation = null;
 export function showConfirmation(
   markup,
   cancelValue,
-  { attribute, titleId, descriptionId = null }
+  { attribute, titleId, descriptionId = null, ownerDocument = document }
 ) {
   activeConfirmation?.cancel();
-  const previousFocus = document.activeElement;
-  const root = document.createElement('div');
+  const view = ownerDocument.defaultView;
+  const previousFocus = ownerDocument.activeElement;
+  const root = ownerDocument.createElement('div');
   root.className = 'confirmation-backdrop';
   root.setAttribute(attribute, '');
   root.setAttribute('role', 'dialog');
@@ -15,7 +16,7 @@ export function showConfirmation(
   root.setAttribute('aria-labelledby', titleId);
   if (descriptionId) root.setAttribute('aria-describedby', descriptionId);
   root.innerHTML = markup;
-  document.body.appendChild(root);
+  ownerDocument.body.appendChild(root);
   let resolve;
   const pending = new Promise((done) => {
     resolve = done;
@@ -24,13 +25,13 @@ export function showConfirmation(
   const finish = (accepted) => {
     if (activeConfirmation?.root !== root) return;
     activeConfirmation = null;
-    window.removeEventListener('pagehide', cancel);
+    view.removeEventListener('pagehide', cancel);
     root.remove();
     if (previousFocus?.isConnected) previousFocus.focus();
     resolve(accepted);
   };
   activeConfirmation = { root, cancel };
-  window.addEventListener('pagehide', cancel, { once: true });
+  view.addEventListener('pagehide', cancel, { once: true });
   root.querySelector('[data-cancel]').addEventListener('click', cancel);
   root.addEventListener('click', (event) => {
     if (event.target === root) cancel();
@@ -47,10 +48,10 @@ export function showConfirmation(
       ];
       const first = controls[0];
       const last = controls.at(-1);
-      if (event.shiftKey && document.activeElement === first) {
+      if (event.shiftKey && ownerDocument.activeElement === first) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && ownerDocument.activeElement === last) {
         event.preventDefault();
         first.focus();
       }

@@ -141,7 +141,7 @@ test('the assigned player selects repeated targets once and submits separate ord
 test('the native player area picker converts an authorized map-local destination to campaign targeting coordinates without local action costs', async () => {
   const table = await createPlayerAuthorityTable({
     characterUpdates: { classId: 'wizard', level: 5 },
-    spells: ['spell:fireball'],
+    spells: ['spell:fireball', 'spell:lightning-bolt'],
   });
   let app;
   let picker;
@@ -161,7 +161,7 @@ test('the native player area picker converts an authorized map-local destination
     await app.start();
     const token = gameManager.placedTokens[0];
     const action = app.state.gameplay.ownedTokens[0].availableActions.find(
-      (entry) => entry.targeting?.kind === 'area'
+      (entry) => entry.label === 'Fireball'
     );
     expect(action).toBeDefined();
     picker = new PlayerTargetingController({ gameManager, getState: () => app.state });
@@ -219,6 +219,13 @@ test('the native player area picker converts an authorized map-local destination
       origin: { x: 22.5, y: 0, z: 7.5 },
       connectedOrigin: true,
     });
+    const lightning = app.state.gameplay.ownedTokens[0].availableActions.find(
+      (entry) => entry.label === 'Lightning Bolt'
+    );
+    const direction = picker.choose(token, lightning, { slotLevel: 3 });
+    picker.placeOrigin(token.mapId, { x: 1.5, y: 0, z: 3.5 });
+    document.querySelector('[data-target-action="confirm"]').click();
+    expect((await direction).targeting).toEqual({ aim: { x: 7.5, y: 0, z: 17.5 } });
   } finally {
     picker?.destroy();
     if (app) await app.destroy();

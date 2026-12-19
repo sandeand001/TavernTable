@@ -113,9 +113,12 @@ Restart the local host after changing server code or bundled resource manifests.
   Physical surface planning reuses actual
   support, obstacle clearance and the shared natural walking curves. A stair
   transition can be endpoint-only while a supported tread or validated grip can
-  permit an intermediate stop. In **Maps & focus**, choose **Physical walking
-  and flight (preview)** while out of combat and with movement settled. The choice is saved
-  with the campaign; older campaigns retain grid movement until explicitly changed.
+  permit an intermediate stop. New campaigns start in **Physical walking and
+  flight (preview)**. To change the saved campaign setting, use
+  **DM menu > Movement measurement** while out of combat and with movement
+  settled. Existing campaigns keep their current rules. On an older
+  single-board save, explicitly selecting Physical preserves the board and
+  saves it in the connected-map format without adding another area.
   DM movement and host-approved player routes use the same physical plan, and
   received curve trajectories are replayed rather than fitted again. Selection
   displays an unfilled reachable-area perimeter using actual routed distance,
@@ -204,9 +207,12 @@ Restart the local host after changing server code or bundled resource manifests.
   creation options are no longer inline.
   Cards initially show only names. Select a name to reveal sheet, focus,
   assignment and placement controls; collapsed cards remain draggable.
-  **Remove from map** on a placed card saves only the placement removal, keeping
-  the character and its sheet. The old Placement Mode section is retired.
-  Create a character with a name, searchable token appearance and PC/NPC type.
+  **Remove from map** keeps the character and its sheet. If the token is the
+  only record of the creature type, the DM roster saves it before removal.
+  If that save fails, the token stays on the map.
+  Create a character with a name, a sprite from the **Creature type** dropdown,
+  and a PC/NPC type. Mannequin is selected by default; open the dropdown to
+  see all available appearances.
   The available appearances include Mannequin, Knight, Mutant, Female Archer,
   Armored Knight, Zombie, female and male Elves and Orcs, Imp, and Puglin,
   using one shared humanoid animation and movement pipeline. The six Quaternius
@@ -328,9 +334,8 @@ Restart the local host after changing server code or bundled resource manifests.
 - Click directly on a creature's visible body, held gear, or overhead portrait
   to select it. Right-click the same surfaces to open its radial menu. An
   empty part of its tile, a selection ring, or a label does not select it.
-  Menus retain emotes, offer visual-only **Actions**, and open an in-app
-  tabbed character sheet. Other planned commands share a
-  disabled placeholder.
+  The wheel opens **Character Sheet**, **Emotes**, or **Statuses**. Flight
+  controls appear only for a creature that can fly or is already airborne.
 - Dice can use one of seven player-selected CC BY dice colors. A single d4,
   d6, d8, d10, d12 or d20 uses rigid-body physics and reads its actual resting
   face. The separate **DM Gold d20** button retains the original large gold die
@@ -401,19 +406,18 @@ old marker viewer, fake NPC records or client-local gameplay.
   not anti-cheat.
   **Draw weapon** and **Stow weapon** on a placed character's sheet do not
   spend an action. They are available in free play and on that creature's
-  turn. A carried sword, axe or dagger must be drawn before using that
-  specific item's attacks, including opportunity attacks. Use **Weapon shown
-  on sprite** in Equipment to choose what to carry after stowing.
-  Bows stay in hand and don't require a separate draw.
+  turn. Draw a mounted weapon (including a bow) before using that item's
+  attacks, including opportunity attacks. With more than one weapon equipped,
+  **Draw weapon** asks which to draw; cancelling leaves both stowed.
   Eligible combatants draw when the first turn starts, not during initiative,
   and stow when combat ends after any final queued attacks finish playing.
   Ending combat enables assigned-player free movement without an active turn.
   Each free move uses the existing free-play allowance, not a spent combat budget.
 - Players reach DM arrival grants from their assigned roster. Actorless
   previews show only authorized terrain and create no observer, sprite or
-  budget. Unknown unplaced records require a canonical **Next sprite** choice.
-  These choices are UI-local, not a new saved preference. Placement/retrieval
-  obey host capabilities and combat restrictions.
+  budget. Placement uses the character's saved creature type. If it is missing,
+  the DM must choose one on the character card. Placement and retrieval obey
+  host capabilities and combat restrictions.
 - Clean saved idle DM views can reconcile accepted canonical updates at a safe
   checkpoint. Dirty/pending work pauses with an explicit conflict. It is not
   silently rebased or saved over accepted player actions. Explicit discard
@@ -503,6 +507,11 @@ failed backup succeeded. A host shutdown attempts to flush pending snapshots,
 but an abrupt power/process loss can leave JSON history up to one interval old.
 
 ## Firebase project bootstrap
+
+Share **https://taverntable.web.app/** for multiplayer. The [short link](./firebase/short-link.json)
+redirects to the live site at https://taverntable-489d5.web.app/ so sign-in and
+campaigns stay on the same origin. Regular app releases need no redirect update.
+Use the private invitation link for a new player's campaign access.
 
 The public Web app configuration is in
 [FirebaseConfig.json](./src/config/FirebaseConfig.json). The selected project is
@@ -635,8 +644,13 @@ cannot be deleted by players.
 1. Sign in as the DM and open a campaign.
 2. Create or load saved characters normally; characters do not need to be
    recreated when players reconnect.
-3. Open **Players & sharing** above the board. Create a private invitation for
-   each player and assign their existing saved characters.
+3. Open **Players & sharing** in **Settings**. Create a private invitation for
+   each player, copy the link shown for that player, and assign their existing
+   saved characters in the player list. If the link is confirmed but the list
+   fails to load, use **Refresh player list** rather than creating another player.
+   **Close** clears the private link and any draft without canceling a request
+   already sent to the host. To share a link after closing, reopen the list and
+   use **New private link** for that player.
 4. Place each assigned character in its location. Its connected rooms/floors
    become accessible automatically; there is no separate per-area publication
    step. Other independent locations and unassigned characters' private records
@@ -715,9 +729,10 @@ Gameplay remains capability-gated:
   turn changes, external canonical edits, expired history and a new sign-in can
   end their availability. Retrying an acknowledged Undo never refunds it twice.
   Private Undo receipts are not included in public snapshots or campaign backups.
-- World conditions, flight protection and concentration still require DM
-  adjudication. Manual assigned-sheet editing is not a replacement for validated
-  gameplay commands.
+- Players can apply or remove the ten supported conditions on their active
+  assigned creature, in free play or on its own turn, through a host command.
+  Removing Prone still uses Stand Up. Direct assigned-record edits cannot
+  change world conditions, flight protection or concentration.
 - Terrain, decorative placeables and creature animations reuse the production
   game systems. Shared rolls and action effects require authoritative receipts;
   a client physical d20 face is not accepted as proof of a gameplay result.
@@ -812,6 +827,8 @@ Its full-width settings row preserves the selected preset's camera-control layou
 Right-drag camera rotation pauses terrain, creature and scenery hover picking.
 Normal pointer movement resumes those checks after rotation ends; resolution,
 shadows and other rendering settings are unchanged.
+Terrain hover picking is also skipped when neither a terrain brush nor a visible
+placeable preview is active; ordinary creature selection and movement still pick.
 
 The top-right map overlay refreshes twice per second with live FPS, recent
 average/peak frame intervals, CPU render/update times, draw calls, triangles,
@@ -897,9 +914,10 @@ The active-character selector is wired into the authenticated player viewer.
 ## Terrain editing and walls
 
 Open **Map creation**, scroll to **Terrain Tools** and enable **Terrain Mode**.
-Elevation colors are an editing
-aid only: turning the mode off restores the normal grid color or the selected
-biome palette while keeping the edited heights.
+The editing buttons and height scale fit the sidebar at narrow widths. The
+manual **Wall** button is retired; existing walls and saved terrain are unchanged.
+Elevation colors are an editing aid only: turning the mode off restores the
+normal grid color or the selected biome palette while keeping the edited heights.
 
 **Difficult ground** paints explicit five-foot map cells; **Erase difficulty**
 removes those manual markings. The ochre tint follows existing terrain faces:
@@ -925,11 +943,10 @@ Cross-room/floor propagation, partial/conditional changes, nonstandard costs suc
 as Plant Growth, and remaining climbing/swimming/squeezing, dedicated-speed and
 terrain-ignoring feature rules require manual adjudication pending the rules audit.
 
-Raise, Lower and Wall now preview the complete gesture without changing
+Raise and Lower preview the complete gesture without changing
 gameplay heights. Release on the board to commit it as one edit. Escape, losing
 focus, leaving the canvas, changing tools or brush size, or turning Terrain Mode
-off discards the unfinished preview. Wall height and Filled/Outline settings can
-be adjusted while a wall preview is open without applying it.
+off discards the unfinished preview.
 
 For manual trees, the brush shows teal where the trunk fits, amber where it
 will be reduced, and red where the ground cannot support it. Family buttons
@@ -1201,10 +1218,9 @@ The outline builder remains planned. Changing the viewed map is not a creature t
 
 #### Visual structure builder
 
-Open **Terrain Mode → Build**. Illustrated cards select **Wall**, **Turret**,
-**Dome**, **Building**, **Cave**, **Tunnel**, **Castle wall** or **Cellar**. This replaces the numeric
-Add/Carve/proof panel and consolidates the old Wall button into the same workflow;
-Raise/Lower sculpting and flora controls remain.
+The manual **Build** and **Wall** menus are retired. These notes describe the
+previous builder workflow and the geometry retained in saved or generated maps,
+not commands available in Terrain Mode.
 
 - Drag a wall or tunnel to choose its length and direction, including diagonals.
   A translucent ghost and a length readout preview the placement; release commits.
@@ -1736,11 +1752,32 @@ players load encrypted models through the existing authorized asset provider.
 
 Left- or right-click a creature and choose **Character Sheet** to open its sheet
 inside the app. Use **Pop out** in the sheet title bar to move the sheets to a
-separate browser window, which you can drag to another monitor. **Emotes** retain their existing
-animations. **Actions** offers Wave, Sit, Take Cover, Jump, Punch, Sword Strike,
-Heavy Sword Combo, Ranged Attack, Hit Reaction, Dodge, Cast Spell and Quick
-Spell. Other unfinished commands are represented by one disabled **Not yet
-available** option.
+separate browser window, which you can drag to another monitor.
+
+**Emotes** opens a single outer ring with all 26 named gestures, dances and
+poses. Hover or focus an icon for its name. Wave, Rumba Dance, Fancy Pose,
+Dynamic Pose and the theatrical Defeated pose are available alongside gestures such as Celebrate,
+Rock/Paper/Scissors and Fold Arms. Seated or prop-dependent emotes are
+motion-only previews: they do not supply a chair, cup, torch, lantern, phone
+or railing. No emote changes HP, position, equipment, or conditions.
+Random Idle and combat, action and traversal previews are not wheel choices.
+
+**Statuses** opens one ring of ten toggles. A checkmark means the condition
+is active. Select a status to apply or remove it; the ring stays open and
+changes the checkmark only once the save succeeds. The sheet reflects the
+same conditions. The DM can edit placed creatures. Players can edit only
+their active assigned creature in free play or on its own turn. Removing
+**Prone** uses the normal Stand Up rules and movement cost, not a free reset.
+
+A small, still badge beside a creature's feet (on its portrait rim in overhead
+view) uses the same icons as the Statuses menu. It shows the first visible
+condition and `+N` for any others. Hover over or select the creature to read
+their names. No badge appears when there is nothing to show. The DM and
+assigned player see sheet conditions; other players see only publicly shown
+Prone, never a count of private conditions.
+
+Applicable **Take flight**, **Raise**, **Lower** and **Drop** controls stay
+on the main wheel.
 
 The Knight (Mixamo's **Knight D Pelegrini**), Mutant, Female Archer
 (**Erika Archer**), Armored Knight (**Paladin J Nordstrom**) and Zombie
@@ -1760,28 +1797,10 @@ refresh to Zombie when a board is saved or reopened. Custom names and saved
 character names are retained. This appearance label is independent of the
 **Monk** character-sheet class.
 
-The new actions are animation previews, not combat or movement rules:
-
-- Wave and Sit loop. Take Cover requires an adjacent wall high enough for the
-  crouched creature; it turns and makes a short within-cell adjustment to put
-  the creature's back against the wall. It then holds the crouch. Moving,
-  changing facing, or removing the wall releases cover. No armor/cover bonus
-  is applied.
-- Jump, Punch, weapon strikes, Hit Reaction, Dodge and spell previews return to idle when their
-  animation finishes. Jump is a complete jump in place, not the existing
-  Rumba Dance animation.
-- Dodge now visibly sidesteps and then takes an authored recovery step back,
-  rather than playing in place or rewinding. Its gameplay position and
-  allowance stay unchanged; the short out-and-back performance completes
-  before another movement or facing request can begin.
-- Other preview actions keep the token's gameplay position and allowance unchanged,
-  except Take Cover's permitted alignment within its existing cell.
-  They do not deal damage, grant cover, evade attacks, create spell effects,
-  or add new traversal abilities.
-- Manual actions require a stationary creature on the ground. They cannot
-  interrupt a route, a climb, a held wall pose or a fall.
-- New clips load on first use. A failed or interrupted load is reported instead
-  of being marked as successfully played.
+Emotes require a stationary creature on the ground. They cannot interrupt a
+route, climb, furniture pose or fall. Additional clips load on first use;
+unavailable actions report the reason. Combat, draw/stow, movement and
+furniture still play their own animations during gameplay.
 
 ### Chairs and beds
 
@@ -1830,13 +1849,31 @@ stays queued until loading finishes and uses the latest requested destination.
 A failed load is reported. Stationary creatures regain their saved furniture pose
 after loading; unfinished movement and entry/exit animations are never resumed.
 
-The sheet's **Equipment** section offers **Weapon shown on sprite** when a
-weapon is equipped. It defaults to the first equipped weapon and can select a
-different equipped item; unequipping or removing the selection returns to
-automatic. Sword, axe, dagger and pick visuals are available now, with
-approximate models for related types. Other weapons remain usable in the rules
-but do not yet have a 3D model. Imp and Puglin's embedded props are hidden to
-avoid duplicate weapons.
+**Add & equip** in the Compendium puts a weapon on the sprite as soon as the
+character change is saved; **Add** alone only puts it in inventory. A longsword
+on the back and a dagger on the hip are both visible. Equipping a spear in the
+back slot unequips the longsword without deleting it. **Weapon to draw** in the
+Equipment section sets the default: **Automatic** uses the first equipped
+weapon in inventory order, or you can save a preference. With several weapons
+equipped, **Draw weapon** lists their names and slots, marks the default, and
+lets you choose a drawable weapon without changing that preference. A lone
+drawable weapon needs no prompt. Choosing a different back-mounted weapon
+plays its supported draw and stow animations just like drawing the default.
+**Stow weapon** puts that weapon away before showing the default again.
+Hip weapons and bows still switch mounts without a carry animation. Reopening
+a campaign restores the saved mount without replaying a draw. Only one weapon
+can be in hand.
+
+Sprites use protected, low-poly Hearthfold models, including distinct long and
+short swords, daggers, axes, spears, polearms, hammers, maces, staves, bows and
+crossbows. A stowed dagger sits against the right rear of the belt, behind the
+resting arm, with its tip angled back along the thigh. Enhanced items share
+the base weapon's appearance. Weapons without
+a matching Hearthfold appearance are identified on the sheet rather than shown
+as an unrelated weapon. Local development hosts need authorized Hearthfold
+model access; the app never serves the purchased source packs as a fallback.
+The unmatched families are blowgun, club, dart, greatclub, morningstar,
+rapier, sickle, sling, trident and whip, plus the 2024 musket and pistol.
 
 Successful standing, grounded weapon attacks and spells also play the matching
 visual action after their rules and resource costs are committed. Unarmed
@@ -1911,7 +1948,8 @@ Finalization reuses the original kept roll and selected animation, persists one
 outcome and shares one final strike across clients/retries. Resolve the decision
 before moving, advancing turns or making another attack. Finalized defensive
 exchanges are not reversible with action Undo; manual DM corrections remain
-available afterward. Damage/HP and Shield's Magic Missile immunity remain manual.
+available afterward. Apply damage and HP changes manually, including Shield's
+protection against Magic Missile.
 Removing a participant cancels the unplayed exchange explicitly in history,
 without inventing a hit/miss or leaving the decision window stuck.
 For supported adjacent, standing, grounded hits, the displayed cutting edge or
@@ -1970,8 +2008,26 @@ artwork, not foreground overlays; airborne/projection heights are retained.
 Supported single-target bow shots, throws and ranged spell attacks release
 a visible projectile on the authored action. A hit flinches when the
 projectile reaches the target; a miss goes clear or meets a shield/ward.
-Touch spell attacks use measured adjacent hand contact. Saving throws and
-multiple projectiles are not converted into a single attack result.
+Touch spell attacks use measured adjacent hand contact. Supported casts hold the
+confirmed aim through the animation, even if saving throws delay it. As with
+weapon combat, the sprite keeps that visible heading until movement, a deliberate
+turn, or a new committed aim; the saved facing is unchanged. Spell hits recoil
+away from the incoming spell. Fireball and other supported bursts push the reaction
+out from the blast center; a target at the center braces in place.
+
+For reviewed damaging save spells, assigned players roll their own saves and
+the DM rolls for NPCs and unassigned characters with linked sheets. Unlinked
+sprites still need manual saves. The cast and turn wait for any
+outstanding saves, including after reload. On a full hit the defender absorbs the
+impact through the hips and knees and may take a short catch step inside the
+square. If the step cannot fit, both feet stay planted. Half-damage hits use a
+lighter planted recoil. A no-damage Dexterity save can show a stationary dodge.
+A shield or ward only blocks spells that it
+actually stopped. Edit damage immunities under **Core > Damage immunities**;
+full immunity to the spell's damage skips its hit reaction and any save that
+only affects the damage. Damage, HP and conditions still need manual application.
+Complex spells and later
+damage from lingering areas remain manual unless a supported control is shown.
 Unsustained casters still return to their neutral combat idle. Shove shows
 the grounded attempt only; the contest/save and any push or prone result
 remain manual, as do damage and HP.
@@ -1999,6 +2055,15 @@ Character sheets share one non-modal window:
   connected to the original game. Keep the game page open while using the pop-out.
   If your browser blocks it, allow pop-ups for this site and try again.
 - Resize or move the pop-out using your operating system's window controls.
+- Detached attack and spell pop-outs fit the active panel when the browser
+  supports resizing. Longer panels scroll within the window. After a cast
+  with follow-up dice, the target chooser switches to those rolls. Queued
+  attacks still show damage only for confirmed hits after playback. All
+  supported physical dice in a damage roll are thrown together, even if an
+  expression mixes die sizes. In the 2024 rules, Magic Missile gives each dart
+  its own `1d4+1` button labeled with its assigned target. Popout damage still
+  throws dice on the board, but its results stay in the combat controls and
+  character history instead of replacing the board's **Roll Dice** result.
   **Dock**, or closing the browser window, returns the same sheets to the game
   with their tabs and previous in-app size and position. Reopening Character Sheet
   from the map focuses an existing pop-out rather than opening another one.
@@ -2119,19 +2184,22 @@ Opening an unlinked creature's sheet creates a saved character. Edit its name,
 single class/level, abilities, HP, proficiencies and notes; committed field
 changes save automatically. In the sheet's gear menu, **Saved character** loads an
 existing record onto the current creature. **New** starts another record without
-deleting the old one. A map token's appearance is independent of its saved
-character; their linked name is shared.
+deleting the old one. Linking a sheet shares its name without changing the
+current token's appearance.
 
-The **Tokens** menu has a **Saved Characters** roster directly below the creature
-palette. The DM can search all campaign characters, create or import an unplaced
-record, and open its sheet without making a new sprite. Players still see only
-their assigned records; opening a sheet never changes their active observer.
+In **Characters**, the DM can search all campaign characters, create or import
+an unplaced record, and open its sheet without making a new token. Players see
+only their assigned records; opening a sheet never changes their active observer.
 
-- **Place**, then click a supported floor, or drag **Place** onto the board.
+- Expand the card and choose **Place**, then click a supported floor, or drag
+  the card onto the board.
   Occupied or blocked cells are rejected, not replaced. Retrieval reuses the saved
-  character ID, HP, equipment, spells and sheet layouts. Removing its sprite keeps
-  the character in the roster.
-- Already-placed characters offer **Open sheet** and **Focus sprite**, reusing the
+  character ID, HP, equipment, spells and sheet layouts.
+- If an unplaced character has no saved model, choose **Creature type** on
+  its DM card to enable **Place** and dragging. This saves the model on the
+  existing sheet without placing a token or changing the portrait. An
+  unavailable protected model still requires access to that model.
+- Already-placed characters offer **Open sheet** and **Focus**, reusing the
   existing actor rather than copying or teleporting it.
 - Unplaced sheets edit saved character data, not world movement, targeting,
   standing, rolls, rests or combat actions. Place the character to use those controls.
@@ -2226,8 +2294,8 @@ header and read-only check/save buttons instead of editable ability boxes.
 - Eligible combatants draw their carried weapons when turns begin, not
   during initiative setup if the campaign uses a turn tracker. Ending combat
   puts those weapons away after the last released attacks. In free play,
-  draw before attacking and stow when finished. Swords and axes ride on
-  the back; daggers ride at the hip. Bows stay in hand. Unarmed, spell and
+  draw before attacking and stow when finished. Swords, bows and long weapons
+  ride on the back; daggers and handaxes ride at the hip. Unarmed, spell and
   unsupported weapon attacks keep their existing rules.
 - Actions, bonus actions, reactions and remaining attacks have separate budgets.
   **Action** choices are grouped into vertically stacked **Attacks**, **Spells**
@@ -2339,7 +2407,13 @@ larger; their edition-specific contest/save and outcomes remain manual.
   let each click allocate another projectile, with a minus button to remove one.
   Allocate all Magic Missile darts, Scorching Ray rays or Eldritch Blast beams
   before confirming. Each attack projectile rolls separately; damage rolls and
-  applying the results remain manual.
+  applying the results remain manual. Magic Missile instead shows the allocated
+  force darts together from one casting gesture, with no attack rolls. Players
+  see only darts aimed at targets visible in their view.
+- **Place a spell origin:** weapons and spells still respect total cover. On a
+  ground click, the targeting check can use the clear space just above the
+  surface to avoid grazing shallow terrain edges. A wall or floor that blocks
+  that route still blocks the cast. The area stays centered where you clicked.
 - **Applicable choices:** the DM target popout lists only legal creature targets
   for the selected attack/spell mode, grouped as Hostile, Friendly and Neutral.
   Legal long-range targets remain available with their disadvantage warning;
@@ -2377,7 +2451,9 @@ larger; their edition-specific contest/save and outcomes remain manual.
   reviewed areas. Only the corresponding
   caster's later turns count, not other creatures' turns or repeated UI refreshes.
   Ice Storm's residual terrain lasts through the end of the next caster turn.
-  Following areas move with their caster; fixed areas stay placed. Concentration
+  Following areas move with their caster; fixed areas stay placed. Persistent
+  spell geometry and materials are reused as actors move, including recipient
+  indicators and following areas. Concentration
   replacement/ending removes the appropriate visuals. Duration expiry also ends
   matching concentration. **End spell** ends concentration and removes its visuals;
   **End area** removes only a visual without refunding the cast or ending concentration.
@@ -2534,7 +2610,8 @@ space permits, with one check per row within each column; narrower sheets wrap t
 **Recent uses & follow-up rolls** is a vertical panel on the right of the character
 window. It stays visible while the main sheet scrolls and has its own scrollbar.
 In narrow windows it stacks above the sheet instead of squeezing the controls.
-Character names are omitted from this per-character panel.
+Each use or standalone roll has its own card, and completed follow-ups are
+separated within their use. Character names are omitted from this per-character panel.
 Results are compact, such as **Longsword attack: 23**. Hover over the
 dotted-underlined total for the actual dice, modifiers and kept advantage/disadvantage
 die. Physical/digital source labels are omitted from the tooltip while the stored
@@ -2548,6 +2625,10 @@ the breakdown to assistive technology. Non-roll uses/messages remain plain text.
 - **This turn** shows entries from the current manual combat turn, including
   off-turn reactions. It does not mean the character's last own turn. Without
   an active combat turn it displays an explicit empty-state message.
+- **Clear history** hides this character's existing entries from both filters
+  in your browser, even after reloading. New rolls still appear. **Show cleared
+  history** brings back hidden entries and their follow-up buttons. Clearing
+  does not delete saved rolls or change Undo, actions, or resources.
 - Unrolled follow-up buttons remain available on older uses without charging
   another action/resource. A completed attack/damage roll replaces its own button
   inside that use; other unrolled buttons remain. Pending rolls cannot be submitted

@@ -22,7 +22,7 @@ beforeEach(() => {
 
 test('only the exact drawn item can attack; a weapon carry change does not spend the turn', () => {
   const first = library.add(token.characterSheetId, 'item:longsword', { equip: true });
-  const second = library.add(token.characterSheetId, 'item:longsword', { equip: true });
+  const second = library.add(token.characterSheetId, 'item:dagger', { equip: true });
   const actions = () => session.availableActions(token).map(({ id }) => id);
   expect(actions()).not.toContain(`attack:${first}`);
   expect(actions()).toContain('attack:unarmed');
@@ -44,10 +44,10 @@ test('only the exact drawn item can attack; a weapon carry change does not spend
   expect(actions()).not.toContain(`attack:${first}`);
 });
 
-test('a bow needs no separate draw and discards its obsolete saved carry state', () => {
+test('the mounted bow is usable when drawn and restores its saved readiness', () => {
   const itemId = library.add(token.characterSheetId, 'item:shortbow', { equip: true });
   const available = () => session.availableActions(token).map(({ id }) => id);
-  expect(available()).toContain(`attack:${itemId}`);
+  expect(available()).not.toContain(`attack:${itemId}`);
   session.restore(
     {
       ...session.snapshot(),
@@ -58,12 +58,49 @@ test('a bow needs no separate draw and discards its obsolete saved carry state',
     },
     [token]
   );
-  expect(session.snapshot().weaponCarry).toBeUndefined();
+  expect(session.snapshot().weaponCarry.drawn).toHaveLength(1);
   expect(session.weaponCarryAvailability(token, true)).toMatchObject({
     allowed: false,
-    code: 'no-carried-weapon',
+    code: 'already-drawn',
   });
   expect(available()).toContain(`attack:${itemId}`);
+});
+
+test('drawing a different equipped item survives restore without changing the saved default', () => {
+  const id = token.characterSheetId;
+  const bow = library.add(id, 'item:shortbow', { equip: true });
+  const dagger = library.add(id, 'item:dagger', { equip: true });
+  library.edit(id, { visualWeaponId: bow });
+  session.setWeaponDrawn(token, true, dagger);
+  const restored = new CombatSession({ library });
+  restored.restore(session.snapshot(), [token]);
+  expect(restored.weaponCarry(token)).toMatchObject({ itemId: dagger, drawn: true });
+  expect(() => restored.setWeaponDrawn(token, true, bow)).toThrow('already drawn');
+  expect(restored.availableActions(token).map(({ id }) => id)).toContain(`attack:${dagger}`);
+  expect(() => restored.prepareAction(token, `attack:${bow}`)).toThrow('Stow the drawn weapon');
+  restored.setWeaponDrawn(token, false);
+  expect(restored.weaponCarry(token)).toMatchObject({ itemId: bow, drawn: false });
+  expect(library.get(id).visualWeaponId).toBe(bow);
+});
+
+test('unsupported, unequipped and foreign items cannot be drawn or displace a valid choice', () => {
+  const id = token.characterSheetId;
+  const rapier = library.add(id, 'item:rapier', { equip: true });
+  const dagger = library.add(id, 'item:dagger', { equip: true });
+  const spare = library.add(id, 'item:longsword');
+  const foreign = library.add(library.create('Other'), 'item:dagger', { equip: true });
+  library.edit(id, { visualWeaponId: rapier });
+  for (const invalid of [rapier, spare, foreign]) {
+    expect(() => session.setWeaponDrawn(token, true, invalid)).toThrow('currently equipped weapon');
+    expect(session.weaponCarry(token).drawn).toBe(false);
+  }
+  session.setWeaponDrawn(token, true, dagger);
+  const saved = session.snapshot();
+  library.equip(id, dagger, false);
+  session.restore(saved, [token]);
+  library.equip(id, dagger, true);
+  expect(session.weaponCarry(token)).toMatchObject({ itemId: dagger, drawn: false });
+  expect(library.get(id).visualWeaponId).toBe(rapier);
 });
 
 test('initiative setup does not draw; the first turn and later enrollment draw only members', () => {

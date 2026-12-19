@@ -197,16 +197,16 @@ test('a rejected wall-catch save keeps a valid source hold and retries damage pl
     const commit = jest
       .spyOn(store, 'commitCharacters')
       .mockRejectedValueOnce(new Error('Catch storage unavailable'));
-    expect(
-      adapter.requestClimbToSurface(
-        actor,
-        {
-          point: { x: 11, y: 2, z: 5.4 },
-          normal: { x: -1, y: 0, z: 0 },
-        },
-        { confirmGapDrops: true }
-      )?.cost
-    ).toBe(10);
+    const climb = adapter.requestClimbToSurface(
+      actor,
+      {
+        point: { x: 11, y: 2, z: 5.4 },
+        normal: { x: -1, y: 0, z: 0 },
+      },
+      { confirmGapDrops: true }
+    );
+    // Physical climbing stops just inside the last supported edge before the gap.
+    expect(climb.cost).toBeCloseTo(10, 4);
     const retry = () =>
       [...document.querySelectorAll('[role="dialog"] button')].find(
         (button) => button.textContent === 'Retry fall resolution'
@@ -230,7 +230,7 @@ test('a rejected wall-catch save keeps a valid source hold and retries damage pl
       conditions: [],
       lastFall: { damage: 4, prone: false },
     });
-    expect(session.status(actor).movement.spent).toBe(10);
+    expect(session.status(actor).movement.spent).toBeCloseTo(climb.cost, 6);
     expect(diceSpy).toHaveBeenCalledTimes(1);
     expect(commit).toHaveBeenCalledTimes(2);
   } finally {
@@ -457,6 +457,7 @@ async function createOffsetShaftFixture(landing, { realRig = false } = {}) {
     prepared.scene.view.focusTokenId = landing === 'controlled unfocused' ? null : creature.id;
     prepared.scene.view.camera.target = { x, y: 1, z };
     gm = await createConnectedTravelBoard({ library, scene: prepared.scene });
+    if (landing === 'hatch clear (grid)') gm.campaignWorld.setWalkingMetric('grid');
     const actor = gm.placedTokens[0];
 
     const adapter = gm.token3DAdapter;
@@ -727,6 +728,7 @@ test.each([
   'narrow',
   'occupied during fall',
   'hatch clear',
+  'hatch clear (grid)',
   'hatch occupied during fall',
   'hatch opened during fall',
 ])(
@@ -752,9 +754,16 @@ test.each([
       hasBlocker,
     } = fixture;
     try {
-      if (landing === 'hatch clear') {
-        expect(adapter.getFlightCommandAvailability(actor, 'raise', 5).allowed).toBe(true);
-        expect(adapter._campaignFlightObstacles.obstacles).toHaveLength(1);
+      if (landing.startsWith('hatch clear')) {
+        const expectClearAscent = (obstacles) => {
+          expect(adapter.getFlightCommandAvailability(actor, 'raise', 5).allowed).toBe(true);
+          if (landing === 'hatch clear (grid)')
+            expect(adapter._campaignFlightObstacles.obstacles).toHaveLength(obstacles);
+        };
+        const canDescendThroughHatch = () =>
+          adapter.getFlightCommandAvailability(actor, 'lower', 10).allowed;
+        expectClearAscent(1);
+        expect(canDescendThroughHatch()).toBe(false);
         adapter._updatePlannedMovements();
         const refresh = jest.spyOn(adapter, 'refreshMovementRange');
         const hatchId = prepared.connections[0].passageId;
@@ -768,17 +777,17 @@ test.each([
           facingAngle: 0,
           pose: { kind: 'flight', world: { x: 1.5, y: 1, z: 1.5 } },
         });
-        expect(adapter.getFlightCommandAvailability(actor, 'raise', 5).allowed).toBe(true);
-        expect(adapter._campaignFlightObstacles.obstacles).toHaveLength(0);
+        expectClearAscent(0);
         await adapter.restoreStablePlacement(actor, {
           gridX: 1,
           gridY: 1,
           facingAngle: 0,
           pose: { kind: 'flight', world: { x, y: 1, z } },
         });
+        expect(canDescendThroughHatch()).toBe(true);
         gm.campaignWorld.setDoorState(hatchId, { open: false });
-        expect(adapter.getFlightCommandAvailability(actor, 'raise', 5).allowed).toBe(true);
-        expect(adapter._campaignFlightObstacles.obstacles).toHaveLength(1);
+        expectClearAscent(1);
+        expect(canDescendThroughHatch()).toBe(false);
       }
       await adapter.applyFlightCommand(actor, 'drop');
       await advanceUntil(gm, actor, () => actor.world.y < 1);

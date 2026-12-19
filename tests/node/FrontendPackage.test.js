@@ -9,6 +9,8 @@ const { buildCloudFrontend, verifyCloudFrontend } = require('../../tools/cloud/b
 const { resolvePublicFile } = require('../../tools/public-files.js');
 const { encryptProtectedAsset } = require('../../tools/cloud/protected-assets.js');
 const { syntheticGlb } = require('../helpers/protectedModel.js');
+const { HEARTHFOLD_WEAPON_ASSETS } = require('../../src/config/assets/HearthfoldWeaponAssets.js');
+const { HUMANOID_ANIMATIONS, RADIAL_EMOTES } = require('../../src/config/HumanoidActionCatalog.js');
 const {
   HEARTHFOLD_SCENERY_ASSETS,
   HEARTHFOLD_CAVE_TILES,
@@ -81,6 +83,7 @@ async function fixture(t) {
   await write('src/config/PlayerDiceCatalog.js', 'export const dice = {};\n');
   await write('src/config/assets/PurePolyAssets.js', 'export const assets = [];\n');
   await write('src/config/assets/HearthfoldAssets.js', 'export const assets = [];\n');
+  await write('src/config/assets/HearthfoldWeaponAssets.js', 'export const assets = [];\n');
   const motion = 'assets/animated-sprites/humanoid-motion.bin';
   await write(motion, await fs.readFile(disk(path.resolve(__dirname, '../..'), motion)));
   for (const relative of [
@@ -335,20 +338,46 @@ test('a deterministic static-only package contains only reachable code, approved
   }
 });
 
-test('referenced GLB animation and weapon assets are included without unrelated GLBs', async (t) => {
+test('referenced GLB animations and weapons include the exact lazy emote derivatives, not authoring inputs', async (t) => {
   const f = await fixture(t);
-  await f.write(
-    'src/config/HumanoidActionCatalog.js',
-    "export const animation = 'assets/animated-sprites/Combat.glb';\n"
+  const project = path.resolve(__dirname, '../..');
+  const catalog = 'src/config/HumanoidActionCatalog.js';
+  await f.write(catalog, await fs.readFile(disk(project, catalog)));
+  const emotes = new Set(
+    RADIAL_EMOTES.filter(({ animation }) => animation.format === 'GLB').map(
+      ({ animation }) => animation.path
+    )
   );
+  const manifests = [];
+  for (const file of new Set(
+    Object.values(HUMANOID_ANIMATIONS)
+      .filter(({ format }) => format === 'GLB')
+      .map(({ path }) => path)
+  )) {
+    if (emotes.has(file)) {
+      const record = JSON.parse(
+        await fs.readFile(disk(project, file.replace('.glb', '.manifest.json')), 'utf8')
+      );
+      manifests.push(record);
+      await f.write(file, await fs.readFile(disk(project, file)));
+      await f.write(record.source, 'Local-only authored source fixture');
+    } else await f.write(file, 'Synthetic GLB');
+  }
   await f.write(
     'src/config/WeaponVisualCatalog.js',
     "export const weapon = 'assets/animated-sprites/Weapon.glb';\n"
   );
-  for (const name of ['Combat.glb', 'Weapon.glb', 'Unused.glb'])
+  for (const name of ['Weapon.glb', 'Unused.glb'])
     await f.write(`assets/animated-sprites/${name}`, 'Synthetic GLB');
   const result = await f.build('glb-assets');
-  assert.ok(result.files.some((file) => file.source === 'assets/animated-sprites/Combat.glb'));
+  const packaged = new Map(result.files.map((file) => [file.source, file]));
+  assert.equal(manifests.flatMap(({ clips }) => clips).length, 21);
+  for (const { output, source, sha256, bytes } of manifests) {
+    assert.equal(packaged.get(output)?.sha256, sha256, output);
+    assert.equal(packaged.get(output).bytes, bytes);
+    assert.ok(bytes < 1_000_000, `Keep a single emote selection under 1 MB: ${output}`);
+    assert.ok(!packaged.has(source), source);
+  }
   assert.ok(result.files.some((file) => file.source === 'assets/animated-sprites/Weapon.glb'));
   assert.ok(!result.files.some((file) => file.source === 'assets/animated-sprites/Unused.glb'));
   await f.write(
@@ -527,6 +556,29 @@ test('the real Hearthfold catalog packages its protected cottage and constructio
     assert.ok(
       result.files.some(({ source: entry }) => entry === `assets/protected/${asset}.ttasset`)
     );
+});
+
+test('sprite equipment packaging selects the real registered envelopes, not arbitrary protected files', async (t) => {
+  const f = await fixture(t);
+  const catalog = 'src/config/assets/HearthfoldWeaponAssets.js';
+  await f.write(catalog, await fs.readFile(catalog));
+  const expected = new Map();
+  for (const { path: file } of HEARTHFOLD_WEAPON_ASSETS) {
+    const bytes = await fs.readFile(file);
+    await f.write(file, bytes);
+    expected.set(file, hash(bytes));
+  }
+  await f.write(
+    'assets/protected/unselected-shield.ttasset',
+    await fs.readFile([...expected.keys()][0])
+  );
+  const result = await f.build('real-sprite-equipment');
+  const packaged = new Map(
+    result.files
+      .filter(({ source }) => source.startsWith('assets/protected/'))
+      .map(({ source, sha256 }) => [source, sha256])
+  );
+  assert.deepEqual(packaged, expected);
 });
 
 test('a referenced protected model must exist before a frontend release can be built', async (t) => {

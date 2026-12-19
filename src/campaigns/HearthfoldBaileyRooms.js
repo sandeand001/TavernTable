@@ -11,6 +11,7 @@ import { COMPACT_SPIRAL_STAIR } from '../config/terrain/TerrainConstants.js';
 import {
   ALDER_GRAND_DOOR,
   alderGrandDoorProfile,
+  alderIronDoorProfile,
 } from '../config/assets/HearthfoldAlderHallAssets.js';
 import {
   addCastleStair,
@@ -29,7 +30,6 @@ import {
 } from './HearthfoldAlderExterior.js';
 import { windowProfileShape } from './HearthfoldAlderWindows.js';
 import {
-  ALDER_IRON_ARCH,
   ALDER_KEEP_DOORS,
   ALDER_TURRET_DOOR,
   alderMappedDoorView,
@@ -414,7 +414,7 @@ function watchRooms(add) {
 
 // ── Internal doors ──────────────────────────────────────────────
 
-function aperture(record, id, at, side, width, height, profile = null, depth = 0.24) {
+export function aperture(record, id, at, side, width, height, profile = null, depth = 0.24) {
   const { state } = record;
   const y = state.elevation;
   const [u, v] = vertical(...at, side);
@@ -444,15 +444,7 @@ function internalDoors(scene, rooms) {
     const width = style === 'cell' ? 1.72 : 1.85;
     const arch = style === 'archive' || style === 'cell';
     const height = arch ? 2.66 : 2.48;
-    const profile = arch
-      ? [
-          [-width / 2, 0],
-          [width / 2, 0],
-          ...ALDER_IRON_ARCH.slice()
-            .reverse()
-            .map(([a, h]) => [(a * width) / 2, h * height]),
-        ]
-      : null;
+    const profile = arch ? alderIronDoorProfile(width, height) : null;
     const id = `${first.state.map.id}:door:${to}`;
     const ends = [first, second].map((record, i) => {
       const { state, room } = record;
@@ -554,11 +546,11 @@ function stairDoors(scene, rooms) {
   link('watch-base', 'post', watchDoor, postDoor, 'west');
 }
 
-function courtyardDoor(scene, outside, record, bay, door) {
+export function courtyardDoor(scene, outside, record, bay, door) {
   const { state, transform } = record;
   const { x, z, side, dx, dz, grand, range, cut } = bay;
   const center = transform([x, z]);
-  const { width, height } = grand ? ALDER_GRAND_DOOR : { width: 1.85, height: 2.48 };
+  const { width, height } = bay.entry ?? (grand ? ALDER_GRAND_DOOR : { width: 1.85, height: 2.48 });
   aperture(
     record,
     door,
@@ -566,9 +558,9 @@ function courtyardDoor(scene, outside, record, bay, door) {
     side,
     width,
     height,
-    grand ? alderGrandDoorProfile(width, height) : null
+    grand ? alderGrandDoorProfile(width, height) : bay.entry?.profile
   );
-  const inset = range ? 0 : grand ? 1.21 : 0.65;
+  const inset = bay.entry?.inset ?? (range ? 0 : grand ? 1.21 : 0.65);
   const first = {
     ...endAt(outside, [x + dx * inset, z + dz * inset], opposite[side]),
     apertureId: cut,
@@ -580,7 +572,7 @@ function courtyardDoor(scene, outside, record, bay, door) {
   });
   if (!support) throw new Error(`No supported yard approach to ${state.map.name}`);
   first.heightFeet = support.heightFeet;
-  joinDoor(scene, first, { ...endAt(state, center, side), apertureId: door }, grand);
+  joinDoor(scene, first, { ...endAt(state, center, side), apertureId: door }, grand, bay.locked);
 }
 
 function casementOpening(state, center, bay, niche) {
@@ -591,18 +583,25 @@ function casementOpening(state, center, bay, niche) {
     high = low + height,
     half = width / 2;
   const id = `${niche}:casement-opening`;
+  // A wall built entirely inward from the floor edge has no masonry in
+  // the neighboring cutaway cell. Fit its trim to the same side of the face.
+  const trimDepth = (depth) =>
+    bay.inwardLining ? (bay.dx + bay.dz > 0 ? [-depth, 0] : [0, depth]) : [-depth, depth];
   if (lancet) {
-    const light = (id, lip, depth) => ({
+    const light = (id, lip, [near, far]) => ({
       id,
-      shape: windowProfileShape(baileyLancetProfile(lip), -depth, depth, (a, h, d) => at(a, d, h)),
-      bounds: { min: at(-half - lip, -depth, low - lip), max: at(half + lip, depth, high + lip) },
+      shape: windowProfileShape((bay.profile ?? baileyLancetProfile)(lip), near, far, (a, h, d) =>
+        at(a, d, h)
+      ),
+      bounds: { min: at(-half - lip, near, low - lip), max: at(half + lip, far, high + lip) },
     });
-    state.geometry.addSolid({ ...light(`${niche}:surround`, 0.16, 0.24), ...lining });
-    state.geometry.carve(light(id, 0, 0.25));
+    state.geometry.addSolid({ ...light(`${niche}:surround`, 0.16, trimDepth(0.24)), ...lining });
+    state.geometry.carve(light(id, 0, [-0.25, 0.25]));
   } else {
     const material = range ? wood : lining;
-    const box = (a, b) =>
-      rect(u + a, v - 0.19, u + b, v + 0.19).map(([x, z]) => vertical(x, z, side));
+    const box = (a, b, [near, far]) =>
+      rect(u + a, v + near, u + b, v + far).map(([x, z]) => vertical(x, z, side));
+    const extent = trimDepth(0.19);
     const index = niche.split(':').at(-1);
     for (const [part, a, b, bottom, top] of [
       ['head', -half - 0.1, half + 0.1, high, high + 0.1],
@@ -613,17 +612,17 @@ function casementOpening(state, center, bay, niche) {
       volume(
         state,
         `${state.map.id}:wall:${40 + Number(index)}:casement-lining-${part}`,
-        box(a, b),
+        box(a, b, extent),
         bottom,
         top,
         material
       );
-    volume(state, id, box(-half, half), low, high, {}, true);
+    volume(state, id, box(-half, half, [-0.19, 0.19]), low, high, {}, true);
   }
   return id;
 }
 
-function casement(scene, outside, record, bay, niche) {
+export function casement(scene, outside, record, bay, niche) {
   const { state, transform } = record;
   const { x, y, z, side, dx, dz, height, sill, depth, id, cut } = bay;
   const center = transform([x, z]);

@@ -75,13 +75,13 @@ function _disableRollControls() {
   });
 }
 
-function _maybePlay3DDice({ sides, diceCount, goldD20 = false, capture = false } = {}) {
+function _maybePlay3DDice({ sides, diceCount, dice, goldD20 = false, capture = false } = {}) {
   if (goldD20) {
     return sides === 20 && diceCount === 1
       ? playD20Roll({ dismissOnClick: true, capture })
       : Promise.resolve(null);
   }
-  return playPlayerDieRoll({ sides, diceCount, dismissOnClick: true, capture });
+  return playPlayerDieRoll({ sides, diceCount, dice, dismissOnClick: true, capture });
 }
 
 function _localRollContext() {
@@ -426,6 +426,7 @@ export async function rollDiceExpression(
     physicalAllDice = false,
     physical: requestedPhysical,
     publish = true,
+    showResult = true,
   } = {}
 ) {
   const rollContext = _localRollContext();
@@ -487,86 +488,72 @@ export async function rollDiceExpression(
   if (isRolling) throw new Error('Finish the current dice roll before rolling again');
   isRolling = true;
   _disableRollControls();
-  const resultElement = _getDiceResultEl();
+  const resultElement = showResult ? _getDiceResultEl() : null;
   if (resultElement) resultElement.textContent = `Rolling ${label}...`;
   let physical = false;
   let digitalReason = '';
   try {
-    for (const term of diceTerms) {
-      if (
+    const countFor = (term) => (d20Check && mode !== 'normal' ? 2 : term.count);
+    const planned = diceTerms.flatMap((term) => {
+      const required =
         usePhysical !== false &&
         ((physicalAllDice && PLAYER_DICE_SIDES.includes(term.sides)) ||
           (usePhysical === true && PLAYER_DICE_SIDES.includes(term.sides)) ||
-          (physicalAllD20 && term.sides === 20))
-      ) {
-        const count = d20Check && mode !== 'normal' ? 2 : term.count;
-        for (let index = 0; index < count; index++) {
-          const rolled = await rollPhysical({ sides: term.sides, diceCount: 1 });
-          if (rolled?.reason === 'cancelled') {
-            const text = `${label}: roll cancelled.`;
-            if (resultElement) resultElement.textContent = text;
-            return { cancelled: true, text };
-          }
-          if (
-            !rolled?.success ||
-            !Number.isInteger(rolled.value) ||
-            rolled.value < 1 ||
-            rolled.value > term.sides
-          )
-            throw (
-              rolled?.error ||
-              new Error(
-                rolled?.reason === 'cocked'
-                  ? `The d${term.sides} is cocked; roll again`
-                  : `Unable to read the settled physical d${term.sides}`
-              )
-            );
-          term.values.push(rolled.value);
-          physical = true;
-        }
-        continue;
-      }
-      const singlePhysicalRoll =
+          (physicalAllD20 && term.sides === 20));
+      const preferSingle =
         usePhysical !== false &&
         mode === 'normal' &&
         PLAYER_DICE_SIDES.includes(term.sides) &&
         diceTerms.length === 1 &&
-        diceTerms[0] === term &&
         term.count === 1;
-      if (singlePhysicalRoll) {
-        const rolled = await rollPhysical({ sides: term.sides, diceCount: 1 });
-        if (rolled?.reason === 'cancelled') {
-          const text = `${label}: roll cancelled.`;
-          if (resultElement) resultElement.textContent = text;
-          return { cancelled: true, text };
-        }
-        if (
-          rolled?.success &&
-          Number.isInteger(rolled.value) &&
-          rolled.value >= 1 &&
-          rolled.value <= term.sides
-        ) {
-          term.values.push(rolled.value);
-          physical = true;
-          continue;
-        }
-        if (!['no-manager', 'no-window'].includes(rolled?.reason)) {
-          throw (
-            rolled?.error ||
-            new Error(
-              rolled?.reason === 'cocked'
-                ? `The d${term.sides} is cocked; roll again`
-                : `Unable to read the settled d${term.sides}`
-            )
-          );
-        }
+      return required || preferSingle
+        ? Array.from({ length: countFor(term) }, () => ({ term, required }))
+        : [];
+    });
+    const throws = mode === 'normal' && planned.length ? [planned] : planned.map((die) => [die]);
+    for (const group of throws) {
+      const dice = group.map(({ term }) => term.sides);
+      const sides = dice[0];
+      const sameType = dice.every((value) => value === sides);
+      const rolled = await rollPhysical(sameType ? { sides, diceCount: dice.length } : { dice });
+      if (rolled?.reason === 'cancelled') {
+        const text = `${label}: roll cancelled.`;
+        if (resultElement) resultElement.textContent = text;
+        return { cancelled: true, text };
+      }
+      const values = rolled?.values ?? (dice.length === 1 ? [rolled?.value] : []);
+      if (
+        rolled?.success &&
+        Array.isArray(values) &&
+        values.length === dice.length &&
+        values.every(
+          (value, index) => Number.isInteger(value) && value >= 1 && value <= dice[index]
+        )
+      ) {
+        group.forEach(({ term }, index) => term.values.push(values[index]));
+        physical = true;
+      } else if (
+        !group.some(({ required }) => required) &&
+        ['no-manager', 'no-window'].includes(rolled?.reason)
+      ) {
         digitalReason = ' (digital; 3D unavailable)';
         logger.log(LOG_LEVEL.INFO, 'Character roll using digital dice', LOG_CATEGORY.USER, {
           reason: rolled.reason,
         });
+      } else {
+        const diceLabel = sameType ? `d${sides}` : 'dice';
+        throw (
+          rolled?.error ||
+          new Error(
+            rolled?.reason === 'cocked'
+              ? `The ${sameType ? diceLabel : 'physical roll'} is cocked; roll again`
+              : `Unable to read the settled physical ${diceLabel}`
+          )
+        );
       }
-      const count = d20Check && mode !== 'normal' ? 2 : term.count;
-      for (let index = 0; index < count; index++) {
+    }
+    for (const term of diceTerms) {
+      for (let index = term.values.length; index < countFor(term); index++) {
         const value = random();
         if (!Number.isFinite(value) || value < 0 || value >= 1)
           throw new Error('Invalid dice randomness');
@@ -620,11 +607,12 @@ export async function rollDiceExpression(
       summary,
       ...(usePhysical === undefined ? {} : { dice3D: usePhysical }),
       ...(capture ? { physics } : {}),
+      ...(showResult ? {} : { showResult: false }),
     };
     if (capture) _publishLocalRoll(rollContext, result);
     return result;
   } catch (error) {
-    if (capture && physics.at(-1)?.cocked)
+    if (capture && physics.some((die) => die.cocked))
       _publishLocalRoll(rollContext, {
         expression: notation,
         label,
@@ -634,7 +622,8 @@ export async function rollDiceExpression(
         physics,
         rerollRequired: true,
         cancelled: true,
-        text: `${label}: the physical die is cocked; reroll required.`,
+        text: `${label}: a physical die is cocked; reroll required.`,
+        ...(showResult ? {} : { showResult: false }),
       });
     if (resultElement) resultElement.textContent = `Unable to roll: ${error.message}`;
     throw error;

@@ -40,3 +40,44 @@ export function stylePopout(popup, bodyClass, source = document) {
   observer.observe(from, { attributes: true });
   return () => observer.disconnect();
 }
+
+export function fitPopoutHeight(popup, panelSelector) {
+  const body = popup.document.body;
+  let frame = null;
+  let lastHeight = null;
+  const fit = () => {
+    frame = null;
+    if (popup.closed) return;
+    const panel = body.querySelector(panelSelector);
+    const available = popup.screen.availHeight - 24;
+    if (!panel || !panel.clientHeight || available < 160) return;
+    const chrome = Math.max(0, popup.outerHeight - popup.innerHeight);
+    const border = panel.offsetHeight - panel.clientHeight;
+    const height = Math.round(
+      Math.max(160, Math.min(available, panel.scrollHeight + border + chrome))
+    );
+    if (lastHeight === height || Math.abs(popup.outerHeight - height) < 4) return;
+    lastHeight = height;
+    popup.resizeTo(popup.outerWidth, height);
+  };
+  const schedule = () => {
+    if (frame === null && !popup.closed) frame = popup.requestAnimationFrame(fit);
+  };
+  const mutations = new MutationObserver(schedule);
+  mutations.observe(body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+  });
+  const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+  resize?.observe(body);
+  popup.addEventListener('load', schedule, true);
+  schedule();
+  return () => {
+    mutations.disconnect();
+    resize?.disconnect();
+    popup.removeEventListener('load', schedule, true);
+    if (frame !== null && !popup.closed) popup.cancelAnimationFrame(frame);
+  };
+}

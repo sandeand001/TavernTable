@@ -4,7 +4,7 @@ import { logicalBuildingDoorView } from './CampaignLogicalPassages.js';
 import { hearthfoldBuildingModules } from '../terrain/generation/HearthfoldCottage.js';
 import { buildingLocalToFeet } from '../terrain/BuildingModel.js';
 import { getBiomeSceneryAsset } from '../config/assets/BiomeSceneryAssets.js';
-import { ALDER_GATE, ALDER_GATE_LEVER } from './HearthfoldAlderFittings.js';
+import { ALDER_GATE, ALDER_GATE_LEVER, alderGateFrame } from './HearthfoldAlderFittings.js';
 import { isCastleExterior } from '../config/assets/HearthfoldCastleMaps.js';
 
 export function publicHearthfoldPortcullis(world, door) {
@@ -111,12 +111,12 @@ export function hearthfoldGateControls(world, mapId) {
     for (const door of world
       .getConnections(mapId)
       .filter(({ doorProfile }) => doorProfile === ALDER_GATE)) {
-      const inside = door.ends[1].positionFeet;
+      const frame = alderGateFrame(door);
       const matches = levers.filter(
         (part) =>
           Math.hypot(
-            (part.gridX + 0.5 + part.gridOffsetX) * 5 - inside.x - 2.15 / 0.3,
-            (part.gridY + 0.5 + part.gridOffsetY) * 5 - inside.z - 0.28 / 0.3
+            (part.gridX + 0.5 + part.gridOffsetX) * 5 - frame.lever.x,
+            (part.gridY + 0.5 + part.gridOffsetY) * 5 - frame.lever.z
           ) < 0.05
       );
       if (matches.length !== 1) throw new Error(`${door.name} needs one inside wall lever`);
@@ -130,10 +130,7 @@ export function hearthfoldGateControls(world, mapId) {
         control: {
           kind: 'portcullis',
           mapId,
-          bounds: {
-            min: { x: x - 0.31 / 0.3, y, z: z - 0.09 / 0.3 },
-            max: { x: x + 0.26 / 0.3, y: y + 0.67 / 0.3, z: z + 0.26 / 0.3 },
-          },
+          bounds: frame.bounds({ x, y, z }, [-0.31, 0, -0.09], [0.26, 0.67, 0.26]),
         },
       });
     }

@@ -2,8 +2,8 @@ import { getTokenCommand } from '../../../config/TokenCommandConfig.js';
 import { logger, LOG_CATEGORY } from '../../../utils/logger/Logger.js';
 
 /** Apply a quick command selected from the radial menu. */
-export async function applyTokenCommand(gm, tokenEntry, commandId) {
-  if (gm.playerInput) return gm.playerInput.applyRadial(tokenEntry, commandId);
+export async function applyTokenCommand(gm, tokenEntry, commandId, active) {
+  if (gm.playerInput) return gm.playerInput.applyRadial(tokenEntry, commandId, active);
   if (
     gm.characterServices?.sessionRole === 'player' &&
     gm.characterServices.sheetContext === 'world'
@@ -24,6 +24,11 @@ export async function applyTokenCommand(gm, tokenEntry, commandId) {
     return false;
   }
 
+  if (command.condition) {
+    if (!gm.placedTokens?.includes(tokenEntry) || !gm.characterServices?.setCondition)
+      throw new Error('Choose a placed creature with an active campaign before editing statuses');
+    return gm.characterServices.setCondition(tokenEntry, command.condition, active);
+  }
   const targetToken = _resolveTokenEntry(gm, tokenEntry);
 
   if (command.flight) {

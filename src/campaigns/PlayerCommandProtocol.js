@@ -1,13 +1,17 @@
 // @ts-check
-import { FLIGHT_ELEVATION_STEPS } from '../config/TokenMovementConfig.js';
+import { FLIGHT_ELEVATION_STEPS, MOVEMENT_CONDITIONS } from '../config/TokenMovementConfig.js';
 import { validBunk } from '../entities/creatures/BunkOccupancy.js';
-import { isManualBonusDamage } from '../entities/characters/combat/HitDamage.js';
+import {
+  isManualBonusDamage,
+  MAX_FOLLOWUP_ROLLS,
+} from '../entities/characters/combat/HitDamage.js';
 
 export const PLAYER_COMMAND_VERSION = 1;
 export const PLAYER_COMMAND_KINDS = Object.freeze([
   'move',
   'turn.end',
   'stand',
+  'condition.set',
   'roll',
   'action.use',
   'weapon.draw',
@@ -30,6 +34,7 @@ export const PLAYER_COMMAND_KINDS = Object.freeze([
   'medium.depth',
   'surface.climb',
   'initiative.roll',
+  'spell.save',
 ]);
 
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -140,6 +145,13 @@ export function validatePlayerCommand(command) {
   )
     invalid();
   if (
+    command.kind === 'condition.set' &&
+    (!only(command.payload, ['condition', 'active']) ||
+      !MOVEMENT_CONDITIONS.includes(command.payload.condition) ||
+      typeof command.payload.active !== 'boolean')
+  )
+    invalid();
+  if (
     command.kind === 'medium.enter' &&
     (!only(command.payload, ['mode']) || !['swim', 'burrow'].includes(command.payload.mode))
   )
@@ -168,9 +180,15 @@ export function validatePlayerCommand(command) {
   )
     invalid();
   if (
-    ['turn.end', 'stand', 'remove', 'flight.takeoff', 'action.undo', 'attack.finish'].includes(
-      command.kind
-    ) &&
+    [
+      'turn.end',
+      'stand',
+      'remove',
+      'flight.takeoff',
+      'action.undo',
+      'attack.finish',
+      'weapon.stow',
+    ].includes(command.kind) &&
     !only(command.payload, [])
   )
     invalid();
@@ -188,6 +206,14 @@ export function validatePlayerCommand(command) {
   if (
     command.kind === 'initiative.roll' &&
     (!only(command.payload, ['mode', 'diceColor']) ||
+      !['normal', 'advantage', 'disadvantage'].includes(command.payload.mode) ||
+      (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)))
+  )
+    invalid();
+  if (
+    command.kind === 'spell.save' &&
+    (!only(command.payload, ['sequence', 'mode', 'diceColor']) ||
+      !identifier(command.payload.sequence) ||
       !['normal', 'advantage', 'disadvantage'].includes(command.payload.mode) ||
       (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)))
   )
@@ -258,12 +284,19 @@ export function validatePlayerCommand(command) {
           command.payload.attackDamage.part < 30) ||
           (only(command.payload.attackDamage, ['sequence', 'bonus']) &&
             isManualBonusDamage(command.payload.attackDamage.bonus)))
-      : only(command.payload, ['expression', 'label', 'mode', 'diceColor']) &&
-        typeof command.payload.expression === 'string' &&
-        command.payload.expression.length <= 160 &&
-        typeof command.payload.label === 'string' &&
-        command.payload.label.length <= 240 &&
-        ['normal', 'advantage', 'disadvantage'].includes(command.payload.mode)) ||
+      : command.payload?.followupDamage !== undefined
+        ? only(command.payload, ['followupDamage', 'diceColor']) &&
+          only(command.payload.followupDamage, ['sequence', 'part']) &&
+          identifier(command.payload.followupDamage.sequence) &&
+          Number.isSafeInteger(command.payload.followupDamage.part) &&
+          command.payload.followupDamage.part >= 0 &&
+          command.payload.followupDamage.part < MAX_FOLLOWUP_ROLLS
+        : only(command.payload, ['expression', 'label', 'mode', 'diceColor']) &&
+          typeof command.payload.expression === 'string' &&
+          command.payload.expression.length <= 160 &&
+          typeof command.payload.label === 'string' &&
+          command.payload.label.length <= 240 &&
+          ['normal', 'advantage', 'disadvantage'].includes(command.payload.mode)) ||
       (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)))
   )
     invalid();
@@ -279,8 +312,9 @@ export function validatePlayerCommand(command) {
   )
     invalid();
   if (
-    (command.kind === 'weapon.draw' || command.kind === 'weapon.stow') &&
-    (!only(command.payload, []) || Object.keys(command.payload).length !== 0)
+    command.kind === 'weapon.draw' &&
+    (!only(command.payload, ['itemId']) ||
+      (command.payload.itemId !== undefined && !identifier(command.payload.itemId)))
   )
     invalid();
   if (

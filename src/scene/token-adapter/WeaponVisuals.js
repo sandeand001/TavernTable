@@ -1,4 +1,5 @@
 import { getTokenCharacterRecord } from '../../entities/creatures/TokenMovement.js';
+import { weaponLoadout } from '../../entities/characters/combat/WeaponCarry.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import {
   COMBAT_STANCES,
@@ -6,7 +7,7 @@ import {
   HEAVY_BLADE_ACTIONS,
 } from '../../config/HumanoidActionCatalog.js';
 import { fitWeaponGrip, weaponHandleSection, fitWeaponHandleGeometry } from './WeaponGripFit.js';
-import { makeBow, releaseCombatProp } from './CombatProps.js';
+import { bindAuthoredBow, makeBow, releaseCombatProp } from './CombatProps.js';
 import { handGripFrame, setWorldRotation } from './LimbPose.js';
 import {
   advanceWeaponCarry,
@@ -14,13 +15,14 @@ import {
   prepareWeaponCarryMotion,
   seatCarriedWeapon,
   stowedMount,
+  usesBackCarryMotion,
 } from './WeaponCarryMotion.js';
 import {
-  equippedWeaponVisual,
   combatStanceForCharacter,
   HEAVY_BLADE_VISUALS,
   isWeaponVisual,
   stowedWeaponMount,
+  WEAPON_APPEARANCES,
   WEAPON_VISUALS,
 } from '../../config/WeaponVisualCatalog.js';
 
@@ -260,21 +262,46 @@ function _applyWeaponGrip(token) {
     applyBladeEdge(state.weapon, key, data.actions[key].time, data.clips[key]);
 }
 
-function desiredWeapon(adapter, token, character) {
-  if (Object.hasOwn(token, 'publicWeaponVisual'))
-    return { style: token.publicWeaponVisual, drawn: token.publicWeaponDrawn !== false };
-  const services = adapter.gameManager.characterServices;
-  const record = getTokenCharacterRecord(token, character);
-  const weapon = record && services?.combat?.weaponCarry?.(token, record);
-  return weapon
-    ? { style: weapon.style, drawn: !stowedWeaponMount(weapon.style) || weapon.drawn }
-    : { style: equippedWeaponVisual(record, services?.library?.catalog), drawn: true };
+function desiredLoadout(adapter, token, character) {
+  let loadout = token.publicWeaponLoadout;
+  if (!Array.isArray(loadout) && Object.hasOwn(token, 'publicWeaponVisual')) {
+    const style = token.publicWeaponVisual;
+    if (style === null) return [];
+    if (!isWeaponVisual(style)) throw new Error('The equipped weapon appearance is invalid');
+    const appearance = !Object.hasOwn(WEAPON_VISUALS, style)
+      ? Object.keys(WEAPON_APPEARANCES).find((key) => WEAPON_APPEARANCES[key].style === style)
+      : undefined;
+    return [
+      {
+        slot: stowedWeaponMount(style),
+        style,
+        appearance,
+        active: true,
+        drawn: token.publicWeaponDrawn !== false,
+      },
+    ];
+  }
+  if (!Array.isArray(loadout)) {
+    const services = adapter.gameManager.characterServices;
+    const record = getTokenCharacterRecord(token, character);
+    const active = record && services?.combat?.weaponCarry?.(token, record);
+    loadout = weaponLoadout(record, services?.library?.catalog, {
+      drawnItemId: active?.drawn ? active.itemId : null,
+    });
+  }
+  // A combat-ending snapshot can restore the default before the last attack has played.
+  const held = adapter._weaponCarryHolds?.has(token.id) && adapter._weaponVisuals?.get(token);
+  const pinned =
+    held && loadout.find((row) => row.slot === held.slot && row.appearance === held.appearance);
+  return pinned && !pinned.active
+    ? loadout.map((row) => ({ ...row, active: row === pinned, drawn: row === pinned }))
+    : loadout;
 }
 
-function installMounts(state, drawn) {
+function installMounts(state, drawn, dagger) {
   if (!stowedWeaponMount(state.style)) return;
   state.handMount = captureWeaponMount(state.weapon);
-  state.stowedMount = stowedMount(state);
+  state.stowedMount = stowedMount(state, dagger);
   seatCarriedWeapon(state, drawn);
 }
 
@@ -288,7 +315,43 @@ function notifyCarry(adapter, token) {
 }
 
 function weaponDrawnForPresentation(adapter, token) {
-  return !!adapter._weaponCarryHolds?.get(token.id) || desiredWeapon(adapter, token).drawn;
+  if (adapter._weaponCarryHolds?.get(token.id)) return true;
+  const state = adapter._weaponVisuals?.get(token);
+  if (Array.isArray(token.publicWeaponLoadout))
+    return token.publicWeaponLoadout.some(
+      (row) => row.active && row.drawn && row.appearance === state?.appearance
+    );
+  if (Object.hasOwn(token, 'publicWeaponVisual'))
+    return token.publicWeaponDrawn !== false && token.publicWeaponVisual === state?.style;
+  const record = getTokenCharacterRecord(token);
+  const carry =
+    record && adapter.gameManager.characterServices?.combat?.weaponCarry?.(token, record);
+  return carry?.drawn === true && carry.style === state?.style;
+}
+
+function setPresentedWeapon(adapter, token, active) {
+  const previous = adapter._weaponVisuals.get(token);
+  if (previous === active) return;
+  if (previous?.weapon) previous.weapon.name = `CarriedWeapon:${previous.slot}`;
+  if (active) {
+    adapter._weaponVisuals.set(token, active);
+    if (active.weapon) active.weapon.name = 'EquippedWeapon';
+  } else adapter._weaponVisuals.delete(token);
+}
+
+function finishCarry(adapter, token, state, drawn) {
+  adapter._restoreWeaponGrip(token);
+  seatCarriedWeapon(state, drawn);
+  if (!drawn && !state.wantedActive) {
+    const slots = adapter._weaponSlots.get(token);
+    setPresentedWeapon(
+      adapter,
+      token,
+      [...slots.values()].find((slot) => slot.wantedActive)
+    );
+  }
+  adapter._applyWeaponGrip(token);
+  notifyCarry(adapter, token);
 }
 
 function canAnimateCarry(adapter, token) {
@@ -314,13 +377,10 @@ function syncTokenWeaponCarry(token) {
     return;
   if (
     !canAnimateCarry(this, token) ||
-    state.style === 'dagger' ||
+    !usesBackCarryMotion(state) ||
     this._weaponCarryHolds?.has(token.id)
   ) {
-    this._restoreWeaponGrip(token);
-    seatCarriedWeapon(state, drawn);
-    this._applyWeaponGrip(token);
-    notifyCarry(this, token);
+    finishCarry(this, token, state, drawn);
     return;
   }
   const transition = { drawn, action: null, transfer: null };
@@ -351,10 +411,7 @@ function syncTokenWeaponCarry(token) {
     } finally {
       if (this._weaponVisuals.get(token) === state && state.transition === transition) {
         state.transition = null;
-        this._restoreWeaponGrip(token);
-        seatCarriedWeapon(state, weaponDrawnForPresentation(this, token));
-        this._applyWeaponGrip(token);
-        notifyCarry(this, token);
+        finishCarry(this, token, state, weaponDrawnForPresentation(this, token));
       }
     }
   })();
@@ -363,8 +420,9 @@ function syncTokenWeaponCarry(token) {
 function weaponCarryPending(token) {
   const state = this._weaponVisuals?.get(token);
   return !!(
-    stowedWeaponMount(state?.style) &&
-    (!state.weapon || state.transition || state.drawn !== weaponDrawnForPresentation(this, token))
+    state?.weapon &&
+    state.stowedMount &&
+    (state.transition || state.drawn !== weaponDrawnForPresentation(this, token))
   );
 }
 
@@ -414,169 +472,276 @@ async function _loadWeaponTemplate(path) {
   return this._weaponTemplates.get(path);
 }
 
+async function loadMountedWeapon(adapter, token, state) {
+  const { mesh, style, appearance } = state;
+  const current = () =>
+    adapter._weaponSlots.get(token)?.get(state.slot) === state && token.__threeMesh === mesh;
+  const presented = () => adapter._weaponVisuals.get(token) === state;
+  if (style === 'bow' && !appearance) {
+    const hand = mesh.getObjectByName('mixamorigLeftHand');
+    const hips = mesh.getObjectByName('mixamorigHips');
+    const shoulder = mesh.getObjectByName('mixamorigLeftArm');
+    if (!hand?.isBone || !hips?.isBone || !shoulder?.isBone)
+      throw new Error('This character cannot hold the bow');
+    const three = await adapter._getThree();
+    if (!current()) return false;
+    const grip = await prepareWeaponGrip(adapter, token, hand, three);
+    if (!current()) return false;
+    const size = adapter.gameManager.spatial.tileWorldSize * adapter._getTokenSizeMultiplier(token);
+    const scale = hand.getWorldScale(new three.Vector3()).y;
+    if (!(scale > 0)) throw new Error('Invalid bow grip scale');
+    const socket = grip?.socket;
+    const bow = makeBow(
+      size,
+      socket && { radius: socket.radius * scale, span: socket.span * scale }
+    );
+    bow.scale.setScalar(1 / scale);
+    bow.position.copy(socket?.position ?? handGripFrame(hand, three).position);
+    bow.userData.weaponVisual = 'bow';
+    hand.add(bow);
+    state.grip = grip;
+    if (grip) state.bowWrist = { source: new three.Quaternion(), applied: false };
+    state.bowHips = hips;
+    state.bowShoulder = shoulder;
+    state.three = three;
+    state.weapon = bow;
+    adapter._applyWeaponGrip(token);
+    return true;
+  }
+  const definition = appearance ? WEAPON_APPEARANCES[appearance] : WEAPON_VISUALS[style];
+  const cache = adapter.gameManager.modelAssetCache;
+  if (appearance && !cache?.hasProtectedAssetKeyProvider?.())
+    throw new Error(`Cannot display ${appearance}: Hearthfold model access is unavailable`);
+  const [three, template] = await Promise.all([
+    adapter._getThree(),
+    appearance ? cache.getModel(definition.asset) : adapter._loadWeaponTemplate(definition.path),
+  ]);
+  if (!three) throw new Error('Weapon appearances require Three.js');
+  if (!current()) return false;
+  if (!template)
+    throw new Error(`The equipped weapon model is unavailable: ${appearance ?? style}`);
+  const hand = mesh.getObjectByName(style === 'bow' ? 'mixamorigLeftHand' : 'mixamorigRightHand');
+  if (!hand?.isBone) throw new Error('This character rig cannot attach an equipped weapon');
+  const gripPose = await prepareWeaponGrip(adapter, token, hand, three);
+  if (!current()) return false;
+  if (
+    appearance &&
+    (cache !== adapter.gameManager.modelAssetCache ||
+      cache.protectedAccessVersion !== state.accessVersion)
+  )
+    throw new Error('Protected weapon access changed while fitting the model');
+  mesh.updateMatrixWorld(true);
+  const socket = gripPose?.socket;
+  const handScale = hand.getWorldScale(new three.Vector3()).y;
+  const bounds = new three.Box3().setFromObject(template);
+  const size = bounds.getSize(new three.Vector3());
+  const height = appearance ? Math.max(size.x, size.y, size.z) : size.y;
+  if (!(handScale > 0) || !(height > 0)) throw new Error('Invalid equipped weapon dimensions');
+  const weapon = new three.Group();
+  weapon.name = presented() ? 'EquippedWeapon' : `CarriedWeapon:${state.slot}`;
+  weapon.userData.__ttTokenDecoration = true;
+  weapon.userData.__ttTokenEquipment = true;
+  weapon.userData.weaponVisual = style;
+  if (appearance) weapon.userData.weaponAppearance = appearance;
+  weapon.userData.carrySlot = state.slot;
+  weapon.position.copy(socket?.position ?? handGripFrame(hand, three).position);
+  if (socket)
+    weapon.quaternion.setFromRotationMatrix(
+      new three.Matrix4().makeBasis(socket.u, socket.axis, socket.normal)
+    );
+  const tile = adapter.gameManager.spatial.tileWorldSize;
+  weapon.scale.setScalar(
+    (definition.length * tile * adapter._getTokenSizeMultiplier(token)) / (height * handScale)
+  );
+  const model = template.clone(true);
+  const mount = appearance ? cache.getModelDescriptor(definition.asset)?.equipment : null;
+  if (appearance && (!(mount?.gripRadius > 0) || !(mount.handleEnd > 0)))
+    throw new Error(`Missing grip measurements for ${appearance}`);
+  const axis = mount && new three.Vector3().fromArray(mount.handleAxis);
+  let grip = appearance ? 0 : definition.grip;
+  const handleEnd = mount?.handleEnd ?? definition.handleEnd;
+  if (style === 'greatsword') {
+    const index = hand.getObjectByName('mixamorigRightHandIndex1');
+    if (!index?.isBone) throw new Error('The greatsword grip needs the leading knuckle joint');
+    const knuckleReach = hand
+      .worldToLocal(index.getWorldPosition(new three.Vector3()))
+      .sub(socket.position)
+      .dot(socket.axis);
+    grip = Math.min(grip, handleEnd - knuckleReach / weapon.scale.y);
+  }
+  const section = mount
+    ? {
+        center: new three.Vector3().fromArray(mount.grip).addScaledVector(axis, grip),
+        radius: mount.gripRadius,
+        axis,
+      }
+    : weaponHandleSection(template, grip, three);
+  state.three = three;
+  if (HEAVY_BLADE_VISUALS.includes(style) || style === 'axe') {
+    weapon.userData.gripRotation = weapon.quaternion.toArray();
+    weapon.userData.bladeSpan = bounds.max.y - section.center.y;
+  }
+  // Fit only the handle; scaling the entire model can erase the blade or axe head.
+  const girth = socket ? socket.radius / (section.radius * weapon.scale.y) : 1;
+  model.traverse((node) => {
+    if (!node.isMesh) return;
+    node.geometry = node.geometry.clone();
+    node.material = Array.isArray(node.material)
+      ? node.material.map((material) => material.clone())
+      : node.material.clone();
+    for (const material of Array.isArray(node.material) ? node.material : [node.material])
+      if (!appearance && material.isMeshStandardMaterial)
+        material.metalness = Math.min(material.metalness, 0.35);
+    node.castShadow = true;
+    node.receiveShadow = true;
+  });
+  weapon.add(model);
+  state.weapon = weapon;
+  if (socket && girth !== 1) fitWeaponHandleGeometry(model, section, girth, handleEnd, three);
+  if (mount) {
+    model.quaternion.setFromUnitVectors(axis, new three.Vector3(0, 1, 0));
+    if (mount.forward[0] === -1) model.rotateY(Math.PI);
+  } else model.rotation.y = definition.rotationY ?? 0;
+  model.position.copy(section.center).applyQuaternion(model.quaternion).negate();
+  if (style === 'bow') bindAuthoredBow(weapon, model, mount.attachments);
+  hand.add(weapon);
+  state.grip = gripPose;
+  if (style === 'bow') {
+    state.bowHips = mesh.getObjectByName('mixamorigHips');
+    state.bowShoulder = mesh.getObjectByName('mixamorigLeftArm');
+    if (gripPose) state.bowWrist = { source: new three.Quaternion(), applied: false };
+  }
+  installMounts(
+    state,
+    presented() && state.wantedDrawn,
+    style === 'dagger'
+      ? {
+          template: adapter._tokenAnimationData.get(token).templateRoot,
+          guard: handleEnd - section.center.y,
+          radius: section.radius,
+          above: handleEnd - bounds.min.y,
+          below: bounds.max.y - handleEnd,
+        }
+      : null
+  );
+  if (presented()) adapter._applyWeaponGrip(token);
+  if (state.stowedMount) notifyCarry(adapter, token);
+  return true;
+}
+
+function cancelTransfer(adapter, token, state) {
+  const action = state.transition?.action;
+  state.transition = null;
+  if (action?.isRunning()) adapter._clearManualAnimationState(token);
+}
+
 async function refreshTokenWeapon(token, character = null, { settle = false } = {}) {
   const mesh = token?.__threeMesh;
   if (!mesh?.userData?.__tt3DToken) return false;
   mesh.traverse((node) => {
     if (node.name === 'Puglin_Stick' || node.name === 'Imp_Mace') node.visible = false;
   });
+  const desired = desiredLoadout(this, token, character);
   const data = this._tokenAnimationData.get(token);
   if (data)
     data.combatStanceProfile = Object.hasOwn(token, 'publicCombatStance')
       ? token.publicCombatStance
       : combatStanceForCharacter(
           getTokenCharacterRecord(token, character),
-          this.gameManager.characterServices?.library
+          this.gameManager.characterServices?.library,
+          {
+            weaponLoadout: desired,
+            weaponDrawn: !desired.length || desired.some((row) => row.drawn),
+          }
         );
-  const { style, drawn } = desiredWeapon(this, token, character);
-  if (style !== null && !isWeaponVisual(style))
-    throw new Error('The equipped weapon appearance is invalid');
-  this._weaponVisuals ||= new WeakMap();
+  this._weaponVisuals ??= new WeakMap();
+  this._weaponSlots ??= new WeakMap();
+  const slots = this._weaponSlots.get(token) ?? new Map();
+  this._weaponSlots.set(token, slots);
   const previous = this._weaponVisuals.get(token);
-  if (previous?.mesh === mesh && previous.style === style) {
-    const ready = await previous.pending;
-    if (settle && ready && previous.stowedMount && this._weaponVisuals.get(token) === previous) {
-      if (previous.transition) {
-        const action = previous.transition.action;
-        previous.transition = null;
-        if (action?.isRunning()) this._clearManualAnimationState(token);
-      }
+  const cache = this.gameManager.modelAssetCache;
+  const version = cache?.protectedAccessVersion;
+  for (const [slot, state] of slots) {
+    const row = desired.find((entry) => entry.slot === slot);
+    if (
+      row &&
+      mesh === state.mesh &&
+      state.appearance === row.appearance &&
+      state.style === (WEAPON_APPEARANCES[row.appearance]?.style ?? row.style) &&
+      (!row.appearance || (state.cache === cache && state.accessVersion === version))
+    )
+      continue;
+    if (state === previous) this._restoreWeaponGrip(token);
+    cancelTransfer(this, token, state);
+    slots.delete(slot);
+    releaseCombatProp(state.weapon);
+  }
+  const pending = [];
+  for (const row of desired) {
+    let state = slots.get(row.slot);
+    if (!state) {
+      state = {
+        mesh,
+        slot: row.slot,
+        appearance: row.appearance,
+        style: WEAPON_APPEARANCES[row.appearance]?.style ?? row.style,
+        accessVersion: version,
+        cache: row.appearance ? cache : null,
+        transition: null,
+      };
+      slots.set(row.slot, state);
+    }
+    state.wantedActive = row.active;
+    state.wantedDrawn = row.drawn;
+  }
+  const chosen = [...slots.values()].find((state) => state.wantedActive);
+  const retained = previous && slots.get(previous.slot) === previous;
+  // The rules return to the default on Stow. Keep animating the outgoing prop
+  // until its authored handoff and recovery finish.
+  const stowing =
+    !settle &&
+    retained &&
+    previous !== chosen &&
+    !chosen?.wantedDrawn &&
+    usesBackCarryMotion(previous) &&
+    (previous.drawn || previous.transition?.drawn === false);
+  const active = stowing ? previous : chosen;
+  if (retained && previous !== active) {
+    this._restoreWeaponGrip(token);
+    cancelTransfer(this, token, previous);
+    if (previous.weapon) seatCarriedWeapon(previous, false);
+  }
+  setPresentedWeapon(this, token, active);
+  for (const state of slots.values()) {
+    if (settle && state === active && state.stowedMount) {
       this._restoreWeaponGrip(token);
-      seatCarriedWeapon(previous, weaponDrawnForPresentation(this, token));
+      cancelTransfer(this, token, state);
+      seatCarriedWeapon(state, state.wantedDrawn || !!this._weaponCarryHolds?.get(token.id));
       this._applyWeaponGrip(token);
     }
-    return ready;
-  }
-  this._restoreWeaponGrip(token);
-  if (previous) releaseCombatProp(previous.weapon);
-  const state = { mesh, style, weapon: null, transition: null, pending: Promise.resolve(false) };
-  this._weaponVisuals.set(token, state);
-  if (!style) return false;
-  state.pending = (async () => {
-    if (style === 'bow') {
-      const hand = mesh.getObjectByName('mixamorigLeftHand');
-      const hips = mesh.getObjectByName('mixamorigHips');
-      const shoulder = mesh.getObjectByName('mixamorigLeftArm');
-      if (!hand?.isBone || !hips?.isBone || !shoulder?.isBone)
-        throw new Error('This character cannot hold the bow');
-      const three = await this._getThree();
-      if (this._weaponVisuals.get(token) !== state || token.__threeMesh !== mesh) return false;
-      const grip = await prepareWeaponGrip(this, token, hand, three);
-      if (this._weaponVisuals.get(token) !== state || token.__threeMesh !== mesh) return false;
-      const size = this.gameManager.spatial.tileWorldSize * this._getTokenSizeMultiplier(token);
-      const scale = hand.getWorldScale(new three.Vector3()).y;
-      if (!(scale > 0)) throw new Error('Invalid bow grip scale');
-      const socket = grip?.socket;
-      const bow = makeBow(
-        size,
-        socket && { radius: socket.radius * scale, span: socket.span * scale }
-      );
-      bow.scale.setScalar(1 / scale);
-      bow.position.copy(socket?.position ?? handGripFrame(hand, three).position);
-      bow.userData.weaponVisual = 'bow';
-      hand.add(bow);
-      state.grip = grip;
-      if (grip) state.bowWrist = { source: new three.Quaternion(), applied: false };
-      state.bowHips = hips;
-      state.bowShoulder = shoulder;
-      state.three = three;
-      state.weapon = bow;
-      this._applyWeaponGrip(token);
-      return true;
-    }
-    const definition = WEAPON_VISUALS[style];
-    const [three, template] = await Promise.all([
-      this._getThree(),
-      this._loadWeaponTemplate(definition.path),
-    ]);
-    if (!three) throw new Error('Weapon appearances require Three.js');
-    if (this._weaponVisuals.get(token) !== state || token.__threeMesh !== mesh) return false;
-    const hand = mesh.getObjectByName('mixamorigRightHand');
-    if (!hand?.isBone) throw new Error('This character rig cannot attach an equipped weapon');
-    const gripPose = await prepareWeaponGrip(this, token, hand, three);
-    if (this._weaponVisuals.get(token) !== state || token.__threeMesh !== mesh) return false;
-    mesh.updateMatrixWorld(true);
-    const { socket } = gripPose;
-    const handScale = hand.getWorldScale(new three.Vector3()).y;
-    const bounds = new three.Box3().setFromObject(template);
-    const height = bounds.max.y - bounds.min.y;
-    if (!(handScale > 0) || !(height > 0)) throw new Error('Invalid equipped weapon dimensions');
-    const weapon = new three.Group();
-    weapon.name = 'EquippedWeapon';
-    weapon.userData.__ttTokenDecoration = true;
-    weapon.userData.__ttTokenEquipment = true;
-    weapon.userData.weaponVisual = style;
-    weapon.position.copy(socket.position);
-    weapon.quaternion.setFromRotationMatrix(
-      new three.Matrix4().makeBasis(socket.u, socket.axis, socket.normal)
-    );
-    const tile = this.gameManager.spatial.tileWorldSize;
-    weapon.scale.setScalar(
-      (definition.length * tile * this._getTokenSizeMultiplier(token)) / (height * handScale)
-    );
-    const model = template.clone(true);
-    let grip = definition.grip;
-    if (style === 'greatsword') {
-      const index = hand.getObjectByName('mixamorigRightHandIndex1');
-      if (!index?.isBone) throw new Error('The greatsword grip needs the leading knuckle joint');
-      const knuckleReach = hand
-        .worldToLocal(index.getWorldPosition(new three.Vector3()))
-        .sub(socket.position)
-        .dot(socket.axis);
-      grip = Math.min(grip, definition.handleEnd - knuckleReach / weapon.scale.y);
-    }
-    const section = weaponHandleSection(template, grip, three);
-    state.three = three;
-    if (HEAVY_BLADE_VISUALS.includes(style) || style === 'axe') {
-      weapon.userData.gripRotation = weapon.quaternion.toArray();
-      weapon.userData.bladeSpan = bounds.max.y - section.center.y;
-    }
-    // Fit only the handle; scaling the entire model can erase the blade or axe head.
-    const girth = socket.radius / (section.radius * weapon.scale.y);
-    model.traverse((node) => {
-      if (!node.isMesh) return;
-      node.geometry = node.geometry.clone();
-      node.material = Array.isArray(node.material)
-        ? node.material.map((material) => material.clone())
-        : node.material.clone();
-      for (const material of Array.isArray(node.material) ? node.material : [node.material])
-        if (material.isMeshStandardMaterial)
-          material.metalness = Math.min(material.metalness, 0.35);
-      node.castShadow = true;
-      node.receiveShadow = true;
+    state.pending ??= loadMountedWeapon(this, token, state).catch((error) => {
+      if (slots.get(state.slot) !== state) return false;
+      slots.delete(state.slot);
+      if (this._weaponVisuals.get(token) === state) this._weaponVisuals.delete(token);
+      releaseCombatProp(state.weapon);
+      throw error;
     });
-    fitWeaponHandleGeometry(model, section, girth, definition.handleEnd, three);
-    model.rotation.y = definition.rotationY ?? 0;
-    model.position
-      .copy(section.center)
-      .applyAxisAngle(new three.Vector3(0, 1, 0), model.rotation.y)
-      .negate();
-    weapon.add(model);
-    hand.add(weapon);
-    state.grip = gripPose;
-    state.weapon = weapon;
-    installMounts(state, drawn);
-    this._applyWeaponGrip(token);
-    if (state.stowedMount) notifyCarry(this, token);
-    return true;
-  })();
-  try {
-    return await state.pending;
-  } catch (error) {
-    if (this._weaponVisuals.get(token) === state) {
-      this.releaseTokenWeapon(token);
-      if (stowedWeaponMount(state.style)) notifyCarry(this, token);
-    }
-    throw error;
+    pending.push(state.pending);
   }
+  if (!settle && (previous !== active || stowing)) this.syncTokenWeaponCarry(token);
+  return (await Promise.all(pending)).some(Boolean);
 }
 
 function releaseTokenWeapon(token) {
   this._restoreWeaponGrip(token);
-  const state = this._weaponVisuals?.get(token);
-  if (!state) return;
-  this._weaponVisuals.delete(token);
-  releaseCombatProp(state.weapon);
+  const slots = this._weaponSlots?.get(token);
+  this._weaponVisuals?.delete(token);
+  this._weaponSlots?.delete(token);
+  for (const state of slots?.values() ?? []) {
+    cancelTransfer(this, token, state);
+    releaseCombatProp(state.weapon);
+  }
+  slots?.clear();
 }
 
 export function installWeaponVisualMethods(prototype) {

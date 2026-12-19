@@ -1,7 +1,7 @@
 import TargetingOverlay from '../../scene/targeting/TargetingOverlay.js';
 import { escapeHtml as escape } from '../characters/escapeHtml.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
-import { areaPlacement, boardDistance, facingDirection } from '../../rules/targeting/geometry.js';
+import { areaPlacement, boardDistance } from '../../rules/targeting/geometry.js';
 import { previewTargetingFacing } from '../../coordinators/TargetingBoard.js';
 import {
   attackOrderMarkup,
@@ -9,6 +9,11 @@ import {
   changeAttackTargets,
   individualAttackSelections,
 } from '../characters/attackTargetSelection.js';
+
+const casterAim = ({ profile, origin }) =>
+  profile.anchor === 'caster' && ['line', 'cone', 'cube', 'wall'].includes(profile.shape)
+    ? origin
+    : null;
 
 export default class PlayerTargetingController {
   constructor({ gameManager, getState }) {
@@ -113,7 +118,6 @@ export default class PlayerTargetingController {
         origin: null,
         connectedOrigin: false,
         placed: profile.anchor === 'caster',
-        direction: null,
       };
       if (this.active.attackLimit && profile.modes?.length) {
         const actors = this.targets();
@@ -292,6 +296,7 @@ export default class PlayerTargetingController {
           throw new Error('This action must include its caster');
         if (['area', 'point'].includes(active.profile.kind) && !active.placed)
           throw new Error('Place the targeting destination before asking the host');
+        const aim = casterAim(active);
         const result = {
           choice: active.choice,
           targeting:
@@ -299,9 +304,12 @@ export default class PlayerTargetingController {
               ? { manual: true }
               : ['area', 'point'].includes(active.profile.kind)
                 ? {
-                    ...(active.origin ? { origin: { ...active.origin } } : {}),
+                    ...(aim
+                      ? { aim: { ...aim } }
+                      : active.origin && active.profile.anchor !== 'caster'
+                        ? { origin: { ...active.origin } }
+                        : {}),
                     ...(active.connectedOrigin ? { connectedOrigin: true } : {}),
-                    ...(active.direction ? { direction: { ...active.direction } } : {}),
                   }
                 : { targets: active.targets.map((target) => ({ ...target })) },
         };
@@ -390,13 +398,8 @@ export default class PlayerTargetingController {
     if (!actor) throw new Error('The active targeting observer is no longer available');
     const origin = world.toCampaignPosition(actor.mapId, actor.pose.world);
     this.facingToken = active.token;
-    const aimPoint = active.direction
-      ? {
-          x: origin.x + active.direction.x,
-          y: origin.y,
-          z: origin.z + active.direction.z,
-        }
-      : active.origin;
+    const aim = casterAim(active);
+    const aimPoint = active.profile.anchor === 'caster' ? aim : active.origin;
     previewTargetingFacing(
       gm,
       active.token,
@@ -430,7 +433,9 @@ export default class PlayerTargetingController {
                 z: active.origin.z + active.action.effectDirection.z,
               },
             }
-          : { direction: active.direction || facingDirection(projectedActor.facingAngle) }),
+          : aim
+            ? { aim }
+            : {}),
       };
       this.overlay.area(
         areaPlacement(active.profile, projectedActor, selection, 5),

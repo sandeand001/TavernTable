@@ -692,11 +692,21 @@ export default class CampaignAutosave {
     if (this.sharedConflict) throw this.sharedConflict;
     const generation = this.generation;
     const capturedAt = performance.now();
-    const scene = await captureCampaignScene(this.gameManager, engine, {
+    let scene = await captureCampaignScene(this.gameManager, engine, {
       ...context,
       combat: context.combat || this.combat,
     });
     if (this.sharedConflict) throw this.sharedConflict;
+    const sceneContext = { ruleset: this.library.ruleset, library: engine };
+    const explicitWalking = Object.hasOwn(context, 'walkingMetric');
+    if (
+      explicitWalking ||
+      (this.library.savedScene === null && scene.movementRules === undefined)
+    ) {
+      const world = CampaignWorld.fromScene(scene, sceneContext);
+      world.setWalkingMetric(explicitWalking ? context.walkingMetric : 'physical');
+      scene = world.save();
+    }
     const stagedPlacements = context.combat?.scenePlacements ?? null;
     const presentations =
       this.library.store.storageInfo?.kind === 'host' ||
@@ -712,7 +722,7 @@ export default class CampaignAutosave {
       generation,
       capturedAt,
       scene,
-      value: encodeScene(scene, { ruleset: this.library.ruleset, library: engine }),
+      value: encodeScene(scene, sceneContext),
       ...(stagedPlacements?.size ? { stagedTokenIds: [...stagedPlacements.keys()] } : {}),
       ...(presentations.length ? { presentations } : {}),
     };
@@ -721,6 +731,44 @@ export default class CampaignAutosave {
     if (this.liveTask) await this.liveTask;
     if (this.sharedConflict) throw this.sharedConflict;
     return captured;
+  }
+
+  async changeWalkingMetric(walking) {
+    const gm = this.gameManager;
+    if (!this.ready || this.closed || gm.characterServices?.sessionRole === 'player')
+      throw new Error('Campaign saving must be ready before changing movement rules');
+    if (this.combat.active) throw new Error('End combat before changing movement rules');
+    if (
+      gm.campaignViewBusy ||
+      gm.campaignMapFailure ||
+      gm.terrainEngine.hasPendingStroke ||
+      isCampaignActionInProgress(gm)
+    )
+      throw new Error('Finish the current action or board change before changing movement rules');
+
+    gm.campaignViewBusy = true;
+    try {
+      await this.flush({ waitForScene: false });
+      const upgrading = !gm.campaignWorld;
+      const { captured } = await this.library.saveScene((engine) =>
+        this._capture(engine, { completedActionsOnly: true, walkingMetric: walking })
+      );
+      try {
+        this.error = null;
+        this._saved(captured);
+        if (upgrading) this.combat.restore(captured.scene.combat, gm.placedTokens);
+        gm.token3DAdapter._movementRangeDirty = true;
+      } catch (error) {
+        gm.campaignMapFailure = new Error(
+          'Movement rules were saved, but the board could not update. Reopen this campaign.',
+          { cause: error }
+        );
+        throw gm.campaignMapFailure;
+      }
+    } finally {
+      gm.campaignViewBusy = false;
+      this._publish();
+    }
   }
 
   _saved(captured) {

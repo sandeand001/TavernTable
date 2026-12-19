@@ -385,7 +385,9 @@ export function validateTargetingProfile(value) {
     !integer(
       profile.maxTargets,
       1,
-      profile.allowRepeat || profile.attack ? 100 : TARGETING_LIMITS.targets
+      profile.allowRepeat || profile.attack
+        ? TARGETING_LIMITS.allocations
+        : TARGETING_LIMITS.targets
     ) ||
     !integer(profile.minTargets, 1, profile.maxTargets) ||
     (profile.maxSizeDifference !== null && !integer(profile.maxSizeDifference, 0, 5)) ||

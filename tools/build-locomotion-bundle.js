@@ -18,7 +18,7 @@ const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const padded = (bytes, fill = 0) =>
   Buffer.concat([bytes, Buffer.alloc((4 - (bytes.length % 4)) % 4, fill)]);
 
-function locomotionBundle(bytes) {
+function extractAnimationBundle(bytes, clips, { rigOnly = false } = {}) {
   if (
     bytes.length < 28 ||
     bytes.readUInt32LE(0) !== 0x46546c67 ||
@@ -26,11 +26,11 @@ function locomotionBundle(bytes) {
     bytes.readUInt32LE(8) !== bytes.length ||
     bytes.readUInt32LE(16) !== 0x4e4f534a
   )
-    throw new Error('Locomotion input must be a complete GLB 2.0 file');
+    throw new Error('Animation input must be a complete GLB 2.0 file');
   const jsonLength = bytes.readUInt32LE(12);
   const binaryHeader = 20 + jsonLength;
   if (binaryHeader + 8 > bytes.length || bytes.readUInt32LE(binaryHeader + 4) !== 0x004e4942)
-    throw new Error('Locomotion input needs one embedded binary chunk');
+    throw new Error('Animation input needs one embedded binary chunk');
   const document = JSON.parse(bytes.toString('utf8', 20, binaryHeader).trim());
   const binary = bytes.subarray(binaryHeader + 8);
   if (
@@ -39,8 +39,16 @@ function locomotionBundle(bytes) {
     document.extensionsRequired?.length ||
     document.images?.length
   )
-    throw new Error('Locomotion extraction supports the self-contained native Standard export');
-  const animations = CLIPS.map((name) => {
+    throw new Error('Animation extraction requires a self-contained native export');
+  if (rigOnly) {
+    for (const node of document.nodes) {
+      delete node.mesh;
+      delete node.skin;
+    }
+    delete document.meshes;
+    delete document.materials;
+  }
+  const animations = clips.map((name) => {
     const matches = document.animations.filter((animation) => animation.name === name);
     if (matches.length !== 1) throw new Error(`Expected one authored ${name} animation`);
     return matches[0];
@@ -48,13 +56,13 @@ function locomotionBundle(bytes) {
   const used = new Set();
   const remember = (index) => {
     if (!Number.isInteger(index) || !document.accessors[index])
-      throw new Error('Locomotion input has an invalid accessor reference');
+      throw new Error('Animation input has an invalid accessor reference');
     used.add(index);
   };
   for (const mesh of document.meshes ?? [])
     for (const primitive of mesh.primitives) {
       if (primitive.extensions)
-        throw new Error('Compressed native geometry is unsupported by locomotion extraction');
+        throw new Error('Compressed native geometry is unsupported by animation extraction');
       for (const index of Object.values(primitive.attributes)) remember(index);
       if (primitive.indices !== undefined) remember(primitive.indices);
       for (const target of primitive.targets ?? [])
@@ -94,7 +102,7 @@ function locomotionBundle(bytes) {
       view.byteLength < 0 ||
       start + view.byteLength > binary.length
     )
-      throw new Error('Locomotion input has an invalid embedded buffer view');
+      throw new Error('Animation input has an invalid embedded buffer view');
     const part = padded(binary.subarray(start, start + view.byteLength));
     const result = { ...view, byteOffset: offset };
     parts.push(part);
@@ -142,6 +150,10 @@ function locomotionBundle(bytes) {
   return Buffer.concat([header, json, binaryChunk, ...parts]);
 }
 
+function locomotionBundle(bytes) {
+  return extractAnimationBundle(bytes, CLIPS);
+}
+
 async function main() {
   const [mode, sourceArgument] = process.argv.slice(2);
   if (!['--write', '--check'].includes(mode) || process.argv.length > 4)
@@ -181,4 +193,4 @@ if (require.main === module)
     process.exitCode = 1;
   });
 
-module.exports = { locomotionBundle };
+module.exports = { locomotionBundle, extractAnimationBundle };

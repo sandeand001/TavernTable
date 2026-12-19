@@ -65,6 +65,78 @@ test('sheet rolls keep their character history and breakdown without a global di
   }
 });
 
+test('clearing both history filters is private to the character and survives reopening the sheet', async () => {
+  await sheets.open(token);
+  const { gameManager } = sheets;
+  const services = gameManager.characterServices;
+  const { combat: session } = services;
+  const check = (actor, label) =>
+    session.recordRoll(session.captureRoll(actor), {
+      label,
+      expression: '1d20',
+      rollText: `${label} = 12`,
+    });
+  check(token, 'Earlier check');
+  session.startTurn(token);
+  session.useAction(token, 'dash');
+  const saved = session.history(token);
+  const other = { id: 'other', type: 'knight', characterSheetId: library.create('Other') };
+  gameManager.placedTokens.push(other);
+  check(other, 'Other character check');
+
+  history().querySelector('[data-history-filter="turn"]').click();
+  expect(labels()).toEqual(['Dash']);
+  history().querySelector('[data-history-clear]').click();
+  expect(labels()).toEqual([]);
+  history().querySelector('[data-history-filter="all"]').click();
+  expect(labels()).toEqual([]);
+  expect(session.history(token)).toEqual(saved);
+  expect(session.status(token)).toMatchObject({ actions: 0, canUndo: true });
+
+  await sheets.open(other);
+  expect(labels()).toEqual(['Other character check']);
+  sheets.destroy();
+  sheets = new CharacterSheetWindow({ gameManager, characterServices: services }).attach();
+  await sheets.open(token);
+  expect(labels()).toEqual([]);
+  expect(history().querySelector('[data-history-clear]').disabled).toBe(true);
+
+  check(token, 'New check');
+  expect(labels()).toEqual(['New check']);
+  history().querySelector('[data-history-restore]').click();
+  expect(labels()).toEqual(['New check', 'Dash', 'Earlier check']);
+});
+
+test('a follow-up completed after clearing appears once even when its original use is hidden', async () => {
+  await sheets.open(token);
+  const sword = library.add(token.characterSheetId, 'item:longsword');
+  library.equip(token.characterSheetId, sword, true);
+  const session = sheets.gameManager.characterServices.combat;
+  session.setWeaponDrawn(token, true, sword);
+  const used = session.useAction(token, `attack:${sword}`);
+  const followup = used.followups[0];
+  const scope = session.captureRoll(token);
+
+  history().querySelector('[data-history-clear]').click();
+  expect(labels()).toEqual([]);
+  session.recordRoll(scope, {
+    label: followup.label,
+    expression: followup.expression,
+    rollText: `${followup.label} = 6`,
+    parentSequence: used.sequence,
+    parentPart: 0,
+  });
+  expect(labels()).toEqual([followup.label]);
+  expect(history().textContent).toContain(`${followup.label} = 6`);
+
+  history().querySelector('[data-history-restore]').click();
+  expect(labels()).toEqual(['Longsword']);
+  expect(history().querySelector('[data-history-result="0"]').textContent).toContain(
+    `${followup.label} = 6`
+  );
+  expect(history().querySelector('[data-sheet-action="recent-roll"][data-part="0"]')).toBeNull();
+});
+
 test('completed Multiattack follow-ups replace only their own buttons and retain attack roll mode without extra costs', async () => {
   const dice = await import('../../../src/systems/dice/dice.js');
   let finish;

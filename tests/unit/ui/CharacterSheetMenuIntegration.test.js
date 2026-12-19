@@ -3,6 +3,71 @@ import { applyTokenCommand } from '../../../src/core/game-manager/internals/toke
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import { CompendiumCatalog } from '../../../src/entities/characters/CompendiumCatalog.js';
 import { ErrorHandler } from '../../../src/utils/error/ErrorHandler.js';
+import { connectCharacterServices } from '../../../src/ui/characters/characterServices.js';
+
+test('opening Statuses does not create a sheet; a committed edit updates the ring and a saved character', async () => {
+  const previous = window.gameManager;
+  const token = {
+    id: 'radial-condition',
+    type: 'mannequin',
+    name: 'Condition tester',
+    quickCommand: 'action-wave',
+  };
+  const catalog = new CompendiumCatalog({ version: 1, ruleset: '2014', entries: [], classes: [] });
+  const library = new CharacterLibrary({
+    ruleset: '2014',
+    storage: localStorage,
+    catalog: [],
+    classes: [],
+  });
+  const initialCount = library.list().length;
+  let applied;
+  const gm = {
+    placedTokens: [token],
+    token3DAdapter: {},
+    applyTokenCommand: (target, id, active) =>
+      (applied = applyTokenCommand(gm, target, id, active)),
+  };
+  window.gameManager = gm;
+  const services = connectCharacterServices(gm, { library, catalog });
+  const click = (selector) =>
+    document.querySelector(selector).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  const entry = '.radial-menu path[data-sub-action-id="status-blinded"]';
+  try {
+    window.dispatchEvent(
+      new CustomEvent('taverntable:tokenRadial', { detail: { token, screenX: 400, screenY: 400 } })
+    );
+    click('.radial-menu path[data-action-id="statuses"]');
+    expect(library.list()).toHaveLength(initialCount);
+    expect(token.characterSheetId).toBeUndefined();
+    click(entry);
+    await applied;
+    expect(library.get(token.characterSheetId).conditions).toEqual(['blinded']);
+    expect(document.querySelector(entry).getAttribute('aria-pressed')).toBe('true');
+    expect(token.quickCommand).toBe('action-wave');
+    const report = jest.spyOn(ErrorHandler.prototype, 'handle').mockImplementation(() => {});
+    jest.spyOn(library, 'edit').mockRejectedValueOnce(new Error('Save unavailable'));
+    click(entry);
+    await expect(applied).rejects.toThrow('Save unavailable');
+    expect(document.querySelector(entry).getAttribute('aria-pressed')).toBe('true');
+    expect(report).toHaveBeenCalled();
+    click(entry);
+    await applied;
+    expect(library.get(token.characterSheetId).conditions).toEqual([]);
+    expect(document.querySelector(entry).getAttribute('aria-pressed')).toBe('false');
+  } finally {
+    gm.placedTokens.length = 0;
+    window.dispatchEvent(
+      new CustomEvent('taverntable:tokenRemoved', { detail: { token, gameManager: gm } })
+    );
+    services.combat.dispose();
+    services.falling.dispose();
+    services.defencePrompt.dispose();
+    if (token.characterSheetId) library.delete(token.characterSheetId);
+    jest.restoreAllMocks();
+    window.gameManager = previous;
+  }
+});
 
 test('the real radial event opens and reuses the sheet window without applying a quick command', () => {
   const previousManager = window.gameManager;

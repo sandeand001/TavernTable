@@ -17,10 +17,10 @@ mountain,Mountain,Mountain,Direct,HF_Nat_Rock_Cliff_01; HF_Nat_Rock_Boulder_01; 
 alpine,Alpine,Mountain,Partial,HF_Nat_Tree_Fir_Snow_01; HF_Nat_Rock_Cliff_01,No dedicated snowy mountain surfaces,Pilot
 screeSlope,Scree Slope,Mountain,Partial,HF_Nat_Rock_Cliff_01; HF_Nat_Rock_Boulder_01,No dedicated scree surface; do not scatter pebbles,Pilot
 cedarHighlands,Cedar Highlands,Mountain,Partial,HF_Nat_Tree_Cypress_01; HF_Nat_Tree_Juniper_01; HF_Nat_Rock_Cliff_01,No named cedar tree,Pilot
-swamp,Swamp / Marsh,Wetlands,Partial,HF_Nat_Tree_Willow_01; HF_Nat_Reeds_Marsh_01; HF_Nat_Rock_Boulder_Mossy_01,Wet ground and water transitions need work,Pilot
+swamp,Swamp / Marsh,Wetlands,Partial,HF_Nat_Tree_Willow_01; HF_Nat_Reeds_Marsh_01; HF_Nat_Rock_Boulder_Mossy_01,Wet ground and water transitions need work; willow retained from v1.0 because v2.0 replaces it with chestnut,Pilot
 wetlands,Wetlands (Bog/Fen),Wetlands,Direct,HF_Nat_Reeds_Marsh_01; HF_Nat_Cattail_Pond_01; HF_Nat_LilyPad_Pond_01,Keep channels navigable,Pilot
-floodplain,Floodplain,Wetlands,Partial,HF_Nat_Reeds_Marsh_01; HF_Nat_Tree_Willow_01; HF_Nat_Pond_Small_01,No dedicated floodwater or flood-channel set,Pilot
-bloodMarsh,Blood Marsh,Wetlands,No signature,HF_Nat_Reeds_Marsh_01; HF_Nat_Tree_Willow_01; HF_Tmp_Wisp_Spirit_01,No named blood-red water or distinctive marsh vegetation,Pilot
+floodplain,Floodplain,Wetlands,Partial,HF_Nat_Reeds_Marsh_01; HF_Nat_Tree_Willow_01; HF_Nat_Pond_Small_01,No dedicated floodwater or flood-channel set; willow retained from v1.0 because v2.0 replaces it with chestnut,Pilot
+bloodMarsh,Blood Marsh,Wetlands,No signature,HF_Nat_Reeds_Marsh_01; HF_Nat_Tree_Willow_01; HF_Tmp_Wisp_Spirit_01,No named blood-red water or distinctive marsh vegetation; willow retained from v1.0 because v2.0 replaces it with chestnut,Pilot
 mangrove,Mangrove,Wetlands,No signature,HF_Hbr_Palm_Tree_Leaning_01; HF_Min_Roots_Hanging_01,No named mangrove tree or submerged root system,Temporarily hidden; not integrated
 coast,Coast / Beach,Aquatic,Direct,HF_Hbr_Grass_Dune_01; HF_Hbr_Rock_Beach_Smooth_01; HF_Hbr_Driftwood_Log_01,Do not add harbor infrastructure to every beach,Pilot
 riverLake,River / Lake,Aquatic,Partial,HF_Nat_Reeds_Marsh_01; HF_Nat_LilyPad_Pond_01; HF_Hbr_Rowboat_01,Shorelines and continuous water need compatible terrain,Pilot

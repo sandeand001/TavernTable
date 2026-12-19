@@ -134,6 +134,22 @@ export function sceneActorPlacement(scene, actor) {
 }
 
 export function combatTargetMatchesScene(scene, visual) {
+  if (visual.missiles?.some(({ tokenId }) => !scene.creatures.some(({ id }) => id === tokenId)))
+    return false;
+  if (
+    visual.spellImpact?.cues.some((cue) => {
+      const actor = scene.creatures.find(({ id }) => id === cue.targetId);
+      if (!actor) return true;
+      const target = sceneActorPlacement(scene, actor);
+      return (
+        target.mapId !== cue.mapId ||
+        target.pose.kind !== 'ground' ||
+        Math.abs(cue.facingAngle - target.facingAngle) >= 1e-6 ||
+        ['x', 'y', 'z'].some((axis) => Math.abs(cue.origin[axis] - target.pose.world[axis]) >= 1e-6)
+      );
+    })
+  )
+    return false;
   const targetId = visual.resolution?.targetId;
   if (!targetId) return true;
   const target = scene.creatures.find((actor) => actor.id === targetId);
@@ -167,7 +183,7 @@ export function receiptVisualPresentation(commandId, receipt, scene) {
   const actor = scene.creatures.find(({ id }) => id === tokenId);
   if (!actor) throw new Error('The visual presentation has no committed creature');
   return {
-    commandId,
+    commandId: visual.spellImpact?.castId ?? commandId,
     tokenId,
     kind: 'emote',
     ...visual,
@@ -178,6 +194,7 @@ export function receiptVisualPresentation(commandId, receipt, scene) {
 
 export function receiptPresentations(commandId, receipt, scene) {
   const entries = [...(receipt.attackVisuals ?? [])];
+  if (receipt.spellVisual) entries.push(receipt.spellVisual);
   if (receipt.motion)
     entries.push({
       commandId,
@@ -189,7 +206,14 @@ export function receiptPresentations(commandId, receipt, scene) {
     });
   const visual = receiptVisualPresentation(commandId, receipt, scene);
   if (visual) entries.push(visual);
-  const rolls = receipt.rolls?.length ? receipt.rolls : receipt.roll ? [receipt.roll] : [];
+  const rolls =
+    receipt.kind === 'spell.save'
+      ? []
+      : receipt.rolls?.length
+        ? receipt.rolls
+        : receipt.roll
+          ? [receipt.roll]
+          : [];
   if (rolls.length)
     entries.push({ commandId, tokenId: receipt.tokenId, kind: 'dice', rolls: clone(rolls) });
   return entries;
@@ -467,17 +491,36 @@ function recordSharedPlacement(adapter, token, previous, checkpoint) {
 
 function recordSharedVisual(
   token,
-  { actionId, animationKey, cover, contact, defence, resolution, attackSeriesId, combo }
+  {
+    actionId,
+    animationKey,
+    cover,
+    contact,
+    defence,
+    resolution,
+    attackSeriesId,
+    combo,
+    missiles,
+    spellImpact,
+  }
 ) {
   const autosave = this.gameManager.sceneAutosave;
   const library = autosave?.library;
-  if (!autosave?.ready || library?.store?.wantsSharedPresentations?.(library.campaign.id) !== true)
+  const spell =
+    spellImpact ||
+    (contact ?? defence)?.projectile === 'bolt' ||
+    (actionId === 'combat-cast-touch' && (contact || defence));
+  if (
+    !autosave?.ready ||
+    (library?.store?.wantsSharedPresentations?.(library.campaign.id) !== true &&
+      !(spell && library?.store?.storageInfo?.kind === 'host'))
+  )
     return;
   const placement = this.getStablePlacement(token);
   const from = { mapId: token.mapId ?? 'map-main', ...clone(placement) };
   this._sharedVisualPresentations ??= new Map();
-  this._sharedVisualPresentations.set(attackSeriesId ?? token, {
-    commandId: attackSeriesId ?? globalThis.crypto.randomUUID(),
+  this._sharedVisualPresentations.set(attackSeriesId ?? spellImpact?.castId ?? token, {
+    commandId: attackSeriesId ?? spellImpact?.castId ?? globalThis.crypto.randomUUID(),
     tokenId: token.id,
     kind: 'emote',
     actionId,
@@ -487,6 +530,8 @@ function recordSharedVisual(
     ...(contact ? { contact: clone(contact) } : {}),
     ...(defence ? { defence: clone(defence) } : {}),
     ...(resolution ? { resolution: clone(resolution) } : {}),
+    ...(missiles ? { missiles: clone(missiles) } : {}),
+    ...(spellImpact ? { spellImpact: clone(spellImpact) } : {}),
     placement: cover
       ? {
           ...clone(from),

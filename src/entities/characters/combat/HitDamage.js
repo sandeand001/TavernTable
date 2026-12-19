@@ -4,6 +4,11 @@ import {
   releasedAttacks,
   isConfirmedHit,
 } from './AttackSeries.js';
+import { magicMissileTargets } from './ActionVisuals.js';
+import { TARGETING_LIMITS } from '../../../config/targeting/SpellProfiles.js';
+
+export const MAX_FOLLOWUP_ROLLS = TARGETING_LIMITS.allocations;
+export const MISSILE_DART_EXPRESSION = '1d4+1';
 
 const expression = /^[\d+\-dD\s]{1,160}$/;
 
@@ -20,6 +25,49 @@ export function isManualBonusDamage(value) {
     expression.test(value.expression) &&
     /\d/.test(value.expression)
   );
+}
+
+export function missileDamageRolls(entry, ruleset) {
+  const missiles = ruleset === '2024' ? magicMissileTargets(entry) : null;
+  let dart = 0;
+  return (missiles ?? []).flatMap(({ tokenId, count }) =>
+    Array.from({ length: count }, () => ({
+      label: `${entry.label} dart ${++dart} (Force)`,
+      expression: MISSILE_DART_EXPRESSION,
+      targetTokenId: tokenId,
+    }))
+  );
+}
+
+export function postActionRolls(entry, ruleset) {
+  const outcome = entry?.visual?.resolution?.result;
+  if (
+    entry?.type !== 'use' ||
+    entry.undone ||
+    entry.attackSeries ||
+    entry.visualDeferred ||
+    entry.defenceFor ||
+    entry.defenceCancelled ||
+    outcome === 'miss' ||
+    outcome === 'pending' ||
+    (entry.kind !== 'spell' && outcome !== 'hit')
+  )
+    return [];
+  const darts = missileDamageRolls(entry, ruleset);
+  return entry.followups.flatMap(({ label, expression, attack, check }, part) => {
+    if (attack || check) return [];
+    const dart = darts[part];
+    return [
+      {
+        part,
+        label,
+        expression,
+        ...(dart?.label === label && dart.expression === expression
+          ? { targetTokenId: dart.targetTokenId }
+          : {}),
+      },
+    ];
+  });
 }
 
 function doubleDice(notation) {

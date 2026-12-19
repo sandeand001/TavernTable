@@ -165,16 +165,17 @@ export default class TacticalOverview {
       canvas.offsetTop,
       camera.matrixWorld.elements,
       camera.projectionMatrix.elements,
-      tokens.map(({ token, mesh }) => [
+      tokens.map(({ token, mesh, anchor }) => [
         token.id,
+        mesh.id,
         token.mapId,
         token.world?.x,
         token.world?.y,
         token.world?.z,
         getTokenDisplayName(token),
-        mesh.position.x,
-        mesh.position.y,
-        mesh.position.z,
+        anchor.x,
+        anchor.y,
+        anchor.z,
       ]),
     ]);
     if (key === this._updateKey) return;
@@ -193,12 +194,12 @@ export default class TacticalOverview {
       bottom: rect.top + rect.height,
     };
     const points = [];
-    for (const { token, mesh } of tokens) {
+    for (const { token, mesh, anchor } of tokens) {
       if (!this.contains(token)) {
         mesh.visible = false;
         continue;
       }
-      this.projected.copy(mesh.position).project(camera);
+      this.projected.copy(anchor).project(camera);
       if (
         Math.abs(this.projected.x) > 1 ||
         Math.abs(this.projected.y) > 1 ||
@@ -212,7 +213,7 @@ export default class TacticalOverview {
         id: token.id,
         token,
         mesh,
-        anchor: mesh.position.clone(),
+        anchor,
         depth: this.projected.z,
         x: rect.left + ((this.projected.x + 1) * rect.width) / 2,
         y: rect.top + ((1 - this.projected.y) * rect.height) / 2,

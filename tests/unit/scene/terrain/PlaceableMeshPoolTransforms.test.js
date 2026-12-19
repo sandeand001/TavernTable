@@ -190,6 +190,31 @@ function preparationFixture() {
   return { gameManager, liveScene, marker, model, plan };
 }
 
+async function hearthfoldModelCache() {
+  const cache = new ModelAssetCache();
+  const keys = await loadProtectedAssetKeys(
+    path.resolve('.'),
+    process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+  );
+  const key = keys.get('hearthfold-v1');
+  if (!key) throw new Error('The Hearthfold pilot test key is unavailable');
+  cache.setThree(three);
+  cache.setProtectedAssetKeyProvider(async () => key);
+  cache.loadProtectedGltf = async (id, descriptor) => {
+    const encrypted = Uint8Array.from(fs.readFileSync(path.resolve(descriptor.path)));
+    const plaintext = await decryptProtectedAsset({
+      encrypted,
+      key,
+      keyId: descriptor.protectedKeyId,
+      assetId: descriptor.protectedAssetId ?? id,
+      crypto: webcrypto,
+    });
+    const bytes = Uint8Array.from(new Uint8Array(plaintext));
+    return new GLTFLoader().parseAsync(bytes.buffer, '');
+  };
+  return cache;
+}
+
 describe('Instanced model transforms', () => {
   const protectedTest = process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE ? test : test.skip;
 
@@ -224,40 +249,46 @@ describe('Instanced model transforms', () => {
     }
   });
 
-  test('native building floors retain measured scenery visibility without logical passages', async () => {
-    const { gameManager, model } = preparationFixture();
-    gameManager.is3DModeActive = () => true;
-    gameManager.getTerrainHeight = () => 0;
-    gameManager.campaignMapId = 'native-floor';
-    gameManager.campaignWorld = {
-      getLogicalPassages: () => [],
-      getMap: () => ({ building: { ownerMapId: 'outside', structureId: 'workshop', floor: 0 } }),
-    };
-    const pool = new PlaceableMeshPool({ gameManager });
-    try {
-      await pool.addPlaceable(
-        {
-          type: 'structure',
-          modelKey: 'hearthfold-cottage-table',
-          renderProfile: 'model',
-          gridX: 2,
-          gridY: 2,
-          persistedScale: { x: 1, y: 1, z: 1 },
-        },
-        { strict: true }
-      );
-      expect(pool.snapshotVisibilityModels()).toEqual([
-        expect.objectContaining({
-          modelKey: 'hearthfold-cottage-table',
-          bounds: expect.any(Object),
-        }),
-      ]);
-    } finally {
-      pool.dispose();
-      model.geometry.dispose();
-      model.material.dispose();
+  test.each([
+    ['building', { building: { ownerMapId: 'outside', structureId: 'workshop', floor: 0 } }],
+    ['castle', { castleRoom: true }],
+  ])(
+    'native %s floors retain measured scenery visibility without logical passages',
+    async (_, map) => {
+      const { gameManager, model } = preparationFixture();
+      gameManager.is3DModeActive = () => true;
+      gameManager.getTerrainHeight = () => 0;
+      gameManager.campaignMapId = 'native-floor';
+      gameManager.campaignWorld = {
+        getLogicalPassages: () => [],
+        getMap: () => map,
+      };
+      const pool = new PlaceableMeshPool({ gameManager });
+      try {
+        await pool.addPlaceable(
+          {
+            type: 'structure',
+            modelKey: 'hearthfold-cottage-table',
+            renderProfile: 'model',
+            gridX: 2,
+            gridY: 2,
+            persistedScale: { x: 1, y: 1, z: 1 },
+          },
+          { strict: true }
+        );
+        expect(pool.snapshotVisibilityModels()).toEqual([
+          expect.objectContaining({
+            modelKey: 'hearthfold-cottage-table',
+            bounds: expect.any(Object),
+          }),
+        ]);
+      } finally {
+        pool.dispose();
+        model.geometry.dispose();
+        model.material.dispose();
+      }
     }
-  });
+  );
 
   test('fitted village panes put the actual glazing in the opening and do not cast an opaque window shadow', async () => {
     const geometry = new BoxGeometry(0.8, 1, 0.008).translate(0, 0.735, -0.157);
@@ -491,6 +522,54 @@ describe('Instanced model transforms', () => {
   });
 
   protectedTest(
+    'older Spire saves dress only the gallery flight and keep exact stair visibility bounds',
+    async () => {
+      const { gameManager, liveScene } = preparationFixture();
+      gameManager.is3DModeActive = () => true;
+      gameManager.getTerrainHeight = () => 0;
+      const pool = new PlaceableMeshPool({ gameManager, captureVisibility: true });
+      const restoreFiles = installHumanoidAssetFiles();
+      // Both rooms used the very same model before the gallery was dressed.
+      const modelKey = 'hearthfold-castles-dun-stairs-straight-01-491ff3fe';
+      const saved = {
+        modelKey,
+        placeableId: modelKey,
+        type: 'path',
+        renderProfile: 'model',
+        biomeKey: 'castle',
+        gridX: 8,
+        gridY: 6,
+        heightOffset: -2 / 15,
+        angleRadians: Math.PI,
+        persistedScale: { x: 4 / 3, y: 4 / 3, z: 4 / 3 },
+      };
+      const visit = async (room) => {
+        gameManager.campaignMapId = `map-main:spire:${room}`;
+        await pool.restorePlacements([saved]);
+        expect(await pool.snapshotPlacements()).toEqual([saved]);
+        const flights = liveScene.children.filter((m) => m.isInstancedMesh && m.visible && m.count);
+        expect(flights).toHaveLength(1);
+        const uv = flights[0].geometry.getAttribute('uv');
+        const tones = new Set();
+        for (let i = 0; i < uv.count; i++) tones.add(Math.floor(uv.getX(i) * 16));
+        const models = pool.snapshotVisibilityModels();
+        expect(models.map((model) => model.modelKey)).toEqual([modelKey]);
+        return { tones: tones.size, models };
+      };
+      try {
+        gameManager.modelAssetCache = await hearthfoldModelCache();
+        const kitchen = await visit('cook');
+        expect(kitchen.tones).toBeGreaterThan(1);
+        expect(await visit('receive')).toEqual({ tones: 1, models: kitchen.models });
+        expect(await visit('cook')).toEqual(kitchen);
+      } finally {
+        pool.dispose();
+        restoreFiles();
+      }
+    }
+  );
+
+  protectedTest(
     'the chapel window opposite the entrance leaves no gaps in its wall opening',
     async () => {
       const restoreFiles = installHumanoidAssetFiles();
@@ -498,27 +577,7 @@ describe('Instanced model transforms', () => {
       let walls;
       const wallMaterial = new MeshStandardMaterial({ side: three.DoubleSide });
       try {
-        const cache = new ModelAssetCache();
-        const keys = await loadProtectedAssetKeys(
-          path.resolve('.'),
-          process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
-        );
-        const key = keys.get('hearthfold-v1');
-        if (!key) throw new Error('The Hearthfold pilot test key is unavailable');
-        cache.setThree(three);
-        cache.setProtectedAssetKeyProvider(async () => key);
-        cache.loadProtectedGltf = async (id, descriptor) => {
-          const encrypted = Uint8Array.from(fs.readFileSync(path.resolve(descriptor.path)));
-          const plaintext = await decryptProtectedAsset({
-            encrypted,
-            key,
-            keyId: descriptor.protectedKeyId,
-            assetId: descriptor.protectedAssetId ?? id,
-            crypto: webcrypto,
-          });
-          const bytes = Uint8Array.from(new Uint8Array(plaintext));
-          return new GLTFLoader().parseAsync(bytes.buffer, '');
-        };
+        const cache = await hearthfoldModelCache();
         const modelKey = 'hearthfold-chapel-interior-window';
         const model = await cache.getModel(modelKey);
         if (!model) throw new Error('The chapel interior window model is unavailable');
@@ -797,27 +856,7 @@ describe('Instanced model transforms', () => {
     async (biomeKey) => {
       const restoreFiles = installHumanoidAssetFiles();
       try {
-        const cache = new ModelAssetCache();
-        const keys = await loadProtectedAssetKeys(
-          path.resolve('.'),
-          process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
-        );
-        const key = keys.get('hearthfold-v1');
-        if (!key) throw new Error('The Hearthfold pilot test key is unavailable');
-        cache.setThree(three);
-        cache.setProtectedAssetKeyProvider(async () => key);
-        cache.loadProtectedGltf = async (id, descriptor) => {
-          const encrypted = Uint8Array.from(fs.readFileSync(path.resolve(descriptor.path)));
-          const plaintext = await decryptProtectedAsset({
-            encrypted,
-            key,
-            keyId: descriptor.protectedKeyId,
-            assetId: descriptor.protectedAssetId ?? id,
-            crypto: webcrypto,
-          });
-          const bytes = Uint8Array.from(new Uint8Array(plaintext));
-          return new GLTFLoader().parseAsync(bytes.buffer, '');
-        };
+        const cache = await hearthfoldModelCache();
         const size = biomeKey === 'cavern' ? 25 : 15;
         const engine = new TerrainEngine(size, size);
         const plan = engine.planBiomeGeneration(biomeKey, {
@@ -1028,27 +1067,7 @@ describe('Instanced model transforms', () => {
     async () => {
       const restoreFiles = installHumanoidAssetFiles();
       try {
-        const cache = new ModelAssetCache();
-        const keys = await loadProtectedAssetKeys(
-          path.resolve('.'),
-          process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
-        );
-        const key = keys.get('hearthfold-v1');
-        if (!key) throw new Error('The Hearthfold pilot test key is unavailable');
-        cache.setThree(three);
-        cache.setProtectedAssetKeyProvider(async () => key);
-        cache.loadProtectedGltf = async (id, descriptor) => {
-          const encrypted = Uint8Array.from(fs.readFileSync(path.resolve(descriptor.path)));
-          const plaintext = await decryptProtectedAsset({
-            encrypted,
-            key,
-            keyId: descriptor.protectedKeyId,
-            assetId: descriptor.protectedAssetId ?? id,
-            crypto: webcrypto,
-          });
-          const bytes = Uint8Array.from(new Uint8Array(plaintext));
-          return new GLTFLoader().parseAsync(bytes.buffer, '');
-        };
+        const cache = await hearthfoldModelCache();
         const gameManager = {
           modelAssetCache: cache,
           spatial: {

@@ -403,7 +403,7 @@ test('a failed NPC import restores both the previous character and its companion
   }
 });
 
-test('the chosen sprite weapon follows equipped inventory and survives reopening', () => {
+test('the chosen draw weapon follows its slot replacement and survives reopening', () => {
   const options = {
     ruleset: '2014',
     catalog: snapshot.entries,
@@ -413,16 +413,42 @@ test('the chosen sprite weapon follows equipped inventory and survives reopening
   const library = new CharacterLibrary(options);
   const id = library.create('Weapon selection');
   const sword = library.add(id, 'item:longsword', { equip: true });
+  library.edit(id, { visualWeaponId: sword });
   const axe = library.add(id, 'item:battleaxe', { equip: true });
   const shield = library.add(id, 'item:shield', { equip: true });
-  library.edit(id, { visualWeaponId: axe });
   expect(new CharacterLibrary(options).get(id).visualWeaponId).toBe(axe);
+  expect(library.get(id).equipment.find((item) => item.id === sword).equipped).toBe(false);
   expect(() => library.edit(id, { visualWeaponId: shield })).toThrow(/equipped weapon/i);
   library.equip(id, axe, false);
   expect(library.get(id).visualWeaponId).toBe('');
+  library.equip(id, sword, true);
   library.edit(id, { visualWeaponId: sword });
   library.remove(id, sword);
   expect(library.get(id).visualWeaponId).toBe('');
+});
+
+test('importing overlapping legacy weapons keeps the selected occupant and never deletes gear', () => {
+  const library = new CharacterLibrary({
+    ruleset: '2014',
+    catalog: snapshot.entries,
+    classes: snapshot.classes,
+    storage: localStorage,
+  });
+  const id = library.create('Old loadout');
+  const sword = library.add(id, 'item:longsword');
+  const axe = library.add(id, 'item:battleaxe');
+  const dagger = library.add(id, 'item:dagger');
+  const backup = JSON.parse(library.export(id));
+  for (const item of backup.character.equipment) item.equipped = true;
+  for (const chosen of [axe, '']) {
+    backup.character.visualWeaponId = chosen;
+    const restored = library.get(library.import(JSON.stringify(backup)));
+    expect(restored.equipment).toHaveLength(3);
+    expect(restored.equipment.filter((item) => item.equipped).map((item) => item.id)).toEqual([
+      chosen || sword,
+      dagger,
+    ]);
+  }
 });
 
 test('health adjustments absorb temporary HP, cap healing and never persist negative HP', () => {

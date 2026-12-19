@@ -66,6 +66,53 @@ test('damage expressions roll every die and apply the constant modifier only onc
   expect(result).toMatchObject({ values: [4, 4], total: 11 });
 });
 
+test('all eight Fireball dice are requested in one physical throw', async () => {
+  const faces = [3, 5, 6, 1, 2, 4, 5, 2];
+  const physicalRoll = jest.fn(async ({ diceCount }) => ({
+    success: true,
+    value: faces[0],
+    values: faces.slice(0, diceCount),
+  }));
+  const result = await rollDiceExpression(
+    { expression: '8d6', label: 'Fireball damage' },
+    { physical: true, physicalRoll }
+  );
+  expect(physicalRoll).toHaveBeenCalledTimes(1);
+  expect(physicalRoll).toHaveBeenCalledWith(expect.objectContaining({ sides: 6, diceCount: 8 }));
+  expect(result).toMatchObject({ physical: true, values: faces, total: 28 });
+});
+
+test('mixed physical damage still throws together in expression order', async () => {
+  const faces = [4, 5, 2];
+  const physicalRoll = jest.fn(async () => ({ success: true, value: 1, values: faces }));
+  const result = await rollDiceExpression(
+    { expression: 'd8+2d6+3', label: 'Mixed damage' },
+    { physical: true, physicalRoll }
+  );
+  expect(physicalRoll).toHaveBeenCalledTimes(1);
+  expect(physicalRoll).toHaveBeenCalledWith(expect.objectContaining({ dice: [8, 6, 6] }));
+  expect(result).toMatchObject({ physical: true, values: faces, total: 14 });
+  expect(result.summary.breakdown).toContain('1d8 [4] + 2d6 [5, 2]');
+});
+
+test('a popout damage result leaves the general dice display unchanged', async () => {
+  const resultElement = document.createElement('output');
+  resultElement.textContent = 'Previous roll';
+  setDiceDomPorts({ getDiceResultEl: () => resultElement });
+  const physicalRoll = jest.fn(async () => {
+    expect(resultElement.textContent).toBe('Previous roll');
+    return { success: true, values: Array(8).fill(3) };
+  });
+  await expect(
+    rollDiceExpression(
+      { expression: '8d6', label: 'Fireball damage' },
+      { physical: true, physicalRoll, showResult: false }
+    )
+  ).resolves.toMatchObject({ total: 24, physical: true });
+  expect(physicalRoll).toHaveBeenCalledTimes(1);
+  expect(resultElement.textContent).toBe('Previous roll');
+});
+
 test('a failed physical roll clears both the in-progress message and the roll lock', async () => {
   const resultElement = document.createElement('output');
   setDiceDomPorts({ getDiceResultEl: () => resultElement });

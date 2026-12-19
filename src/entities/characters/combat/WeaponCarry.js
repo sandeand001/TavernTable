@@ -1,6 +1,8 @@
 import {
   equippedWeaponItem,
   stowedWeaponMount,
+  WEAPON_APPEARANCES,
+  weaponAppearanceForEntry,
   weaponVisualForEntry,
 } from '../../../config/WeaponVisualCatalog.js';
 
@@ -17,7 +19,7 @@ function trackedItem(character, catalog, itemId) {
 }
 
 export function shownWeapon(character, catalog, drawnItemId = null) {
-  const item = equippedWeaponItem(character, catalog);
+  const item = equippedWeaponItem(character, catalog, { itemId: drawnItemId, drawableOnly: true });
   const entry = item && catalog.get(item.entryId);
   return item
     ? {
@@ -29,14 +31,34 @@ export function shownWeapon(character, catalog, drawnItemId = null) {
     : null;
 }
 
+export function weaponLoadout(character, catalog, { drawnItemId = null, ready = false } = {}) {
+  const selected = equippedWeaponItem(character, catalog, {
+    itemId: drawnItemId,
+    drawableOnly: true,
+  });
+  if (!selected) return [];
+  return character.equipment.flatMap((item) => {
+    if (!item.equipped) return [];
+    const appearance = weaponAppearanceForEntry(catalog.get(item.entryId));
+    if (!appearance) return [];
+    const active = item.id === selected.id;
+    return [
+      {
+        slot: WEAPON_APPEARANCES[appearance].slot,
+        appearance,
+        active,
+        drawn: active && (ready || item.id === drawnItemId),
+      },
+    ];
+  });
+}
+
 export function weaponAttackBlockReason(character, catalog, attackItemId, drawnItemId) {
   if (!attackItemId || attackItemId === drawnItemId) return null;
   const item = trackedItem(character, catalog, attackItemId);
   if (!item) return null;
   if (drawnItemId) return `Stow the drawn weapon and draw ${item.name} before attacking.`;
-  return equippedWeaponItem(character, catalog)?.id === item.itemId
-    ? `Draw ${item.name} before attacking.`
-    : `Choose ${item.name} under Weapon shown on sprite, then draw it.`;
+  return `Draw ${item.name} before attacking.`;
 }
 
 export function weaponUsesCarry(character, catalog, itemId) {
@@ -45,9 +67,7 @@ export function weaponUsesCarry(character, catalog, itemId) {
 
 export function drawnWeapon(session, token, character) {
   const row = session.drawnWeapons.get(token.id);
-  return row &&
-    row.characterId === character?.id &&
-    equippedWeaponItem(character, session.library.catalog)?.id === row.itemId
+  return row && row.characterId === character?.id
     ? trackedItem(character, session.library.catalog, row.itemId)
     : null;
 }
@@ -65,14 +85,25 @@ function canHandleWeapons(session, token, character) {
   );
 }
 
-export function weaponCarryAvailability(session, token, draw, character, queued) {
+export function weaponCarryAvailability(session, token, draw, character, queued, itemId) {
   const drawn = drawnWeapon(session, token, character);
-  const weapon = drawn ?? shownWeapon(character, session.library.catalog);
-  if (!weapon || !stowedWeaponMount(weapon.style))
-    return unavailable('no-carried-weapon', 'Choose an equipped weapon with a carry mount.');
+  const weapon =
+    draw && itemId !== undefined
+      ? trackedItem(character, session.library.catalog, itemId)
+      : (drawn ?? shownWeapon(character, session.library.catalog));
+  if (!weapon)
+    return unavailable(
+      'no-carried-weapon',
+      'Choose a currently equipped weapon with a carry mount on this creature.'
+    );
   if (session.active && session.activeToken !== token)
     return unavailable('not-your-turn', "Wait for this creature's turn.");
-  if (session.hasPendingDefence() || queued || session.isActorBusy(token))
+  if (
+    session.library.isSaving ||
+    session.hasPendingDefence() ||
+    queued ||
+    session.isActorBusy(token)
+  )
     return unavailable(
       'weapon-carry-busy',
       'Finish the current action, movement, or attack sequence.'
@@ -81,7 +112,12 @@ export function weaponCarryAvailability(session, token, draw, character, queued)
     return unavailable('weapon-carry-pose', 'Stand safely on the ground before handling a weapon.');
   if (draw === !!drawn)
     return draw
-      ? unavailable('already-drawn', 'This weapon is already drawn.')
+      ? unavailable(
+          'already-drawn',
+          weapon.itemId === drawn.itemId
+            ? 'This weapon is already drawn.'
+            : `${drawn.name} is already drawn. Stow it before drawing ${weapon.name}.`
+        )
       : unavailable('already-stowed', 'This weapon is already stowed.');
   return { allowed: true, code: 'allowed', reason: null };
 }
@@ -128,8 +164,7 @@ export function pruneWeaponCarry(combat, tokens, library) {
   combat.weaponCarry.drawn = combat.weaponCarry.drawn.filter((row) => {
     const token = byId.get(row.tokenId);
     if (!token || linkedId(token) !== row.characterId) return false;
-    const weapon = shownWeapon(library.get(row.characterId), library.catalog, row.itemId);
-    return weapon?.drawn === true && !!stowedWeaponMount(weapon.style);
+    return !!trackedItem(library.get(row.characterId), library.catalog, row.itemId);
   });
   if (!combat.weaponCarry.drawn.length && !combat.weaponCarry.combatants.length)
     delete combat.weaponCarry;
@@ -179,11 +214,17 @@ export function projectedWeapon(combat, token, character, catalog) {
     catalog,
     row?.characterId === character?.id ? row?.itemId : null
   );
-  if (!weapon?.style) return {};
   const legacyReady =
     !combat.weaponCarry && combat.active && (!combat.tracker || combat.tracker.phase === 'turns');
+  const loadout = weaponLoadout(character, catalog, {
+    drawnItemId: row?.characterId === character?.id ? row?.itemId : null,
+    ready: legacyReady,
+  });
+  if (!weapon?.style && !loadout.length) return {};
   return {
-    weaponVisual: weapon.style,
-    ...(stowedWeaponMount(weapon.style) ? { weaponDrawn: weapon.drawn || legacyReady } : {}),
+    weaponLoadout: loadout,
+    ...(weapon?.style
+      ? { weaponVisual: weapon.style, weaponDrawn: weapon.drawn || legacyReady }
+      : {}),
   };
 }

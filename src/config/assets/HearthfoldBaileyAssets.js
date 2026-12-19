@@ -137,7 +137,7 @@ export const BAILEY_LANCET_WALLS = Object.fromEntries(
 );
 
 const direction = (x, z) => ({ dx: x / Math.hypot(x, z), dz: z / Math.hypot(x, z) });
-function turret(ward, points, i) {
+function turret(ward, points, i, fitBay) {
   const [x, z] = points[i];
   const side = i === 1 ? -1 : i === 2 ? 1 : 0;
   const name = side < 0 ? 'west' : 'east';
@@ -164,7 +164,7 @@ function turret(ward, points, i) {
     midYaw: side < 0 ? Math.PI : 0,
     midModel: side
       ? ALDER_TURRET_MODELS.gateTower
-      : fit(
+      : fitBay(
           mid,
           `${id}-walks`,
           walks.map((d) => radialCut(d, 4))
@@ -175,7 +175,7 @@ function turret(ward, points, i) {
 
 // ── Curtain masonry ────────────────────────────────────────────
 
-function curtain(a, b) {
+function curtain(a, b, fitBay) {
   const id = `${a.id}-to-${b.id}`;
   const length = Math.hypot(b.x - a.x, b.z - a.z);
   const { dx, dz } = direction(b.x - a.x, b.z - a.z);
@@ -218,20 +218,27 @@ function curtain(a, b) {
       z: a.z + (at + 2) * dz,
       at,
       width,
-      body: fit(body, `${suffix}-base`, flank),
-      top: fit(top, `${suffix}-cap`, cuts),
+      body: fitBay(body, `${suffix}-base`, flank),
+      top: fitBay(top, `${suffix}-cap`, cuts),
     });
   }
   return { id, x: a.x, z: a.z, dx, dz, yaw, inset, end, bays };
 }
 
-for (const ward of BAILEY_WARDS) {
+export function castleWard(ward, fitBay) {
   const [first, ...rest] = ward.corners;
   const points = [first, [-4.9, first[1]], [4.9, first[1]], ...rest];
-  const sites = points.map((_, i) => turret(ward, points, i));
-  BAILEY_TURRETS.push(...sites);
+  const sites = points.map((_, i) => turret(ward, points, i, fitBay));
+  const runs = [];
   for (const [i, site] of sites.entries())
-    if (i !== 1) BAILEY_CURTAINS.push(curtain(site, sites[(i + 1) % sites.length]));
+    if (i !== 1) runs.push(curtain(site, sites[(i + 1) % sites.length], fitBay));
+  return { sites, runs };
+}
+
+for (const ward of BAILEY_WARDS) {
+  const { sites, runs } = castleWard(ward, fit);
+  BAILEY_TURRETS.push(...sites);
+  BAILEY_CURTAINS.push(...runs);
 }
 
 // ── Working ranges: one schedule for both sides of every opening ──

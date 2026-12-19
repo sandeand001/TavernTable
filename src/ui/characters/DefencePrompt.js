@@ -2,17 +2,27 @@ import { showConfirmation } from '../components/ConfirmationDialog.js';
 import { escapeHtml as escape } from './escapeHtml.js';
 
 export default class DefencePrompt {
-  constructor({ getRequest, respond, onError, isReady = () => true }) {
+  constructor({
+    getRequest,
+    respond,
+    onError,
+    isReady = () => true,
+    getWaiting = () => '',
+    retry,
+  }) {
     this.getRequest = getRequest;
     this.respond = respond;
     this.onError = onError;
     this.isReady = isReady;
+    this.getWaiting = getWaiting;
+    this.retry = retry;
     this.notice = document.createElement('button');
     this.notice.type = 'button';
     this.notice.className = 'reaction-pending-notice';
     this.notice.hidden = true;
     this.notice.setAttribute('aria-live', 'assertive');
     this.notice.addEventListener('click', () => {
+      if (!this.request) this.retry?.();
       this.snoozed = false;
       this.refresh();
     });
@@ -36,16 +46,21 @@ export default class DefencePrompt {
       return;
     }
     this.request = request;
-    this.notice.hidden = !request;
+    const waiting = !request ? this.getWaiting() : '';
+    this.notice.hidden = !request && !waiting;
     this.notice.disabled = this.submitting === true;
     if (!request) {
+      this.notice.textContent = waiting;
       this.signature = null;
       this.snoozed = false;
       this.dialog?.finish(null);
       this.dialog = null;
       return;
     }
-    this.notice.textContent = `Reaction pending: ${request.name}`;
+    this.notice.textContent =
+      request.kind === 'spell-save'
+        ? `Saving throw pending: ${request.name}`
+        : `Reaction pending: ${request.name}`;
     const signature = JSON.stringify(request);
     if (signature !== this.signature) {
       this.dialog?.finish(null);
@@ -57,11 +72,43 @@ export default class DefencePrompt {
   }
 
   _open(request) {
+    if (request.kind === 'spell-save') {
+      const dialog = showConfirmation(
+        `<section class="confirmation-panel">
+          <h2 id="defence-prompt-title">Saving throw: ${escape(request.name)}</h2>
+          <p id="defence-prompt-description">Roll a ${escape(request.ability)} save against DC ${request.dc}.
+          ${request.damageImmune ? 'Damage is immune, but the save still matters for the spell’s other effects. ' : ''}
+          This does not spend a Reaction. The cast waits for all required saves.</p>
+          <label>Roll mode <select aria-label="Saving throw roll mode">
+            <option value="normal">Normal</option><option value="advantage">Advantage</option>
+            <option value="disadvantage">Disadvantage</option>
+          </select></label>
+          <div class="confirmation-actions">
+            <button type="button" data-roll-spell-save>Roll saving throw</button>
+            <button type="button" data-cancel>Later</button>
+          </div><output role="alert"></output>
+        </section>`,
+        null,
+        {
+          attribute: 'data-defence-prompt',
+          titleId: 'defence-prompt-title',
+          descriptionId: 'defence-prompt-description',
+        }
+      );
+      this.dialog = dialog;
+      dialog.root.setAttribute('role', 'alertdialog');
+      dialog.root.querySelector('[data-roll-spell-save]').onclick = () =>
+        dialog.finish({
+          choice: { mode: dialog.root.querySelector('select').value },
+        });
+      void dialog.pending.then((selected) => this._selected(dialog, request, selected));
+      return;
+    }
     const shield = request.options.find((option) => option.decision === 'shield');
     const dialog = showConfirmation(
       `<section class="confirmation-panel">
         <h2 id="defence-prompt-title">${shield ? 'Reaction available' : 'Defensive decision'}: ${escape(request.name)}</h2>
-        <p id="defence-prompt-description">A melee attack is waiting for your defensive decision.
+        <p id="defence-prompt-description">An attack is waiting for your defensive decision.
         No reaction is taken automatically. The DM and assigned owner may both see this prompt.</p>
         ${
           shield?.slots.length
@@ -116,7 +163,8 @@ export default class DefencePrompt {
       this.refresh();
       return;
     }
-    if (this.getRequest()?.sequence !== request.sequence) {
+    const current = this.getRequest();
+    if (current?.sequence !== request.sequence || current.tokenId !== request.tokenId) {
       this.refresh();
       return;
     }
@@ -124,7 +172,12 @@ export default class DefencePrompt {
     this.notice.disabled = true;
     try {
       const result = await this.respond(request, selected.option, selected.choice);
-      if (result?.warning) this.onError(new Error(`Defence saved.${result.warning}`));
+      if (result?.warning)
+        this.onError(
+          new Error(
+            `${request.kind === 'spell-save' ? 'Saving throw' : 'Defence'} saved.${result.warning}`
+          )
+        );
     } catch (error) {
       this.onError(error);
       if (!this.disposed) {

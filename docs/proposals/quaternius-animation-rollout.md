@@ -31,6 +31,9 @@ the corresponding physical route and rules exist.
 
 ## What is available
 
+The usage counts in this table are the first unarmed-milestone snapshot,
+before the later combat, locomotion and [expressive subsets](#named-expressive-subsets).
+
 | Library | Named entries | Motion clips | Source motions used by runtime | Not yet used | Newly available beyond Standard |
 | ------- | ------------: | -----------: | -----------------: | -----------------: | ------------------------------: |
 | UAL1 Source | 120 | 119 | 14 | 105 | 77 |
@@ -38,8 +41,8 @@ the corresponding physical route and rules exist.
 | **Total** | **254** | **252** | **24** | **228** | **168** |
 
 The other two entries are `A_TPose` references, one per library. Root-motion,
-in-place, FBX and Blender variants do not multiply these counts. There are also
-65 previously cataloged Standard motion clips that have not been integrated.
+in-place, FBX and Blender variants do not multiply these counts. There were also
+65 previously cataloged Standard motion clips that had not been integrated at that milestone.
 The separate female mannequin is an unanimated reference/retargeting target,
 not another collection of animations.
 
@@ -506,9 +509,64 @@ Add useful idle/emote choices first: talking, looking around, tired, celebration
 crying, folded arms, nodding, yes/no and surprise. Reuse existing action IDs when
 replacing a preview, with favorites/quick actions in the radial menu and the full
 catalog in a secondary browser. Do not add a competing command registry.
-Idle variants named for a prop require that prop or remain preview-only.
+Except for the explicitly mimed selections below, idle variants named for a
+prop require that prop or remain preview-only.
 New visual actions must stop/cancel cleanly and must not spend resources, modify
 conditions, move the canonical actor or interrupt protected traversal states.
+
+#### Named expressive subsets
+
+The expressive picker keeps Wave, Rumba Dance, Fancy Pose, Dynamic Pose and
+Defeated first, followed by 21 named motions from the in-place CC0 Source GLBs.
+`RADIAL_EMOTES` references the actual `MANUAL_ACTIONS` objects. Random Idle and
+the historical `emote-jump` alias for Rumba remain valid legacy actions, not
+extra picker entries. The separate Jump action and combat descriptors are unchanged.
+
+| On-demand GLB | Takes | Bytes |
+| --- | ---: | ---: |
+| UAL1-Emotions | 3 | 917,064 |
+| UAL1-HandSigns | 3 | 464,200 |
+| UAL1-SocialIdles | 3 | 917,188 |
+| UAL1-MimedScenes | 4 | 966,012 |
+| UAL2-Reactions | 4 | 938,300 |
+| UAL2-MimedScenes | 4 | 950,804 |
+
+The six GLBs are not loaded at character startup. Selecting a take loads its group;
+the other takes in the same file reuse that download. `_Loop` takes repeat until
+interrupted; one-shots return to idle. The cup, torch, lantern, phone, rail and
+seat exist only in the gesture. Nothing is placed, consumed, lit, equipped or
+occupied. Rock, paper and scissors are hand signs, not items or game results.
+
+From the project root, build and compare the derivatives without copying raw
+assets into this checkout (omit `--source-dir` if the private source folder is local):
+
+```powershell
+$sources = '..\Taverntable\assets\animated-sprites\source-packs\animations'
+node tools\animations\prepare-emotes.js --source-dir $sources
+node tools\animations\prepare-emotes.js --source-dir $sources --check
+```
+
+The [builder](../../tools/animations/prepare-emotes.js) verifies the source
+file's pinned SHA-256, strips geometry, and checks every take with Three.js:
+name, duration, channel count, track bindings, interpolation, key times and
+values. Each sibling `.manifest.json` records those signatures and the output
+fingerprint. The 21 source rows in each inventory retain their original
+pack/clip identities; neither alternate exports nor existing Mixamo actions count as new takes.
+
+Playback checks live in `HumanoidContracts.test.js` and `ManualActionMotion.test.js`.
+They exercise the named takes on real rigs, interrupt a loop with movement,
+and compare position, equipment and conditions before and after playback.
+`FrontendPackage.test.js` checks the real catalog and derivative bytes against
+the packaged files and excludes the original GLBs. These are isolated fixtures,
+not changes to a campaign or a deployment.
+
+Verification on Node 24.15.0: the six unprotected humanoid rigs passed **162
+emote playback cases** (21 new plus six legacy commands per rig). The equipped
+rig, picker identity/order, existing menu metadata and combat-practice checks
+also passed. Byte regeneration matched all six GLBs and manifests, with 195
+channels per source take. The real local frontend build included exactly
+5,153,568 bytes of expressive GLBs and no source packs; no allowlist change
+was needed. This verification does not certify protected rigs or visual acceptance.
 
 ### UAL-03: equipment-aware combat and committed reactions
 

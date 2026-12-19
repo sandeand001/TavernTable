@@ -88,4 +88,26 @@ test('a receipt evicted from bounded canonical history expires instead of preven
   const undo = new Map([[scene.creatures[0].id, [{ characterId, sequence: 99 }]]]);
   const runtime = gameplayRuntime(scene, library, undo);
   expect(runtime.combat.status(runtime.actors[0]).canUndo).toBe(false);
+  expect(runtime.combat.snapshot().states).toEqual([]);
+});
+
+test('reloading a retained receipt restores undo without reviving expired receipts', async () => {
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const characterId = library.create('Scout');
+  const scene = sceneState({ characterId, name: 'Scout' });
+  const {
+    combat,
+    actors: [actor],
+  } = gameplayRuntime(scene, library);
+  combat.startTurn(actor);
+  await combat.useAction(actor, 'attack:unarmed');
+  scene.combat = combat.snapshot();
+  const expired = { characterId, sequence: 99 };
+  const undo = new Map([[actor.id, [expired, ...combat.states.get(actor).undo]]]);
+  const restored = gameplayRuntime(scene, library, undo);
+  const token = restored.actors[0];
+  expect(restored.combat.status(token)).toMatchObject({ actions: 0, canUndo: true });
+  await restored.combat.undoLastUse(token);
+  expect(restored.combat.status(token)).toMatchObject({ actions: 1, canUndo: false });
+  expect(restored.combat.snapshot().histories[0].entries[0].undone).toBe(true);
 });

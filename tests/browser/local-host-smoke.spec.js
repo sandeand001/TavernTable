@@ -346,6 +346,8 @@ test('Enlarge and Reduce resize the actual creature model and restore it after r
   await expect(sharedStatus).toContainText('up to date');
   const characters = await page.evaluate(async () => {
     const gm = window.gameManager;
+    // Measure constant-speed grid strides; physical pivots and turns modulate cadence.
+    await gm.sceneAutosave.changeWalkingMetric('grid');
     const library = gm.characterServices.library;
     const casterId = await library.create('Size caster');
     await library.edit(casterId, { classId: 'wizard', level: 10 });
@@ -3698,6 +3700,8 @@ test('a player can pick and walk on a generated ramp', async ({ page, browser })
       },
       { seed: 1, densityMultiplier: 1.65, assetPack: 'hearthfold' }
     );
+    // Grid traversal offers a fixed-cost confirmation rather than walking straight through.
+    await gm.sceneAutosave.changeWalkingMetric('grid');
     const library = gm.characterServices.library;
     const id = await library.create('Ramp explorer');
     await library.edit(id, { speed: 80 });
@@ -5811,6 +5815,8 @@ test('a player can use a level entrance and a guarded proportional staircase', a
       const { generateHearthfoldAllBuildingsOverview } =
         await import('/src/campaigns/CampaignBiomeGeneration.js');
       await generateHearthfoldAllBuildingsOverview(gm);
+      // A foot click offers the whole staircase in grid mode, not an individual tread.
+      await gm.sceneAutosave.changeWalkingMetric('grid');
       const world = gm.campaignWorld;
       const exteriorId = gm.campaignMapId;
       const door = world
@@ -6553,6 +6559,10 @@ test('the real local host creates, renders and reopens a campaign', async ({ pag
       !window.gameManager.sceneAutosave.dirty &&
       !window.gameManager.sceneAutosave.writing
   );
+  await expect(page.getByLabel('Movement measurement')).toHaveValue('physical');
+  expect(
+    await page.evaluate(() => JSON.parse(window.gameManager.characterServices.library.savedScene))
+  ).toMatchObject({ version: 3, movementRules: { version: 1, walking: 'physical' } });
   await page.getByRole('tab', { name: /Map creation/ }).click();
   await page.getByLabel('New map name', { exact: true }).fill('Smoke test map');
   await page.getByRole('button', { name: 'Add map', exact: true }).click();
@@ -6576,6 +6586,7 @@ test('the real local host creates, renders and reopens a campaign', async ({ pag
     return {
       campaignId: gm.campaign.id,
       mapId: gm.campaignMapId,
+      walking: gm.campaignWorld.getMovementRules().walking,
       terrain: gm.terrainEngine.save(),
     };
   });
@@ -6601,6 +6612,7 @@ test('the real local host creates, renders and reopens a campaign', async ({ pag
       return {
         campaignId: gm.campaign.id,
         mapId: gm.campaignMapId,
+        walking: gm.campaignWorld.getMovementRules().walking,
         terrain: gm.terrainEngine.save(),
       };
     })
@@ -6997,10 +7009,14 @@ test('a failed hosted replacement restores the prior scene and undo history', as
   expect(result.frozen).toBe(false);
 });
 
-test('equipped weapon selection updates the real sprite and survives campaign reopening', async ({
+test('Compendium re-equip shows Hearthfold weapons in their carry slots after reopening', async ({
   page,
 }) => {
-  setBrowserTestTimeout(120000);
+  test.skip(
+    !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+    'Requires authorized Hearthfold models'
+  );
+  setBrowserTestTimeout(180000);
   const campaignName = 'Playwright equipped weapon';
   await page.goto(fixtureState.hostURL);
   const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
@@ -7016,7 +7032,7 @@ test('equipped weapon selection updates the real sprite and survives campaign re
     const library = gm.characterServices.library;
     const character = await library.create('Weapon showcase');
     await library.add(character, 'item:longsword', { equip: true });
-    const axe = await library.add(character, 'item:battleaxe', { equip: true });
+    await library.add(character, 'item:dagger', { equip: true });
     const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
     const { token } = await placeSavedCharacter(gm, character, 5, 5, { appearance: 'knight' });
     await gm.sceneAutosave.flush();
@@ -7024,20 +7040,183 @@ test('equipped weapon selection updates the real sprite and survives campaign re
       await import('/src/ui/components/CharacterSheetWindow.js');
     window.weaponTestSheet = new CharacterSheetWindow({ gameManager: gm }).attach();
     await window.weaponTestSheet.open(token);
-    return { character, token: token.id, axe };
+    return { character, token: token.id };
   });
-  const appearance = () =>
-    page.evaluate(
-      (id) =>
-        window.gameManager.placedTokens
-          .find((token) => token.id === id)
-          ?.__threeMesh?.getObjectByName('EquippedWeapon')?.userData.weaponVisual ?? null,
-      ids.token
-    );
-  await expect.poll(appearance).toBe('sword');
+  const mounts = () =>
+    page.evaluate((id) => {
+      const token = window.gameManager.placedTokens.find((t) => t.id === id);
+      const result = {};
+      token?.__threeMesh?.traverseVisible((part) => {
+        if (part.userData.weaponAppearance)
+          result[part.userData.carrySlot] = [part.userData.weaponAppearance, part.parent.name];
+      });
+      return result;
+    }, ids.token);
+  const hip = ['dagger', 'mixamorigHips'];
+  const back = ['longsword', 'mixamorigSpine2'];
+  await expect.poll(mounts).toEqual({ back, hip });
+  const visiblePixels = () =>
+    page.evaluate((id) => {
+      const gm = window.gameManager;
+      const { three, renderer, scene } = gm.threeSceneManager;
+      const mesh = gm.placedTokens.find((t) => t.id === id).__threeMesh;
+      const joint = (name) =>
+        mesh.getObjectByName(`mixamorig${name}`).getWorldPosition(new three.Vector3());
+      const head = joint('Head');
+      const feet = joint('LeftFoot').lerp(joint('RightFoot'), 0.5);
+      const radius = head.distanceTo(feet) * 0.68;
+      const center = head.lerp(feet, 0.5);
+      const camera = new three.OrthographicCamera(
+        -radius,
+        radius,
+        radius,
+        -radius,
+        0.01,
+        radius * 9
+      );
+      const target = new three.WebGLRenderTarget(160, 160);
+      const previous = renderer.getRenderTarget();
+      const before = new Uint8Array(160 * 160 * 4);
+      const after = new Uint8Array(before.length);
+      const parts = [];
+      mesh.traverseVisible((part) => {
+        if (part.userData.weaponAppearance) parts.push(part);
+      });
+      const counts = Object.fromEntries(parts.map((part) => [part.userData.weaponAppearance, 0]));
+      try {
+        renderer.setRenderTarget(target);
+        for (let side = 0; side < 4; side++) {
+          const yaw = (side * Math.PI) / 2;
+          camera.position
+            .copy(center)
+            .add(new three.Vector3(Math.cos(yaw), 0.28, Math.sin(yaw)).multiplyScalar(radius * 3));
+          camera.lookAt(center);
+          renderer.render(scene, camera);
+          renderer.readRenderTargetPixels(target, 0, 0, 160, 160, before);
+          for (const part of parts) {
+            part.visible = false;
+            renderer.render(scene, camera);
+            renderer.readRenderTargetPixels(target, 0, 0, 160, 160, after);
+            part.visible = true;
+            let changed = 0;
+            for (let i = 0; i < before.length; i += 4) {
+              if (
+                Math.abs(before[i] - after[i]) +
+                  Math.abs(before[i + 1] - after[i + 1]) +
+                  Math.abs(before[i + 2] - after[i + 2]) >
+                45
+              )
+                changed++;
+            }
+            const key = part.userData.weaponAppearance;
+            counts[key] = Math.max(counts[key], changed);
+          }
+        }
+        return counts;
+      } finally {
+        for (const part of parts) part.visible = true;
+        renderer.setRenderTarget(previous);
+        target.dispose();
+      }
+    }, ids.token);
+  const pixels = await visiblePixels();
+  expect(pixels.longsword).toBeGreaterThan(12);
+  expect(pixels.dagger).toBeGreaterThan(8);
+  const beltFit = await page.evaluate((id) => {
+    const gm = window.gameManager,
+      { three } = gm.threeSceneManager;
+    const mesh = gm.placedTokens.find((t) => t.id === id).__threeMesh;
+    const dagger = mesh.getObjectByName('CarriedWeapon:hip');
+    const at = (part) =>
+      mesh.getObjectByName(`mixamorig${part}`).getWorldPosition(new three.Vector3());
+    const hips = at('Hips'),
+      right = at('RightUpLeg').sub(at('LeftUpLeg')).normalize();
+    const up = at('Spine').sub(hips).projectOnPlane(right).normalize();
+    const rear = right.clone().cross(up);
+    const { handleEnd } = gm.modelAssetCache.getModelDescriptor(
+      'hearthfold-weapon-dagger'
+    ).equipment;
+    const guard = dagger.localToWorld(new three.Vector3(0, handleEnd, 0));
+    return {
+      abovePelvis: guard.clone().sub(hips).dot(up) > 0,
+      behindWrist: guard.clone().sub(at('RightHand')).dot(rear) > 0,
+      trailsBack:
+        new three.Vector3(0, 1, 0).transformDirection(dagger.matrixWorld).dot(rear) > 0.12,
+    };
+  }, ids.token);
+  expect(beltFit).toEqual({ abovePelvis: true, behindWrist: true, trailsBack: true });
   await page.getByRole('button', { name: 'Equipment', exact: true }).click();
-  await page.getByLabel('Weapon shown on sprite').selectOption(ids.axe);
-  await expect.poll(appearance).toBe('axe');
+  await page.getByRole('button', { name: 'Remove Longsword', exact: true }).click();
+  await expect.poll(mounts).toEqual({ hip });
+  await page.getByRole('button', { name: 'Close character sheets' }).click();
+  await page.getByRole('tab', { name: /Compendium/ }).click();
+  await page.getByLabel('Compendium destination').selectOption(ids.character);
+  const equip = async (weapon) => {
+    await page.getByLabel('Search compendium').fill(weapon);
+    const row = page.locator(`[data-entry-id="item:${weapon.toLowerCase()}"]`);
+    await row.locator('summary').click();
+    await row.getByRole('button', { name: `Add and equip ${weapon}`, exact: true }).click();
+  };
+  await equip('Spear');
+  await expect.poll(mounts).toEqual({ back: ['spear', back[1]], hip });
+  expect((await visiblePixels()).spear).toBeGreaterThan(12);
+  await equip('Longsword');
+  await expect.poll(mounts).toEqual({ back, hip });
+  const ready = await page.evaluate(async ({ character, token }) => {
+    const gm = window.gameManager;
+    const inventory = gm.characterServices.library.get(character).equipment;
+    const sword = inventory.find((item) => item.entryId === 'item:longsword');
+    await gm.characterServices.library.edit(character, { visualWeaponId: sword.id });
+    const actor = gm.placedTokens.find((t) => t.id === token);
+    gm.characterServices.combat.setWeaponDrawn(actor, true);
+    await gm.token3DAdapter.refreshTokenWeapon(actor, null, { settle: true });
+    return inventory
+      .filter((item) => item.equipped)
+      .map((item) => item.entryId)
+      .sort();
+  }, ids);
+  expect(ready).toEqual(['item:dagger', 'item:longsword']);
+  await expect.poll(mounts).toEqual({ back: ['longsword', 'mixamorigRightHand'], hip });
+  await page.evaluate(async (id) => {
+    const gm = window.gameManager;
+    const actor = gm.placedTokens.find((t) => t.id === id);
+    gm.characterServices.combat.setWeaponDrawn(actor, false);
+    await gm.token3DAdapter.refreshTokenWeapon(actor, null, { settle: true });
+  }, ids.token);
+  await expect.poll(mounts).toEqual({ back, hip });
+  const missingMounts = await page.evaluate(async (id) => {
+    const { WEAPON_APPEARANCES } = await import('/src/config/WeaponVisualCatalog.js');
+    const gm = window.gameManager;
+    const token = gm.placedTokens.find((t) => t.id === id);
+    const failures = [];
+    try {
+      for (const [appearance, { slot, style }] of Object.entries(WEAPON_APPEARANCES)) {
+        for (const drawn of [false, true]) {
+          token.publicWeaponLoadout = [{ slot, appearance, active: true, drawn }];
+          await gm.token3DAdapter.refreshTokenWeapon(token, null, { settle: true });
+          const prop = token.__threeMesh.getObjectByName('EquippedWeapon');
+          const bone = drawn
+            ? style === 'bow'
+              ? 'LeftHand'
+              : 'RightHand'
+            : slot === 'hip'
+              ? 'Hips'
+              : 'Spine2';
+          if (
+            prop?.userData.weaponAppearance !== appearance ||
+            prop.parent.name !== `mixamorig${bone}` ||
+            !prop.getObjectByProperty('isMesh', true)
+          )
+            failures.push(`${appearance}: ${bone}`);
+        }
+      }
+    } finally {
+      delete token.publicWeaponLoadout;
+      await gm.token3DAdapter.refreshTokenWeapon(token, null, { settle: true });
+    }
+    return failures;
+  }, ids.token);
+  expect(missingMounts).toEqual([]);
   await page.evaluate(async () => {
     const gm = window.gameManager;
     await gm.characterServices.library.flush();
@@ -7052,14 +7231,7 @@ test('equipped weapon selection updates the real sprite and survives campaign re
   await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready, null, {
     timeout: modelOpeningTimeout,
   });
-  await expect.poll(appearance).toBe('axe');
-  const animation = await page.evaluate(async (id) => {
-    const gm = window.gameManager;
-    const token = gm.placedTokens.find((entry) => entry.id === id);
-    await gm.token3DAdapter.playTokenAction(token, 'action-sword-strike');
-    return gm.token3DAdapter._tokenAnimationData.get(token).current;
-  }, ids.token);
-  expect(animation).toBe('actionSwordStrike');
+  await expect.poll(mounts).toEqual({ back, hip });
 });
 
 test('a newly placed creature is selected after its connected campaign checkpoint', async ({

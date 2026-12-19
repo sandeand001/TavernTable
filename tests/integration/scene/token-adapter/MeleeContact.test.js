@@ -157,6 +157,231 @@ async function addDefender(f, direction, type = 'mannequin') {
   return { target, targetData: f.adapter._tokenAnimationData.get(target) };
 }
 
+test.each(['open square', 'blocked catch'])(
+  'a centered spell lands before its full and half reactions (%s)',
+  async (space) => {
+    const f = await pair('knight', null);
+    const { target: west, targetData: westData } = await addDefender(f, -1);
+    westData.actions.idle.paused = true;
+    f.adapter._neutralizeRootMotion(west);
+    const obstructCatch = () => {
+      const { x, z } = west.world;
+      f.gm.placeableMeshPool = {
+        targetingCoverBounds: () => [
+          {
+            min: { x: x - 0.5, y: 0.025, z: z - 0.45 },
+            max: { x: x - 0.26, y: 2, z: z + 0.45 },
+          },
+        ],
+      };
+    };
+    const scene = f.gm.threeSceneManager.scene;
+    const origin = { ...f.token.world, z: f.token.world.z + 0.4 };
+    const casterFacing = f.token.facingAngle;
+    const castYaw =
+      f.mesh.userData.__ttBaseYaw -
+      Math.atan2(origin.z - f.token.world.z, origin.x - f.token.world.x);
+    const chestX = (token) =>
+      token.__threeMesh.getObjectByName('mixamorigSpine2').getWorldPosition(new three.Vector3()).x;
+    const headX = (token) =>
+      token.__threeMesh.getObjectByName('mixamorigHead').getWorldPosition(new three.Vector3()).x;
+    const bonePosition = (token, name) =>
+      token.__threeMesh.getObjectByName(`mixamorig${name}`).getWorldPosition(new three.Vector3());
+    const feet = (token) => ['Left', 'Right'].map((side) => bonePosition(token, `${side}ToeBase`));
+    const knees = () => ['LeftLeg', 'RightLeg'].map((part) => bonePosition(west, part));
+    let initialFeet;
+    let initial;
+    let initialHeads;
+    let initialHip;
+    let initialKnees;
+    let initialHands;
+    const placement = [west, f.target].map((token) => ({ ...token.world }));
+    const cue = (target, outcome) => ({
+      targetId: target.id,
+      mapId: 'map-main',
+      origin: { ...target.world },
+      facingAngle: target.facingAngle,
+      outcome,
+      beat: 0,
+    });
+    await f.adapter.playTokenAction(f.token, 'combat-cast-double', {
+      spellImpact: {
+        castId: 'spell-fixture',
+        kind: 'burst',
+        mapId: 'map-main',
+        origin,
+        damageType: 'fire',
+        cues: [cue(west, 'hit'), cue(f.target, 'partial')],
+      },
+    });
+    let sawFlight = false;
+    let impact = false;
+    let westRecoil = 0;
+    let eastRecoil = 0;
+    let peakFullHit = 0;
+    let peakHalfHit = 0;
+    let readableFrames = 0;
+    let castAlignment = 1;
+    let hipTravel = 0;
+    let kneeTravel = 0;
+    let handTravel = 0;
+    let catchTravel = 0;
+    let catchLift = 0;
+    let catchLanded = false;
+    for (let frame = 0; frame < 135; frame++) {
+      stepHumanoid(f, 1 / 60);
+      f.adapter._neutralizeRootMotion(f.target);
+      f.adapter._neutralizeRootMotion(west);
+      const effect = scene.getObjectByName('SpellImpactPresentation');
+      if (effect) castAlignment = Math.min(castAlignment, Math.cos(f.mesh.rotation.y - castYaw));
+      const flash = effect?.children.find((part) => part.geometry?.type === 'SphereGeometry');
+      if (
+        effect &&
+        !flash.visible &&
+        effect.children.some((part) => part !== flash && part.visible)
+      ) {
+        sawFlight = true;
+      }
+      if (flash?.visible) {
+        if (!impact && space === 'blocked catch') obstructCatch();
+        impact = true;
+        initialFeet ??= [feet(west), feet(f.target)];
+        initial ??= [chestX(west), chestX(f.target)];
+        initialHeads ??= [headX(west), headX(f.target)];
+        initialHip ??= bonePosition(west, 'Hips');
+        initialKnees ??= knees();
+        initialHands ??= ['LeftHand', 'RightHand'].map((part) => bonePosition(west, part));
+        expect(flash.position.x).toBe(origin.x);
+        expect(flash.position.z).toBe(origin.z);
+        westRecoil = Math.max(westRecoil, initial[0] - chestX(west));
+        eastRecoil = Math.max(eastRecoil, chestX(f.target) - initial[1]);
+      }
+      if (effect && initialHeads) {
+        const full = initialHeads[0] - headX(west);
+        peakFullHit = Math.max(peakFullHit, full);
+        peakHalfHit = Math.max(peakHalfHit, headX(f.target) - initialHeads[1]);
+        if (full > 0.15) readableFrames++;
+        hipTravel = Math.max(hipTravel, initialHip.x - bonePosition(west, 'Hips').x);
+        kneeTravel = Math.max(
+          kneeTravel,
+          ...knees().map((point, index) => point.distanceTo(initialKnees[index]))
+        );
+        handTravel = Math.max(
+          handTravel,
+          ...['LeftHand', 'RightHand'].map((part, index) =>
+            bonePosition(west, part).distanceTo(initialHands[index])
+          )
+        );
+        const current = feet(west);
+        const travel = current.map((point, foot) => point.distanceTo(initialFeet[0][foot]));
+        expect(Math.min(...travel)).toBeLessThan(0.01);
+        for (const [index, point] of current.entries()) {
+          expect(Math.floor(point.x)).toBe(west.gridX);
+          expect(Math.floor(point.z)).toBe(west.gridY);
+          const lift = point.y - initialFeet[0][index].y;
+          const stride = initialFeet[0][index].x - point.x;
+          catchTravel = Math.max(catchTravel, stride);
+          catchLift = Math.max(catchLift, lift);
+          if (stride > 0.065 && Math.abs(lift) < 0.005 && catchLift > 0.025) catchLanded = true;
+        }
+        feet(f.target).forEach((point, foot) =>
+          expect(point.distanceTo(initialFeet[1][foot])).toBeLessThan(0.01)
+        );
+      }
+    }
+    expect(sawFlight && impact).toBe(true);
+    expect(westRecoil).toBeGreaterThan(0.018);
+    expect(eastRecoil).toBeGreaterThan(0.008);
+    expect(eastRecoil).toBeLessThan(westRecoil * 0.8);
+    expect(peakFullHit).toBeGreaterThan(space === 'open square' ? 0.19 : 0.15);
+    expect(peakHalfHit).toBeLessThan(peakFullHit * 0.75);
+    expect(readableFrames).toBeGreaterThanOrEqual(7);
+    expect(castAlignment).toBeGreaterThan(Math.cos(0.01));
+    expect(kneeTravel).toBeGreaterThan(0.035);
+    expect(handTravel).toBeGreaterThan(0.08);
+    if (space === 'open square') {
+      expect(hipTravel).toBeGreaterThan(0.08);
+      expect(catchTravel).toBeGreaterThan(0.07);
+      expect(catchLift).toBeGreaterThan(0.025);
+      expect(catchLanded).toBe(true);
+    } else {
+      expect(hipTravel).toBeGreaterThan(0.025);
+      expect(catchTravel).toBeLessThan(0.01);
+      expect(catchLift).toBeLessThan(0.01);
+    }
+    expect([west.world, f.target.world]).toEqual(placement);
+    expect(f.token.facingAngle).toBe(casterFacing);
+    expect(Math.cos(f.mesh.rotation.y - castYaw)).toBeGreaterThan(Math.cos(Math.PI / 180));
+    expect([westData.mixer.timeScale, f.targetData.mixer.timeScale]).toEqual([1, 1]);
+    expect(scene.getObjectByName('SpellImpactPresentation')).toBeUndefined();
+  },
+  30000
+);
+
+test.each([
+  ['line', 'combat-cast-double'],
+  ['cone', 'action-cast-quick'],
+])(
+  'an approved %s cast holds its stored aim after the targeting preview clears',
+  async (kind, actionId) => {
+    const f = await pair('knight', null);
+    const { world, facingAngle, gridX, gridY } = f.token;
+    const idleYaw = f.mesh.rotation.y;
+    const direction = { x: -0.6, y: 0, z: 0.8 };
+    const expectedYaw = f.mesh.userData.__ttBaseYaw - Math.atan2(direction.z, direction.x);
+    const commandId = `spell-facing-${kind}`;
+    f.adapter.previewCombatFacing(f.token, f.target);
+    await f.adapter.playApprovedVisual(f.token, {
+      commandId,
+      tokenId: f.token.id,
+      kind: 'emote',
+      actionId,
+      animationKey: getManualAction(actionId).animation.key,
+      placement: { mapId: 'map-main', gridX, gridY, facingAngle, pose: { kind: 'ground', world } },
+      spellImpact: {
+        castId: commandId,
+        kind,
+        mapId: 'map-main',
+        origin: { ...world },
+        direction,
+        cues:
+          kind === 'cone'
+            ? [
+                {
+                  targetId: f.target.id,
+                  mapId: 'map-main',
+                  origin: { ...f.target.world },
+                  facingAngle: f.target.facingAngle,
+                  outcome: 'hit',
+                  beat: 0,
+                },
+              ]
+            : [],
+      },
+    });
+    f.adapter.previewCombatFacing(f.token);
+    expect(Math.cos(f.mesh.rotation.y - expectedYaw)).toBeGreaterThan(Math.cos(0.01));
+    for (let frame = 0; frame < 180; frame++) {
+      stepHumanoid(f, 1 / 60);
+      if (f.adapter._getManualAnimationState(f.token))
+        expect(Math.cos(f.mesh.rotation.y - expectedYaw)).toBeGreaterThan(Math.cos(0.01));
+    }
+    expect(f.token.facingAngle).toBe(facingAngle);
+    expect(Math.cos(f.mesh.rotation.y - expectedYaw)).toBeGreaterThan(Math.cos(Math.PI / 180));
+    f.adapter.previewCombatFacing(f.token, f.target);
+    expect(Math.cos(f.mesh.rotation.y - expectedYaw)).toBeLessThan(0.95);
+    f.adapter.previewCombatFacing(f.token);
+    expect(Math.cos(f.mesh.rotation.y - expectedYaw)).toBeGreaterThan(Math.cos(Math.PI / 180));
+    if (kind === 'line') f.adapter.updateTokenOrientation(f.token, { record: false });
+    else {
+      f.token.world = { ...world, x: world.x + 0.25 };
+      f.adapter._applyOrientationImmediate(f.token, facingAngle);
+    }
+    expect(f.mesh.rotation.y).toBeCloseTo(idleYaw, 5);
+  },
+  30000
+);
+
 async function reviewPair(oppositeSide, targetStance = 'unarmed') {
   const f = await pair('knight', 'sword');
   const scene = sceneState({ ruleset: '2024' });
@@ -438,6 +663,41 @@ test.each([
   120000
 );
 
+test('one Magic Missile cast launches its allocated darts together and releases the visuals', async () => {
+  const f = await pair('knight', null);
+  const { target: second } = await addDefender(f, -1);
+  const actors = [f.token, f.target, second];
+  const positions = actors.map(({ world }) => ({ ...world }));
+  const scene = f.gm.threeSceneManager.scene;
+  await f.adapter.playTokenAction(f.token, 'action-cast-quick', {
+    approved: true,
+    missiles: [
+      { tokenId: f.target.id, count: 2 },
+      { tokenId: second.id, count: 1 },
+    ],
+  });
+  const action = f.data.actions.actionCastQuick;
+  const volley = () => scene.getObjectByName('MagicMissileVolley');
+  const stepTo = (seconds) => {
+    for (let frame = 0; frame < 200 && action.time < seconds; frame++) stepHumanoid(f, 1 / 120);
+  };
+  stepTo(0.7);
+  expect(volley()).toBeUndefined();
+  stepTo(0.95);
+  const darts = volley().children;
+  expect(darts).toHaveLength(3);
+  expect(darts[0].position.distanceTo(darts[1].position)).toBeGreaterThan(0.1);
+  stepTo(1.27);
+  const chest = (target) =>
+    target.__threeMesh.getObjectByName('mixamorigSpine2').getWorldPosition(new three.Vector3());
+  expect(darts[0].position.distanceTo(chest(f.target))).toBeLessThan(0.09);
+  expect(darts[1].position.distanceTo(chest(f.target))).toBeLessThan(0.09);
+  expect(darts[2].position.distanceTo(chest(second))).toBeLessThan(0.09);
+  for (let frame = 0; frame < 60 && volley(); frame++) stepHumanoid(f, 1 / 120);
+  expect(volley()).toBeUndefined();
+  expect(actors.map(({ world }) => world)).toEqual(positions);
+}, 25000);
+
 test.each([
   ['combat-ranged-bow', 'bow', 'arrow', 'hit', {}],
   ['combat-ranged-bow', 'bow', 'arrow', 'miss', {}],
@@ -453,6 +713,10 @@ test.each([
     const f = await pair('knight', style);
     f.target.world.x = 8.5;
     f.target.gridX = 8;
+    if (projectile === 'bolt') {
+      f.target.world.z += 1;
+      f.target.gridY++;
+    }
     f.adapter._positionMesh(f.target.__threeMesh, f.target);
     const start = { ...f.token.world };
     const destination = { ...f.target.world };
@@ -500,10 +764,21 @@ test.each([
     let postImpactTravel = 0;
     let lastVisible = 0;
     let flyingAfterImpact = true;
+    const hips = f.target.__threeMesh.getObjectByName('mixamorigHips');
+    const initialHeight = hips.getWorldPosition(new three.Vector3()).y;
+    let hipDrop = 0;
     for (let frame = 0; plan.playing && frame < 480; frame++) {
       stepHumanoid(f, frame % 2 ? 1 / 80 : 1 / 120);
+      if (projectile === 'bolt') f.adapter._neutralizeRootMotion(f.target);
       launched ||= !!prop.parent && prop.position.x > start.x + 0.6;
-      reacted ||= f.targetData.current.startsWith('combatHitReaction');
+      reacted ||=
+        f.targetData.current.startsWith('combatHitReaction') ||
+        (projectile === 'bolt' && !!plan.hitResponse && plan.impacted);
+      if (projectile === 'bolt' && result === 'hit') {
+        const drop = initialHeight - hips.getWorldPosition(new three.Vector3()).y;
+        if (!plan.impacted) expect(drop).toBeLessThan(0.005);
+        hipDrop = Math.max(hipDrop, drop);
+      }
       if (prop.parent && action.time >= releaseTime && action.time < plan.impactTime) {
         firstRotation ??= prop.quaternion.clone();
         rotationChange = Math.max(rotationChange, prop.quaternion.angleTo(firstRotation));
@@ -566,6 +841,12 @@ test.each([
     expect(launched).toBe(true);
     expect(plan.impacted).toBe(true);
     expect(reacted).toBe(result === 'hit');
+    if (projectile === 'bolt') {
+      const expected =
+        f.mesh.userData.__ttBaseYaw - Math.atan2(destination.z - start.z, destination.x - start.x);
+      expect(Math.cos(f.mesh.rotation.y - expected)).toBeGreaterThan(Math.cos(Math.PI / 180));
+      if (result === 'hit') expect(hipDrop).toBeGreaterThan(0.045);
+    }
     expect(prop.parent).toBeNull();
     expect(f.token.world).toEqual(start);
     expect(f.target.world).toEqual(destination);
@@ -2033,6 +2314,9 @@ test.each([false, true])(
       let completed;
       const completion = playing.then((result) => (completed = result));
       const points = strikingSkin(f.mesh, 'left-hand');
+      const hips = f.target.__threeMesh.getObjectByName('mixamorigHips');
+      const openingHip = hips.getWorldPosition(new three.Vector3());
+      let sink = 0;
       let gap = Infinity;
       let reacting = false;
       let reactions = 0;
@@ -2042,7 +2326,12 @@ test.each([false, true])(
         stepHumanoid(f, 1 / 47);
         f.adapter._neutralizeRootMotion(f.target);
         f.target.__threeMesh.updateMatrixWorld(true);
-        const hit = f.targetData.current?.startsWith('combatHitReaction');
+        const hit = !!(
+          plan?.impacted &&
+          plan?.playing &&
+          (plan.hitResponse || f.targetData.current?.startsWith('combatHitReaction'))
+        );
+        if (hit) sink = Math.max(sink, openingHip.y - hips.getWorldPosition(new three.Vector3()).y);
         if (hit && !reacting) {
           reactions++;
           expect(plan.committedContact).toEqual(contact);
@@ -2063,12 +2352,8 @@ test.each([false, true])(
       await completion;
       expect(gap).toBeLessThan(0.015);
       expect(reactions).toBe(1);
-      expect(
-        Object.entries(f.targetData.actions).some(
-          ([key, action]) =>
-            key.startsWith('combatHitReaction') && action.getEffectiveWeight() > 1e-6
-        )
-      ).toBe(false);
+      expect(sink).toBeGreaterThan(0.045);
+      expect(f.targetData.mixer.timeScale).toBe(1);
     }
     expect(f.adapter._combatContacts.has(f.token)).toBe(false);
     expect(f.data.current).toBe('idle');
@@ -2076,6 +2361,8 @@ test.each([false, true])(
     expect(f.target.world).toEqual(before.target);
     expect(f.token.facingAngle).toBe(0);
     expect(f.target.facingAngle).toBe(contact.facingAngle);
+    const expectedYaw = f.mesh.userData.__ttBaseYaw - (side ? Math.PI / 2 : 0);
+    expect(Math.cos(f.mesh.rotation.y - expectedYaw)).toBeGreaterThan(Math.cos(Math.PI / 180));
   }
 );
 

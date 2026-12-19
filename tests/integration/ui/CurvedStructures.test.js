@@ -118,7 +118,12 @@ test('a multi-step real animated route keeps safe checkpoints but writes the sce
     const enqueues = jest.spyOn(library, 'saveScene');
     const writes = jest.spyOn(store, 'commitScene');
     combat.startTurn(actor);
-    expect(adapter.requestMoveToGrid(actor, 6, 9).cost).toBe(30);
+    const route = adapter.requestMoveToGrid(actor, 6, 9);
+    expect(route.cost).toBe(30);
+    // Physical walking spends the full budget along the curve, short of the cell centre.
+    expect(route.goal.world).toMatchObject({ x: 6.5, y: 0 });
+    expect(route.goal.world.z).toBeGreaterThan(9.5);
+    expect(route.goal.world.z).toBeLessThan(9.6);
     let previous = 15.5;
     let checkpoints = 0;
     await finishMotion(gm, actor, async () => {
@@ -138,7 +143,7 @@ test('a multi-step real animated route keeps safe checkpoints but writes the sce
     expect(checkpoints).toBeGreaterThanOrEqual(4);
     await autosave.flush();
     expect(writes).toHaveBeenCalledTimes(1);
-    expect(actor.world).toEqual({ x: 6.5, y: 0, z: 9.5 });
+    expect(actor.world).toEqual({ x: 6.5, y: 0, z: expect.closeTo(route.goal.world.z, 10) });
     const reopened = await CampaignCharacters.open({ store, campaignId: campaign.id, catalog });
     const saved = decodeScene(reopened.savedScene, { ruleset: '2014', library: reopened });
     expect(saved.creatures[0].pose.world).toEqual(actor.world);

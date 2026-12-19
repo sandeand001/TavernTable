@@ -13,6 +13,8 @@ import {
   connectCharacterServices,
   loadCharacterServices,
   notifyCharacterChanged,
+  conditionEditAvailability,
+  editTokenCondition,
 } from '../characters/characterServices.js';
 import { getTokenDisplayName } from '../../entities/creatures/creatureHelpers.js';
 import { renameCreature, notifyCreatureNames } from '../../entities/creatures/CreatureNames.js';
@@ -47,7 +49,8 @@ import {
   weaponAttackBlockReason,
   weaponUsesCarry,
 } from '../../entities/characters/combat/WeaponCarry.js';
-import { stowedWeaponMount } from '../../config/WeaponVisualCatalog.js';
+import { equippedWeaponItems, stowedWeaponMount } from '../../config/WeaponVisualCatalog.js';
+import { openWeaponDrawChoice } from '../characters/WeaponDrawChoice.js';
 import { PLAY_LAYOUT_STORAGE_PREFIX } from '../../entities/characters/CharacterPlayLayout.js';
 import RollHistory from '../characters/RollHistory.js';
 import { afterCharacterCommit } from '../../entities/characters/storageChanges.js';
@@ -260,6 +263,7 @@ export default class CharacterSheetContent {
 
   show(token) {
     if (token !== this.token) {
+      this.cancelWeaponChoice();
       this.combatPopup?.close();
       this._identityEdit?.element.blur();
       this._identityEdit = null;
@@ -316,6 +320,7 @@ export default class CharacterSheetContent {
   }
 
   clear() {
+    this.cancelWeaponChoice();
     this.combatPopup?.close();
     this.services?.targeting?.cancelFor(this.token);
     this._identityEdit = null;
@@ -333,6 +338,7 @@ export default class CharacterSheetContent {
   }
 
   destroy() {
+    this.cancelWeaponChoice();
     this.combatPopup?.close();
     this.disclosures.destroy();
     this.services?.targeting?.cancelFor(this.token);
@@ -422,6 +428,14 @@ export default class CharacterSheetContent {
     this._syncLibraryOptions(library, id, character);
     this.layoutControls.sync();
     const carry = this._weaponCarry(character);
+    if (
+      this.weaponChoice &&
+      (!carry ||
+        carry.drawn ||
+        !this.weaponChoice.matches(character) ||
+        !this._weaponCarryAvailability(true).allowed)
+    )
+      this.cancelWeaponChoice();
     const markup = `
       <div class="sheet-identity-row" data-sheet-key="identity">
         ${derived.identity}
@@ -597,6 +611,9 @@ export default class CharacterSheetContent {
       session: this.services.combat,
       token: this.token,
       character,
+      campaignId: this.services.campaign?.id ?? this.services.library.campaign?.id ?? null,
+      viewerId:
+        this.services.library.store?.uid ?? this.services.library.store?.identity?.uid ?? null,
       editing: this.layoutControls.editing || this.attackSeriesPlaying,
       unavailable: this.services.playerGameplay ? 'History unavailable for this player.' : null,
     });
@@ -943,21 +960,13 @@ export default class CharacterSheetContent {
       const token = this.token;
       const condition = element.dataset.characterCondition;
       const wasChecked = getTokenConditions(token, this._renderCharacter).includes(condition);
-      const result = this._run(() => {
-        if (condition === 'prone' && !element.checked) {
-          if (this.services.sheetContext === 'library')
-            throw new Error('Place this character on the board to stand using its movement');
-          return this.services.falling.stand(token);
-        }
-        const adapter = this.gameManager.token3DAdapter;
-        if (adapter?.isMovementInProgress?.(this.token) || adapter?.isWallAttached?.(this.token)) {
-          throw new Error('Finish movement and return to ground before editing conditions');
-        }
-        const character = this.services.library.get(this.characterId);
-        const conditions = (character.conditions || []).filter((entry) => entry !== condition);
-        if (element.checked) conditions.push(condition);
-        return this.services.library.edit(character.id, { conditions });
-      }, 'Condition updated.');
+      const active = element.checked;
+      element.checked = wasChecked;
+      const result = this._run(
+        () => editTokenCondition(this.gameManager, this.services, token, condition, active),
+        'Condition updated.',
+        !this.services.playerGameplay
+      );
       const restore = (saved) => {
         if (!saved && this.token === token && element.isConnected) element.checked = wasChecked;
       };
@@ -1051,8 +1060,15 @@ export default class CharacterSheetContent {
       : null;
   }
 
+  _weaponCarryAvailability(draw) {
+    const { combat, playerGameplay } = this.services;
+    return playerGameplay
+      ? playerGameplay.commands.availability(draw ? 'weapon.draw' : 'weapon.stow', this.token.id)
+      : combat.weaponCarryAvailability(this.token, draw);
+  }
+
   _renderWeaponCarry(carry) {
-    const { combat, library, playerGameplay } = this.services;
+    const { library, playerGameplay } = this.services;
     const pending = this.gameManager.token3DAdapter?.weaponCarryPending?.(this.token);
     const saving = library.isSaving || playerGameplay?.commands.pending;
     return `<div class="sheet-movement-controls" role="group" aria-label="Weapon carry" data-sheet-key="weapon-carry">
@@ -1060,10 +1076,7 @@ export default class CharacterSheetContent {
       ${[true, false]
         .map((draw) => {
           const label = draw ? 'Draw weapon' : 'Stow weapon';
-          const kind = draw ? 'weapon.draw' : 'weapon.stow';
-          const status = playerGameplay
-            ? playerGameplay.commands.availability(kind, this.token.id)
-            : combat.weaponCarryAvailability(this.token, draw);
+          const status = this._weaponCarryAvailability(draw);
           const reason = pending
             ? 'Wait for the weapon handoff to finish.'
             : saving
@@ -1081,6 +1094,63 @@ export default class CharacterSheetContent {
     </div>`;
   }
 
+  cancelWeaponChoice() {
+    this.weaponChoice?.close();
+    this.weaponChoice = null;
+  }
+
+  async _changeWeaponCarry(draw) {
+    const token = this.token;
+    const characterId = this.characterId;
+    const { library, playerGameplay, combat } = this.services;
+    let itemId;
+    if (draw) {
+      const character = library.get(characterId);
+      const items = equippedWeaponItems(character, library.catalog);
+      if (items.length > 1) {
+        const mapId = this.gameManager.campaignMapId;
+        const dialog = openWeaponDrawChoice(
+          this.root.ownerDocument,
+          character,
+          library.catalog,
+          items
+        );
+        this.weaponChoice = dialog;
+        itemId = await dialog.pending;
+        if (this.weaponChoice !== dialog) return;
+        this.weaponChoice = null;
+        if (
+          !itemId ||
+          this.disposed ||
+          this.token !== token ||
+          token.characterSheetId !== characterId ||
+          !this.gameManager.placedTokens.includes(token) ||
+          this.gameManager.campaignMapId !== mapId
+        )
+          return;
+        if (!dialog.matches(library.get(characterId))) {
+          this.status.textContent = 'Equipment changed. Choose Draw weapon again.';
+          return;
+        }
+      }
+    }
+    return this._run(
+      async () => {
+        if (library.isSaving || playerGameplay?.commands.pending)
+          throw new Error('Wait for the current change to finish.');
+        if (this.gameManager.token3DAdapter?.weaponCarryPending?.(token))
+          throw new Error('Wait for the weapon handoff to finish.');
+        if (playerGameplay) await playerGameplay.setWeaponDrawn(token, draw, itemId);
+        else {
+          combat.setWeaponDrawn(token, draw, itemId);
+          await this.gameManager.sceneAutosave?.flush();
+        }
+      },
+      draw ? 'Weapon drawn.' : 'Weapon stowed.',
+      false
+    );
+  }
+
   _click(event) {
     const section = event.target.closest('[data-sheet-section]');
     if (section) {
@@ -1092,21 +1162,10 @@ export default class CharacterSheetContent {
     if (!button || button.tagName === 'SELECT') return;
     const action = button.dataset.sheetAction;
     if (action === 'weapon-carry') {
-      if (button.disabled) return;
-      const token = this.token;
-      const draw = button.dataset.weaponDraw === 'true';
-      this._run(
-        async () => {
-          if (this.services.playerGameplay)
-            await this.services.playerGameplay.setWeaponDrawn(token, draw);
-          else {
-            this.services.combat.setWeaponDrawn(token, draw);
-            await this.gameManager.sceneAutosave?.flush();
-          }
-        },
-        draw ? 'Weapon drawn.' : 'Weapon stowed.',
-        false
-      );
+      if (!button.disabled)
+        this._changeWeaponCarry(button.dataset.weaponDraw === 'true').catch((error) =>
+          this._failure(error, 'weaponCarry')
+        );
       return;
     }
     if (
@@ -1512,14 +1571,19 @@ export default class CharacterSheetContent {
     )) {
       input.disabled =
         busy || !!movementBusy || !!this.gameManager.token3DAdapter?.isWallAttached?.(this.token);
-      if (
-        input.dataset.characterCondition === 'prone' &&
-        conditions.includes('prone') &&
-        (this.services.playerGameplay ||
-          this.services.sheetContext === 'library' ||
-          !this.services.combat.standingAvailability(this.token, this._renderCharacter).allowed)
-      )
-        input.disabled = true;
+      const condition = input.dataset.characterCondition;
+      if (condition) {
+        const status = conditionEditAvailability(
+          this.gameManager,
+          this.services,
+          this.token,
+          condition,
+          !conditions.includes(condition),
+          this._renderCharacter
+        );
+        input.disabled ||= !status.allowed;
+        input.title = status.reason || '';
+      }
     }
     this._restrictContextControls();
     if (this._renderCharacter) {
@@ -1560,7 +1624,7 @@ export default class CharacterSheetContent {
           ? '[data-sheet-action="movement-mode"],[data-sheet-action="movement-style"]'
           : '[data-sheet-section="combat"],[data-sheet-section="noncombat"]') +
         (libraryContext ? ',[data-targeting-tag]' : '') +
-        (player ? ',[data-character-condition],[data-character-field^="fallTraits."]' : '')
+        (player ? ',[data-character-field^="fallTraits."]' : '')
     )) {
       control.disabled = true;
       control.title = libraryContext

@@ -29,7 +29,6 @@ test.beforeAll(async () => {
     {
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE: undefined },
     }
   );
   url = await new Promise((resolve, reject) => {
@@ -101,6 +100,45 @@ async function floorPoint(page, gridX, gridY) {
     { gridX, gridY }
   );
 }
+
+test('Terrain Mode fits the sidebar without a Wall tool', async ({ page }) => {
+  await openCampaign(page, 'Terrain tools layout');
+  await page.getByRole('tab', { name: /Map creation/ }).click();
+  await page.getByText('Terrain Mode', { exact: true }).click();
+  const tools = page.locator('#terrain-tools');
+  await expect(tools).toBeVisible();
+  for (const width of [1280, 800, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    const overflow = await tools.evaluate((root) => {
+      const bounds = root.getBoundingClientRect();
+      return [
+        ...root.querySelectorAll('.tool-group, .tool-buttons, .scale-mark, .setting-item, button'),
+      ]
+        .filter((element) => {
+          const box = element.getBoundingClientRect();
+          return (
+            box.width > 0 &&
+            (box.x < bounds.x - 1 ||
+              box.right > bounds.right + 1 ||
+              element.scrollWidth > element.clientWidth + 1)
+          );
+        })
+        .map((element) => element.id || element.className || element.textContent.trim());
+    });
+    expect.soft(overflow, `Terrain Mode at ${width}px`).toEqual([]);
+  }
+  expect.soft(await tools.getByRole('button', { name: /\bwall\b/i }).count()).toBe(0);
+  for (const name of [
+    'Raise terrain height',
+    'Lower terrain height',
+    'Paint difficult ground',
+    'Erase manual difficult ground',
+    'Undo terrain edit',
+    'Redo terrain edit',
+  ]) {
+    await expect(tools.getByRole('button', { name, exact: true })).toBeVisible();
+  }
+});
 
 test('difficult terrain painting is visible, undoable and persistent without changing ground height', async ({
   page,
@@ -345,6 +383,181 @@ async function openNpcSheet(page, characterId) {
   await expect(sheet).toBeVisible();
   return sheet;
 }
+
+test('the creature wheel shares committed statuses with the owner and keeps combat previews out', async ({
+  page,
+  browser,
+}) => {
+  const campaign = 'Radial statuses';
+  await openCampaign(page, campaign);
+  const ids = await page.evaluate(async () => {
+    const gm = window.gameManager,
+      { library } = gm.characterServices;
+    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+    const character = await library.create('Wheel tester', { tokenAppearance: 'knight' });
+    const { token } = await placeSavedCharacter(gm, character, 12, 12, { appearance: 'knight' });
+    const other = await library.create('Other creature', { tokenAppearance: 'mannequin' });
+    const { token: otherToken } = await placeSavedCharacter(gm, other, 15, 12, {
+      appearance: 'mannequin',
+    });
+    const invite = await library.store.sessionCall('createInvite', [
+      gm.campaign.id,
+      { name: 'Wheel player' },
+    ]);
+    await library.store.sessionCall('assignCharacter', [
+      gm.campaign.id,
+      invite.id,
+      character,
+      true,
+    ]);
+    await gm.sceneAutosave.flush();
+    return { character, token: token.id, other: otherToken.id, invite: invite.invite };
+  });
+  const context = await browser.newContext();
+  const player = await context.newPage();
+  const openWheel = async (viewer) => {
+    await viewer.bringToFront();
+    await expect(viewer.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden();
+    const point = await viewer.waitForFunction((id) => {
+      const gm = window.gameManager,
+        token = gm?.placedTokens.find((entry) => entry.id === id);
+      if (!token?.__threeMesh || gm.campaignViewBusy) return false;
+      const { camera, renderer, three } = gm.threeSceneManager;
+      const canvas = renderer.domElement,
+        rect = canvas.getBoundingClientRect();
+      for (const joint of ['Spine2', 'Hips', 'Head']) {
+        const bone = token.__threeMesh.getObjectByName(`mixamorig${joint}`);
+        if (!bone) continue;
+        const p = bone.getWorldPosition(new three.Vector3()).project(camera);
+        const x = Math.round(rect.left + ((p.x + 1) / 2) * rect.width);
+        const y = Math.round(rect.top + ((1 - p.y) / 2) * rect.height);
+        if (
+          document.elementFromPoint(x, y) === canvas &&
+          gm.pickingService.pickGroundSync(x, y, canvas)?.token === token
+        )
+          return { x, y };
+      }
+      return false;
+    }, ids.token);
+    const { x, y } = await point.jsonValue();
+    await viewer.mouse.click(x, y, { button: 'right' });
+    const menu = viewer.getByRole('dialog', { name: 'Token commands for Wheel tester' });
+    await expect(menu).toBeVisible();
+    return menu;
+  };
+  try {
+    await player.goto(`${url}/player.html#invite=${encodeURIComponent(ids.invite)}`);
+    await player.waitForFunction(() => window.gameManager?.playerApplication);
+    const dmWheel = await openWheel(page);
+    await expect(dmWheel.locator('path[data-action-id]')).toHaveCount(3);
+    const clickIcon = async (viewer, icon) => {
+      const { x, y, width, height } = await icon.boundingBox();
+      await viewer.mouse.click(x + width / 2, y + height / 2);
+    };
+    await clickIcon(page, dmWheel.locator('.radial-action-node[data-action-id="statuses"]'));
+    const marked = (wheel, status) => wheel.getByRole('button', { name: status, exact: true });
+    await expect(marked(dmWheel, 'Blinded')).toBeVisible();
+    await clickIcon(
+      page,
+      dmWheel.locator('.radial-status-name[data-sub-action-id="status-blinded"]')
+    );
+    await expect(marked(dmWheel, 'Blinded')).toHaveAttribute('aria-pressed', 'true');
+    await player.waitForFunction(
+      (id) => window.gameManager?.characterServices?.library.get(id).conditions.includes('blinded'),
+      ids.character
+    );
+    const ownWheel = await openWheel(player);
+    await ownWheel.getByRole('button', { name: 'Statuses', exact: true }).press('Enter');
+    await expect(ownWheel.locator('path[aria-pressed]')).toHaveCount(10);
+    await expect(marked(ownWheel, 'Blinded')).toHaveAttribute('aria-pressed', 'true');
+    await marked(ownWheel, 'Restrained').press('Enter');
+    await expect(marked(ownWheel, 'Restrained')).toHaveAttribute('aria-pressed', 'true');
+    await expect(marked(dmWheel, 'Restrained')).toHaveAttribute('aria-pressed', 'true');
+    await ownWheel.getByRole('button', { name: 'Character Sheet', exact: true }).press('Enter');
+    const sheet = player.getByRole('dialog', { name: 'Character sheets' });
+    await sheet.getByRole('button', { name: 'Core', exact: true }).click();
+    await expect(sheet.getByLabel('Restrained condition')).toBeChecked();
+    await sheet.getByLabel('Blinded condition').click();
+    await expect(sheet.getByLabel('Blinded condition')).not.toBeChecked();
+    await expect(marked(dmWheel, 'Blinded')).toHaveAttribute('aria-pressed', 'false');
+    await sheet.getByRole('button', { name: 'Close character sheets' }).click();
+    await openWheel(player);
+    await ownWheel.getByRole('button', { name: 'Statuses', exact: true }).press('Enter');
+    await page.evaluate(async (id) => {
+      const gm = window.gameManager;
+      gm.characterServices.combat.startTurn(gm.placedTokens.find((t) => t.id === id));
+      await gm.sceneAutosave.flush();
+    }, ids.other);
+    await expect(marked(ownWheel, 'Restrained')).toHaveAttribute('aria-disabled', 'true');
+    await page.evaluate(async (id) => {
+      const gm = window.gameManager;
+      gm.characterServices.combat.endTurn();
+      gm.characterServices.combat.startTurn(gm.placedTokens.find((t) => t.id === id));
+      await gm.sceneAutosave.flush();
+    }, ids.token);
+    await expect(marked(ownWheel, 'Restrained')).not.toHaveAttribute('aria-disabled', 'true');
+    await marked(ownWheel, 'Blinded').press('Space');
+    await expect(marked(dmWheel, 'Blinded')).toHaveAttribute('aria-pressed', 'true');
+    await marked(ownWheel, 'Blinded').press('Space');
+    await expect(marked(dmWheel, 'Blinded')).toHaveAttribute('aria-pressed', 'false');
+    await page.evaluate(async () => {
+      const gm = window.gameManager;
+      gm.characterServices.combat.endCombat();
+      await gm.sceneAutosave.flush();
+    });
+    await player.keyboard.press('Escape');
+    await page.reload();
+    await page
+      .getByRole('dialog', { name: 'Choose your campaign' })
+      .locator('article', { hasText: campaign })
+      .getByRole('button', { name: 'Open', exact: true })
+      .click();
+    await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+    const reopened = await openWheel(page);
+    await reopened.getByRole('button', { name: 'Statuses', exact: true }).press('Enter');
+    await expect(marked(reopened, 'Restrained')).toHaveAttribute('aria-pressed', 'true');
+    await marked(reopened, 'Restrained').click();
+    await expect(marked(reopened, 'Restrained')).toHaveAttribute('aria-pressed', 'false');
+    await reopened.getByRole('button', { name: 'Emotes', exact: true }).press('Enter');
+    await expect(reopened.getByRole('button', { name: 'Wave', exact: true })).toBeVisible();
+    await expect(reopened.locator('path[data-sub-action-id]')).toHaveCount(26);
+    // The icons are decorations. Their centers must land on the corresponding interactive sectors.
+    const missed = await reopened.locator('.radial-submenu-icon').evaluateAll((icons) =>
+      icons
+        .filter((icon) => {
+          const { x, y, width, height } = icon.getBoundingClientRect();
+          return (
+            document
+              .elementFromPoint(x + width / 2, y + height / 2)
+              ?.getAttribute('data-sub-action-id') !== icon.dataset.subActionId
+          );
+        })
+        .map((icon) => icon.dataset.subActionId)
+    );
+    expect(missed).toEqual([]);
+    await page.keyboard.press('Escape');
+    await openWheel(player);
+    await ownWheel.getByRole('button', { name: 'Emotes', exact: true }).press('Enter');
+    const drink = ownWheel.getByRole('button', { name: /drink/i });
+    await drink.press('Enter');
+    await Promise.all(
+      [player, page].map((viewer) =>
+        expect
+          .poll(() =>
+            viewer.evaluate((id) => {
+              const gm = window.gameManager,
+                t = gm.placedTokens.find((actor) => actor.id === id);
+              const data = gm.token3DAdapter._tokenAnimationData.get(t);
+              return data?.actions[data.current]?.getClip().name;
+            }, ids.token)
+          )
+          .toBe('Drink')
+      )
+    );
+  } finally {
+    await context.close();
+  }
+});
 
 test('the local app opens a real campaign when external engine CDNs are unavailable', async ({
   page,
@@ -881,10 +1094,16 @@ test('DM cards create, drag, transfer and reopen the same character, with simpli
   await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
   expect(
     await page.evaluate(
-      (id) => window.gameManager.characterServices.library.get(id).tokenAppearance,
-      id
+      ({ id, tokenId }) => {
+        const gm = window.gameManager;
+        return {
+          appearance: gm.characterServices.library.get(id).tokenAppearance,
+          placedType: gm.placedTokens.find((token) => token.id === tokenId)?.type,
+        };
+      },
+      { id, tokenId }
     )
-  ).toBe('knight');
+  ).toEqual({ appearance: 'knight', placedType: 'knight' });
 });
 
 test('character groups collapse, creation uses a dialog, and map removal keeps the saved record', async ({
@@ -897,10 +1116,19 @@ test('character groups collapse, creation uses a dialog, and map removal keeps t
   await create.click();
   const dialog = page.getByRole('dialog', { name: 'Create Character', exact: true });
   await expect(dialog.getByLabel('New saved character name')).toBeFocused();
-  await expect(dialog.locator('datalist option[value="Zombie"]')).toHaveAttribute(
-    'label',
-    'Zombie'
-  );
+  const creatureType = dialog.getByRole('combobox', { name: 'Creature type', exact: true });
+  await expect(creatureType).toHaveValue('mannequin');
+  await expect(creatureType.locator('option:not(:disabled)')).toHaveText([
+    'Mannequin',
+    'Knight',
+    'Mutant',
+    'Female Archer',
+    'Armored Knight',
+    'Zombie',
+    ...(process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+      ? ['Elf (female)', 'Elf (male)', 'Orc (female)', 'Orc (male)', 'Imp', 'Puglin']
+      : []),
+  ]);
   await expect(dialog.getByLabel('NPC disposition')).toBeHidden();
   await dialog.getByLabel('Character type').selectOption('npc');
   await expect(dialog.getByLabel('NPC disposition')).toBeVisible();
@@ -968,6 +1196,42 @@ test('character groups collapse, creation uses a dialog, and map removal keeps t
   expect(scrolling.overflow).toBe('visible');
   expect(scrolling.nestedOverflow).toBeLessThanOrEqual(1);
   expect(scrolling.bladeScrolls).toBe(true);
+});
+
+test('the DM can place a character again when only the removed token had a creature type', async ({
+  page,
+}) => {
+  await openCampaign(page, 'Returning scout');
+  const id = await page.evaluate(async () => {
+    const gm = window.gameManager;
+    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+    const library = gm.characterServices.library;
+    const id = await library.create('Scout', { tokenAppearance: '' });
+    await library.flush();
+    await placeSavedCharacter(gm, id, 12, 12, { appearance: 'knight' });
+    return id;
+  });
+  const card = page.locator(`[data-roster-character="${id}"]`);
+  const remove = card.getByRole('button', { name: 'Remove from map', exact: true });
+  const place = card.getByRole('button', { name: 'Place', exact: true });
+  await card.locator(':scope > summary').click();
+  await remove.click();
+  await expect(place).toBeEnabled();
+  await expect(card).toHaveAttribute('draggable', 'true');
+  await place.click();
+  await expect(place).toHaveAttribute('aria-pressed', 'true');
+  const point = await floorPoint(page, 13, 12);
+  await page.mouse.click(point.x, point.y);
+  await expect(remove).toBeEnabled();
+  const saved = await page.evaluate((id) => {
+    const library = window.gameManager.characterServices.library;
+    const { creatures } = JSON.parse(library.savedScene);
+    return { model: library.get(id).tokenAppearance, creatures };
+  }, id);
+  expect(saved.model).toBe('knight');
+  expect(saved.creatures).toEqual([
+    expect.objectContaining({ characterId: id, type: 'knight', gridX: 13, gridY: 12 }),
+  ]);
 });
 
 test('assigned player cards place through the host without showing unassigned characters or creation controls', async ({
@@ -1080,7 +1344,7 @@ test('assigned player cards place through the host without showing unassigned ch
   }
 });
 
-test('all views show blades drawing and stowing while bows stay in hand', async ({
+test('DM, owner and peer agree on carry slots while one equipped weapon is drawn', async ({
   page,
   browser,
 }) => {
@@ -1093,6 +1357,7 @@ test('all views show blades drawing and stowing while bows stay in hand', async 
     const add = async (name, weapon, appearance, x) => {
       const id = await library.create(name, { tokenAppearance: appearance });
       await library.add(id, weapon, { equip: true });
+      if (weapon === 'item:longsword') await library.add(id, 'item:dagger', { equip: true });
       const { token } = await placeSavedCharacter(gm, id, x, 12, { appearance });
       const invite = await library.store.sessionCall('createInvite', [gm.campaign.id, { name }]);
       await library.store.sessionCall('assignCharacter', [gm.campaign.id, invite.id, id, true]);
@@ -1120,28 +1385,71 @@ test('all views show blades drawing and stowing while bows stay in hand', async 
       join(contexts[0], playerInvite),
       join(contexts[1], peerInvite),
     ]);
-    const allMounted = async (bone, id = tokenId) => {
+    const allMounted = async (bone, id = tokenId, prop = 'EquippedWeapon', appearance = null) => {
       await Promise.all(
         [page, player, peer].map((viewer) =>
           viewer.waitForFunction(
-            ({ id, bone }) =>
-              window.gameManager?.placedTokens
-                .find((t) => t.id === id)
-                ?.__threeMesh?.getObjectByName('EquippedWeapon')?.parent?.name === bone,
-            { id, bone }
+            ({ id, bone, prop, appearance, hasArt }) => {
+              const mesh = window.gameManager?.placedTokens.find((t) => t.id === id)?.__threeMesh;
+              if (!mesh) return false;
+              const weapon = mesh.getObjectByName(prop);
+              return hasArt
+                ? !!weapon?.userData.weaponAppearance &&
+                    (!appearance || weapon.userData.weaponAppearance === appearance) &&
+                    weapon.parent?.name === bone
+                : !weapon;
+            },
+            {
+              id,
+              bone,
+              prop,
+              appearance,
+              hasArt: !!process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+            }
           )
         )
       );
     };
-    await Promise.all([allMounted('mixamorigSpine2'), allMounted('mixamorigLeftHand', archerId)]);
+    await Promise.all([
+      allMounted('mixamorigSpine2'),
+      allMounted('mixamorigSpine2', archerId),
+      allMounted('mixamorigHips', tokenId, 'CarriedWeapon:hip'),
+    ]);
     const archer = peer.locator('[data-player-character]').filter({ hasText: 'Carry Archer' });
     await archer.locator(':scope > summary').click();
     await archer.getByRole('button', { name: 'Open sheet' }).click();
     const archerSheet = peer.getByRole('dialog', { name: 'Character sheets' });
     await archerSheet.getByRole('button', { name: 'Combat', exact: true }).click();
     const bow = archerSheet.getByRole('button', { name: 'Use Longbow', exact: true });
+    await expect(bow).toBeDisabled();
+    await archerSheet.getByRole('button', { name: 'Draw weapon' }).click();
     await expect(bow).toBeEnabled();
-    await expect(archerSheet.getByRole('button', { name: 'Draw weapon' })).toHaveCount(0);
+    await allMounted('mixamorigLeftHand', archerId);
+    if (process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE) {
+      const stringTravel = await peer.evaluate(async (id) => {
+        const { positionBowString } = await import('/src/scene/token-adapter/CombatProps.js');
+        const gm = window.gameManager;
+        const weapon = gm.placedTokens
+          .find((t) => t.id === id)
+          .__threeMesh.getObjectByName('EquippedWeapon');
+        const model = weapon.children[0];
+        const { nock } =
+          gm.modelAssetCache.getModelDescriptor('hearthfold-weapon-bow').equipment.attachments;
+        const string = model.getObjectByName('HF_Wep_Bow_Iron_01_StringUpper');
+        const rest = new gm.threeSceneManager.three.Vector3().fromArray(nock);
+        const anchor = string.worldToLocal(model.localToWorld(rest.clone()));
+        try {
+          positionBowString(
+            weapon,
+            model.localToWorld(rest.clone().add(new gm.threeSceneManager.three.Vector3(0, 0, -0.5)))
+          );
+          return rest.z - model.worldToLocal(string.localToWorld(anchor)).z;
+        } finally {
+          positionBowString(weapon);
+        }
+      }, archerId);
+      expect(stringTravel).toBeGreaterThan(0.25);
+    }
     const card = player.locator('[data-player-character]').filter({ hasText: 'Carry Knight' });
     await card.locator(':scope > summary').click();
     await card.getByRole('button', { name: 'Open sheet' }).click();
@@ -1156,16 +1464,76 @@ test('all views show blades drawing and stowing while bows stay in hand', async 
     const sword = sheet.getByRole('button', { name: 'Use Longsword', exact: true });
     const draw = sheet.getByRole('button', { name: 'Draw weapon' });
     const stow = sheet.getByRole('button', { name: 'Stow weapon' });
+    const dagger = sheet.getByRole('button', { name: 'Use Dagger', exact: true });
+    const picker = player.getByRole('dialog', { name: 'Choose a weapon to draw' });
+    const options = picker.getByLabel('Equipped weapon');
     await expect(sword).toBeDisabled();
     await draw.click();
+    await expect(picker).toContainText('Automatic: first equipped in inventory order');
+    await expect(options.locator('option:checked')).toHaveText('Longsword (back) — default');
+    await picker.getByRole('button', { name: 'Cancel' }).click();
+    await expect(picker).toHaveCount(0);
+    await expect(dagger).toBeDisabled();
+    await draw.click();
+    await options.selectOption({ label: 'Dagger (hip)' });
+    await picker.getByRole('button', { name: 'Draw weapon' }).click();
+    await expect(dagger).toBeEnabled();
+    await expect(sword).toBeDisabled();
+    await Promise.all([
+      allMounted('mixamorigRightHand', tokenId, 'EquippedWeapon', 'dagger'),
+      allMounted('mixamorigSpine2', tokenId, 'CarriedWeapon:back', 'longsword'),
+    ]);
+    await stow.click();
+    await expect(dagger).toBeDisabled();
+    await equipmentTab.click();
+    const preference = sheet.getByLabel('Weapon to draw');
+    await expect(preference).toHaveValue('');
+    await preference.selectOption({ label: 'Dagger (hip)' });
+    await combatTab.click();
+    await draw.click();
+    await expect(options.locator('option:checked')).toHaveText('Dagger (hip) — default');
+    await options.selectOption({ label: 'Longsword (back)' });
+    const viewers = [page, player, peer];
+    if (process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE) {
+      await Promise.all(
+        viewers.map((viewer) =>
+          viewer.evaluate((id) => {
+            const gm = window.gameManager;
+            const token = gm.placedTokens.find((t) => t.id === id);
+            const motion = gm.token3DAdapter._tokenAnimationData.get(token);
+            const completed = (window.completedSwordCarry = []);
+            const observe = ({ action }) => {
+              if (action === motion.actions.combatReadyWeaponCarry) completed.push('draw');
+              if (action === motion.actions.combatStowWeaponCarry) completed.push('stow');
+              if (completed.length === 2) motion.mixer.removeEventListener('finished', observe);
+            };
+            motion.mixer.addEventListener('finished', observe);
+          }, tokenId)
+        )
+      );
+    }
+    await picker.getByRole('button', { name: 'Draw weapon' }).click();
     await expect(sword).toBeEnabled();
     await allMounted('mixamorigRightHand');
+    await allMounted('mixamorigHips', tokenId, 'CarriedWeapon:hip');
     await equipmentTab.click();
     await expect(equipmentAttack).toBeEnabled();
     await combatTab.click();
     await stow.click();
     await expect(sword).toBeDisabled();
-    await allMounted('mixamorigSpine2');
+    await allMounted('mixamorigSpine2', tokenId, 'CarriedWeapon:back', 'longsword');
+    if (process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE) {
+      await Promise.all(
+        viewers.map((viewer) =>
+          expect
+            .poll(() => viewer.evaluate(() => window.completedSwordCarry))
+            .toEqual(['draw', 'stow'])
+        )
+      );
+    }
+    await equipmentTab.click();
+    await preference.selectOption('');
+    await combatTab.click();
     await page.evaluate(async (id) => {
       const gm = window.gameManager;
       gm.characterServices.combat.startTurn(gm.placedTokens.find((token) => token.id === id));
@@ -1184,8 +1552,12 @@ test('all views show blades drawing and stowing while bows stay in hand', async 
     });
     await expect(sheet.getByText('No active turn', { exact: true })).toBeVisible();
     await expect(sword).toBeDisabled();
-    await Promise.all([allMounted('mixamorigSpine2'), allMounted('mixamorigLeftHand', archerId)]);
-    await expect(bow).toBeEnabled();
+    await Promise.all([
+      allMounted('mixamorigSpine2'),
+      allMounted('mixamorigSpine2', archerId),
+      allMounted('mixamorigHips', tokenId, 'CarriedWeapon:hip'),
+    ]);
+    await expect(bow).toBeDisabled();
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }

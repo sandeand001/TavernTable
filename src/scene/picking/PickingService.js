@@ -7,6 +7,7 @@
 
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { connectionFeatureBounds } from '../../campaigns/CampaignConnections.js';
+import { castleLadderModel } from '../../config/assets/HearthfoldMinsterWatchAssets.js';
 import {
   SURFACE_BODY_RADIUS_FEET,
   WALKABLE_RAMP_NORMAL_Y,
@@ -543,6 +544,22 @@ export class PickingService {
       let closest = null;
       for (const connection of connections) {
         if (hiddenWindows.has(connection.id)) continue;
+        // A mapped window's facade lives in a separate coordinate space.
+        // Inside, only the local passage targets below represent that window.
+        const owner = connection.feature.mapId;
+        if (owner !== mapId && !world.sharesLocation(mapId, owner)) continue;
+        // The physical rails belong to the lower room. Pick the actual rungs
+        // on this floor, including the part that rises above the upper deck.
+        const model = connection.kind === 'ladder' && castleLadderModel(connection, mapId);
+        if (model) {
+          const ladder = gm.threeSceneManager.scene.getObjectByName(`Placeables:${model}`);
+          const hit = ladder?.visible && this._raycaster.intersectObject(ladder, false)[0];
+          if (hit && (!closest || hit.distance < closest.distance)) {
+            const { x, y, z } = hit.point;
+            closest = { connection, distance: hit.distance, world: { x, y, z } };
+          }
+          continue;
+        }
         for (const bounds of connectionFeatureBounds(world, connection, {
           mapId,
           geometry: gm.terrainEngine.geometry,

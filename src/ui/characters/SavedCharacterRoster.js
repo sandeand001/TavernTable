@@ -1,5 +1,6 @@
 import {
   CHARACTER_DEFINITIONS,
+  DEFAULT_CHARACTER_ID,
   getCharacterDefinition,
   hasCharacterAppearanceProvider,
 } from '../../config/CharacterCatalog.js';
@@ -51,8 +52,7 @@ export default class SavedCharacterRoster {
     this.createForm.setAttribute('aria-label', 'Create character');
     this.createForm.innerHTML = `
           <label>Name<input name="name" aria-label="New saved character name" maxlength="160" required autocomplete="off"></label>
-          <label>Creature type<input name="tokenAppearance" type="search" aria-label="Creature type" list="character-token-options" value="Mannequin" required autocomplete="off"></label>
-          <datalist id="character-token-options"></datalist>
+          <label>Creature type<select name="tokenAppearance" aria-label="Creature type" required></select></label>
           <label>Character<select name="characterKind" aria-label="Character type">
             <option value="pc">Player character</option><option value="npc">NPC</option>
           </select></label>
@@ -76,14 +76,9 @@ export default class SavedCharacterRoster {
       void this._perform(async () => {
         const field = this.createForm.elements.namedItem('name');
         const choice = this.createForm.elements.namedItem('tokenAppearance').value.trim();
-        const definition =
-          getCharacterDefinition(choice) ||
-          CHARACTER_DEFINITIONS.find((entry) => entry.label.toLowerCase() === choice.toLowerCase());
-        if (!definition || !hasCharacterAppearanceProvider(definition.id, this.gm.modelAssetCache))
-          throw new Error('Choose an available creature type');
-        await this.gm.token3DAdapter?.prepareTokenAppearance?.(definition.id);
+        const tokenAppearance = await this._prepareAppearance(choice);
         const id = await this.library.create(field.value, {
-          tokenAppearance: definition.id,
+          tokenAppearance,
           characterKind: this.createForm.elements.namedItem('characterKind').value,
           disposition: this.createForm.elements.namedItem('disposition').value,
         });
@@ -146,7 +141,7 @@ export default class SavedCharacterRoster {
             return;
           }
           const appearance = this._appearanceFor(id);
-          if (!appearance) throw new Error('Choose a canonical Next sprite before placement');
+          if (!appearance) throw new Error('Choose a creature type before placement');
           this.gm.tokenManager.selectSavedCharacter(id, appearance);
           await this.gm.token3DAdapter.setSelectedToken(null);
           this.status.textContent = `Click a supported floor to place ${this.library.get(id).name}.`;
@@ -158,11 +153,11 @@ export default class SavedCharacterRoster {
           await this.gm.sceneAutosave?.flush({ waitForScene: false });
           const token = this.gm.placedTokens.find((entry) => entry.characterSheetId === id);
           if (!token) throw new Error('This character is not placed on a map');
+          // An older sheet may have its only model reference on the placed token.
           if (!this.library.get(id).tokenAppearance) {
-            const appearance = this._appearanceFor(id);
-            if (!appearance)
-              throw new Error('The placed character has no sprite appearance to save');
-            await this.library.edit(id, { tokenAppearance: appearance });
+            const tokenAppearance = this._appearanceFor(id);
+            if (!tokenAppearance) throw new Error('This token has no creature type to save');
+            await this.library.edit(id, { tokenAppearance });
             if (!this.gm.placedTokens.includes(token) || token.characterSheetId !== id)
               throw new Error('The character placement changed before removal');
           }
@@ -174,7 +169,19 @@ export default class SavedCharacterRoster {
     });
     this.root.addEventListener('change', (event) => {
       const control = event.target;
-      if (control.dataset.rosterDisposition)
+      if (control.dataset.rosterAppearance)
+        void this._perform(async () => {
+          const id = control.dataset.rosterAppearance;
+          const choice = control.value;
+          control.value = '';
+          const tokenAppearance = await this._prepareAppearance(choice);
+          if (this._appearanceFor(id))
+            throw new Error('This character already has a creature type');
+          await this.library.edit(id, { tokenAppearance });
+          notifyCharacterChanged(this.gm, id);
+          this.status.textContent = 'Creature type saved. Choose Place or drag the character.';
+        });
+      else if (control.dataset.rosterDisposition)
         void this._perform(async () => {
           await this.library.edit(control.dataset.rosterDisposition, {
             disposition: control.value,
@@ -359,6 +366,16 @@ export default class SavedCharacterRoster {
     }
   }
 
+  async _prepareAppearance(choice) {
+    const definition =
+      getCharacterDefinition(choice) ||
+      CHARACTER_DEFINITIONS.find((entry) => entry.label.toLowerCase() === choice.toLowerCase());
+    if (!definition || !hasCharacterAppearanceProvider(definition.id, this.gm.modelAssetCache))
+      throw new Error('Choose an available creature type');
+    await this.gm.token3DAdapter?.prepareTokenAppearance?.(definition.id);
+    return definition.id;
+  }
+
   _appearanceFor(id) {
     const token = this.gm.placedTokens.find((entry) => entry.characterSheetId === id);
     const type = this.library.get(id).tokenAppearance || token?.type;
@@ -461,7 +478,10 @@ export default class SavedCharacterRoster {
   render() {
     const selected = this.gm.tokenManager.selectedSavedCharacterId;
     const term = this.search.value.trim().toLocaleLowerCase();
-    const protectedAccess = this.gm.modelAssetCache?.hasProtectedAssetKeyProvider?.() === true;
+    const choices = CHARACTER_DEFINITIONS.filter((entry) =>
+      hasCharacterAppearanceProvider(entry.id, this.gm.modelAssetCache)
+    );
+    const choiceSignature = choices.map((entry) => entry.id).join(',');
     const rows = this.library
       .list()
       .filter((character) =>
@@ -493,7 +513,7 @@ export default class SavedCharacterRoster {
     const signature = JSON.stringify([
       rows,
       selected,
-      protectedAccess,
+      choiceSignature,
       this.players,
       maps,
       [...this.placementAreas],
@@ -518,15 +538,22 @@ export default class SavedCharacterRoster {
           const ready =
             !!character.appearance &&
             hasCharacterAppearanceProvider(character.appearance, this.gm.modelAssetCache);
+          const missing = !character.placed && !character.appearance;
+          const picker = missing
+            ? `<label>Creature type<select data-roster-appearance="${escape(character.id)}">
+                <option value="" disabled selected>Choose a model to place</option>
+                ${choices.map(({ id, label }) => `<option value="${escape(id)}">${escape(label)}</option>`).join('')}
+              </select></label>`
+            : '';
           return renderCharacterCard(character, {
             attributes: `data-roster-character="${escape(character.id)}" data-sheet-key="roster-character:${escape(character.id)}" data-placement-ready="${ready}"`,
             expanded: expanded.has(character.id),
             draggable: ready,
-            content: `${character.placed ? `<small>${escape(character.location)}</small>` : ''}
+            content: `${character.placed ? `<small>${escape(character.location)}</small>` : picker}
           <div class="saved-character-actions">
             <button type="button" data-roster-action="open">Open sheet</button>
             <button type="button" data-roster-action="${character.placed ? 'focus' : 'place'}"
-              ${ready ? '' : 'data-static-disabled disabled title="Token appearance unavailable"'}
+              ${ready ? '' : `data-static-disabled disabled title="${missing ? 'Choose a creature type first' : 'Token appearance unavailable'}"`}
               aria-pressed="${selected === character.id}">${character.placed ? 'Focus' : 'Place'}</button>
             ${character.placed ? '<button type="button" data-roster-action="remove">Remove from map</button>' : ''}
             <details data-character-assign ${assigning.has(character.id) ? 'open' : ''}><summary>Assign</summary>${this._assignmentControls(character.id)}
@@ -546,19 +573,14 @@ export default class SavedCharacterRoster {
       );
       reconcileContent(this.list, markup, focused);
     }
-    const choices = CHARACTER_DEFINITIONS.filter((entry) =>
-      hasCharacterAppearanceProvider(entry.id, this.gm.modelAssetCache)
-    );
-    const choiceSignature = choices.map((entry) => entry.id).join(',');
-    const datalist = this.createForm.querySelector('datalist');
-    if (datalist.dataset.choices !== choiceSignature) {
-      datalist.innerHTML = choices
-        .map(
-          (entry) =>
-            `<option value="${escape(entry.label)}" label="${escape(entry.label)}"></option>`
-        )
-        .join('');
-      datalist.dataset.choices = choiceSignature;
+    const picker = this.createForm.elements.namedItem('tokenAppearance');
+    if (picker.dataset.choices !== choiceSignature) {
+      const current = picker.dataset.choices === undefined ? DEFAULT_CHARACTER_ID : picker.value;
+      picker.innerHTML = `<option value="" disabled hidden>Choose a creature type</option>${choices
+        .map((entry) => `<option value="${escape(entry.id)}">${escape(entry.label)}</option>`)
+        .join('')}`;
+      picker.value = choices.some((entry) => entry.id === current) ? current : '';
+      picker.dataset.choices = choiceSignature;
     }
     const playersMarkup =
       this.players

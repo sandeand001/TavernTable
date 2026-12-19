@@ -1,9 +1,13 @@
 import CampaignWorld, { focusCampaignSceneView } from './CampaignWorld.js';
 import CombatSession from '../entities/characters/CombatSession.js';
+import { setCharacterCondition } from '../entities/characters/CharacterConditions.js';
 import { createMovementMediaContext, waterRequiresSwimming } from '../terrain/MovementMedia.js';
 import { planSurfaceClimb, openingSurfaceGrip } from './CampaignSurfaceClimb.js';
 import { planSurfaceClimbApproach } from './CampaignSurfaceApproach.js';
-import { postureChangeAvailability } from '../entities/creatures/movement/postureClearance.js';
+import {
+  postureChangeAvailability,
+  proneConditionClearance,
+} from '../entities/creatures/movement/postureClearance.js';
 import {
   createMediumMovementContext,
   planMediumTransition,
@@ -72,6 +76,8 @@ import { COVER_POSES } from '../config/token-adapter/CoverMetrics.js';
 import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { combatVisualForUse } from '../entities/characters/combat/ActionVisuals.js';
+import { postActionRolls } from '../entities/characters/combat/HitDamage.js';
+import { spellSaveRequest, spellSaveRoll } from '../entities/characters/combat/SpellImpacts.js';
 import { canReplayAttackFrom } from '../entities/characters/combat/AttackSeries.js';
 import {
   defenceRequestFor,
@@ -134,6 +140,31 @@ function canPlayerEmote(saved, character, library, world) {
     !library.rules.movementImpaired(character) &&
     !character.conditions.includes('prone')
   );
+}
+
+function conditionAvailability(actor, combat, activeAssigned, status = null) {
+  if (!activeAssigned)
+    return {
+      allowed: false,
+      code: 'actor-forbidden',
+      reason: 'Choose your active assigned creature',
+    };
+  status ??= combat.status(actor);
+  if (status.active && !status.isTurn)
+    return { allowed: false, code: 'not-your-turn', reason: "Wait for this creature's turn" };
+  if (status.busy || status.queuedAttacks || combat.hasPendingDefence())
+    return {
+      allowed: false,
+      code: 'condition-busy',
+      reason: 'Finish the current action, movement or save before editing conditions',
+    };
+  if (['wall', 'grip', 'ledge'].includes(actor.pose.kind))
+    return {
+      allowed: false,
+      code: 'condition-pose',
+      reason: 'Leave the wall or ledge before editing conditions',
+    };
+  return { allowed: true, code: 'allowed', reason: null };
 }
 
 export function gameplayError(message, code, status = 422) {
@@ -210,8 +241,7 @@ function combatRuntime(scene, library, undo, getLocationId) {
     const retained = entries.filter((entry) =>
       history.some((row) => row.sequence === entry.sequence && !row.undone)
     );
-    combat.status(actor);
-    combat.states.get(actor).undo = copy(retained);
+    if (retained.length) combat._state(actor).undo = copy(retained);
   }
   return { actors, combat };
 }
@@ -272,10 +302,22 @@ export function playerGameplayState(
     (actor) => actor.id === pending?.visual.resolution.targetId && owned.has(actor.characterSheetId)
   );
   const defence = defender ? defenceRequestFor(runtime.combat, defender) : null;
+  const saves = runtime.combat.pendingSpell
+    ? runtime.actors.flatMap((actor) => {
+        if (
+          !owned.has(actor.characterSheetId) ||
+          library.get(actor.characterSheetId).characterKind === 'npc'
+        )
+          return [];
+        const request = spellSaveRequest(runtime.combat, actor);
+        return request ? [request] : [];
+      })
+    : [];
   return {
     version: 1,
     commands: [...PLAYER_COMMAND_KINDS],
     defenceRequests: defence ? [defence] : [],
+    ...(runtime.combat.pendingSpell ? { spellSavesPending: true, spellSaveRequests: saves } : {}),
     turn: runtime.combat.active
       ? {
           active: true,
@@ -320,6 +362,7 @@ export function playerGameplayState(
           getTokenMovementBudgetMode(actor)
         );
         const defencePending = runtime.combat.hasPendingDefence();
+        const savesPending = !!runtime.combat.pendingSpell;
         const permittedTurn = (!status.active || status.isTurn) && !defencePending;
         const saved = scene.creatures.find((entry) => entry.id === actor.id);
         const climbing = runtime.combat.climbingMovementBudget(actor);
@@ -439,6 +482,12 @@ export function playerGameplayState(
           mapId: actor.mapId,
           ...(carry ? { weaponCarry: { itemId: carry.itemId, drawn: carry.drawn } } : {}),
           availability: {
+            'condition.set': conditionAvailability(
+              actor,
+              runtime.combat,
+              !observerSight || observerSight.tokenId === actor.id,
+              status
+            ),
             'weapon.draw': runtime.combat.weaponCarryAvailability(actor, true),
             'weapon.stow': runtime.combat.weaponCarryAvailability(actor, false),
             'action.undo': {
@@ -510,6 +559,9 @@ export function playerGameplayState(
             },
             roll: { allowed: true, code: 'allowed' },
             'initiative.roll': { allowed: true, code: 'allowed' },
+            'spell.save': saves.some(({ tokenId }) => tokenId === actor.id)
+              ? { allowed: true, code: 'allowed' }
+              : { allowed: false, code: 'spell-save-unavailable' },
             'flight.takeoff': {
               visible: !flying && movementSpeed(flightCharacter, 'fly') > 0,
               allowed: canTakeOff,
@@ -561,25 +613,36 @@ export function playerGameplayState(
               reason: canTraverse ? null : 'Choose a supported actor pose on an eligible turn',
             },
             'turn.end': {
-              allowed: status.isTurn && !status.busy && !defencePending,
-              code: defencePending
-                ? 'defence-pending'
-                : status.isTurn && !status.busy
-                  ? 'allowed'
-                  : 'not-your-turn',
-              ...(status.queuedAttacks
-                ? { reason: 'End your turn and play the resolved attacks.' }
-                : {}),
+              allowed: status.isTurn && !status.busy && !defencePending && !savesPending,
+              code: savesPending
+                ? 'spell-saves-pending'
+                : defencePending
+                  ? 'defence-pending'
+                  : status.isTurn && !status.busy
+                    ? 'allowed'
+                    : 'not-your-turn',
+              ...(savesPending
+                ? { reason: 'Resolve the pending spell saving throws first.' }
+                : status.queuedAttacks
+                  ? { reason: 'End your turn and play the resolved attacks.' }
+                  : {}),
             },
             'attack.finish': {
-              allowed: status.isTurn && !!status.queuedAttacks && !status.busy && !defencePending,
-              code: defencePending
-                ? 'defence-pending'
-                : status.queuedAttacks
-                  ? status.busy
-                    ? 'busy'
-                    : 'allowed'
-                  : 'no-attacks',
+              allowed:
+                status.isTurn &&
+                !!status.queuedAttacks &&
+                !status.busy &&
+                !defencePending &&
+                !savesPending,
+              code: savesPending
+                ? 'spell-saves-pending'
+                : defencePending
+                  ? 'defence-pending'
+                  : status.queuedAttacks
+                    ? status.busy
+                      ? 'busy'
+                      : 'allowed'
+                    : 'no-attacks',
             },
             remove: {
               allowed:
@@ -2019,6 +2082,32 @@ export async function executePlayerCommand(
       };
     return result;
   }
+  if (command.kind === 'condition.set') {
+    const availability = conditionAvailability(
+      actor,
+      runtime.combat,
+      actor?.characterSheetId &&
+        ownedIds.includes(actor.characterSheetId) &&
+        actor.id === command.observerTokenId
+    );
+    if (!availability.allowed)
+      throw gameplayError(
+        availability.reason,
+        availability.code,
+        availability.code === 'actor-forbidden' ? 403 : 422
+      );
+    const { condition, active } = command.payload;
+    if (condition === 'prone' && active) {
+      const clearance = proneConditionClearance(
+        postureGeometryContext(runtime, actor),
+        actor,
+        library.get(actor.characterSheetId)
+      );
+      if (!clearance.allowed) throw gameplayError(clearance.reason, 'condition-pose');
+    }
+    await setCharacterCondition(library, actor.characterSheetId, condition, active);
+    return { scene, receipt: { type: command.kind, tokenId: actor.id, costFeet: 0 } };
+  }
   if (command.kind === 'weapon.draw' || command.kind === 'weapon.stow') {
     if (
       !actor?.characterSheetId ||
@@ -2030,10 +2119,7 @@ export async function executePlayerCommand(
         'actor-forbidden',
         403
       );
-    const draw = command.kind === 'weapon.draw';
-    const availability = runtime.combat.weaponCarryAvailability(actor, draw);
-    if (!availability.allowed) throw gameplayError(availability.reason, availability.code);
-    runtime.combat.setWeaponDrawn(actor, draw);
+    runtime.combat.setWeaponDrawn(actor, command.kind === 'weapon.draw', command.payload.itemId);
     const next = { ...scene, combat: runtime.combat.snapshot() };
     encodeScene(next, { ruleset: library.ruleset, library });
     return { scene: next, receipt: { type: command.kind, tokenId: actor.id } };
@@ -2637,6 +2723,7 @@ export async function executePlayerCommand(
       savedActor.pose.kind === 'ground' && !character.conditions.includes('prone')
         ? (result.visual ?? combatVisualForUse(result, character, library.catalog))
         : null;
+    const followupRolls = postActionRolls(result, library.ruleset);
     return {
       scene: next,
       receipt: {
@@ -2646,12 +2733,60 @@ export async function executePlayerCommand(
         cost: result.cost,
         sequence: result.sequence,
         ...(visual ? { visual } : {}),
+        ...(followupRolls.length ? { followupRolls } : {}),
         ...(result.attackResponse ? { attackResponse: result.attackResponse } : {}),
         ...(result.visualDeferred ? { visualDeferred: true } : {}),
+        ...(runtime.combat.pendingSpell?.sequence === result.sequence
+          ? { spellSavesPending: true }
+          : {}),
         ...(roll ? { roll, rolls } : {}),
       },
       undoReceipts: copy(runtime.combat.states.get(actor).undo),
     };
+  }
+  if (command.kind === 'spell.save') {
+    if (
+      !actor ||
+      !ownedIds.includes(actor.characterSheetId) ||
+      library.get(actor.characterSheetId).characterKind === 'npc'
+    )
+      throw gameplayError(
+        'Only the assigned player can answer this save',
+        'spell-save-forbidden',
+        403
+      );
+    if (spellSaveRequest(runtime.combat, actor)?.sequence !== command.payload.sequence)
+      throw gameplayError('This spell save is no longer pending', 'spell-save-unavailable', 409);
+    const request = spellSaveRoll(runtime.combat, actor, command.payload.sequence);
+    const targeting = new ServerTargeting({ runtime, scene, library, actor, ownedIds });
+    const roll = await dice.roll(
+      { ...request, mode: command.payload.mode, diceColor: command.payload.diceColor },
+      targeting.rollContext()
+    );
+    roll.mapId = actor.mapId;
+    const receipt = { type: 'spell.save', tokenId: actor.id, roll };
+    if (roll.rerollRequired) return { scene, receipt: { ...receipt, rerollRequired: true } };
+    const result = await runtime.combat.resolveSpellSave(
+      actor,
+      command.payload.sequence,
+      roll,
+      (id) => targeting.getAttackTarget(id)
+    );
+    await library.flush();
+    const next = copy(scene);
+    next.combat = runtime.combat.snapshot();
+    encodeScene(next, { ruleset: library.ruleset, library });
+    const visual = result.use?.visual;
+    const caster = visual?.spellImpact && next.creatures.find(({ id }) => id === result.casterId);
+    const spellVisual =
+      caster?.pose.kind === 'ground'
+        ? receiptVisualPresentation(
+            visual.spellImpact.castId,
+            { kind: 'action.use', tokenId: result.casterId, visual },
+            next
+          )
+        : null;
+    return { scene: next, receipt: { ...receipt, ...(spellVisual ? { spellVisual } : {}) } };
   }
   if (command.kind === 'attack.finish') {
     const finished = runtime.combat.finishAttackSeries(actor);
@@ -2671,28 +2806,33 @@ export async function executePlayerCommand(
     });
     const scope = runtime.combat.captureRoll(actor);
     const damage = command.payload.attackDamage;
-    const request = damage
+    const followup = command.payload.followupDamage;
+    const parent = damage ?? followup;
+    const request = parent
       ? {
-          ...(damage.bonus
-            ? runtime.combat.bonusDamageRequest(actor, damage.sequence, damage.bonus)
-            : runtime.combat.attackDamageRequest(actor, damage.sequence, damage.part)),
+          ...(followup
+            ? runtime.combat.followupDamageRequest(actor, followup.sequence, followup.part)
+            : damage.bonus
+              ? runtime.combat.bonusDamageRequest(actor, damage.sequence, damage.bonus)
+              : runtime.combat.attackDamageRequest(actor, damage.sequence, damage.part)),
           mode: 'normal',
           diceColor: command.payload.diceColor,
         }
       : command.payload;
     const roll = await dice.roll(request, targeting.rollContext());
     roll.mapId = actor.mapId;
-    if (damage && roll.rerollRequired)
+    if (parent) roll.showResult = false;
+    if (parent && roll.rerollRequired)
       return { scene, receipt: { type: 'roll', tokenId: actor.id, roll, rerollRequired: true } };
     await runtime.combat.recordRoll(scope, {
       label: roll.label,
-      expression: roll.expression,
+      expression: parent && !parent.bonus ? request.expression : roll.expression,
       rollText: roll.text,
       ...(roll.summary ? { rollResult: roll.summary } : {}),
-      ...(damage
+      ...(parent
         ? {
-            parentSequence: damage.sequence,
-            ...(damage.bonus ? { bonusDamage: true } : { parentPart: damage.part }),
+            parentSequence: parent.sequence,
+            ...(parent.bonus ? { bonusDamage: true } : { parentPart: parent.part }),
           }
         : {}),
     });

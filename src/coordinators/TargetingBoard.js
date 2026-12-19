@@ -31,6 +31,25 @@ export function previewTargetingFacing(gameManager, actor, targets, point = null
   gameManager.token3DAdapter?.previewCombatFacing?.(actor, target ?? null, viewPoint);
 }
 
+export function spellAreaInMap(world, mapId, area) {
+  if (!area || !world) return { mapId, area };
+  const origin = world.toMapPosition(mapId, area.origin);
+  const end = world.toMapPosition(mapId, {
+    x: area.origin.x + area.direction.x,
+    y: area.origin.y + area.direction.y,
+    z: area.origin.z + area.direction.z,
+  });
+  const x = end.x - origin.x,
+    y = end.y - origin.y,
+    z = end.z - origin.z;
+  const distance = Math.hypot(x, y, z);
+  if (!distance) throw new Error('The confirmed spell area has no direction in its map');
+  return {
+    mapId,
+    area: { ...area, origin, direction: { x: x / distance, y: y / distance, z: z / distance } },
+  };
+}
+
 export function targetingPositions(gameManager, groundTokenIds = []) {
   const gm = gameManager,
     spatial = gm.spatial;
@@ -153,6 +172,28 @@ export function targetingBoard(gameManager, groundTokenIds = []) {
   if (!gm.campaignWorld && liveCover) obstacles.push(...liveCover);
   const eye = (token) => creatureEye(token.world, tileSize);
   const center = (token) => creatureCenter(token.world, tileSize);
+  const clearPoint = (actor, point) => {
+    const start = eye(actor);
+    const tolerance = tileSize * 0.01;
+    const end = { ...point, y: point.y + tolerance };
+    if (clearSegment(start, end, obstacles)) return true;
+
+    // A ground click can graze a shallow lip. Check the air above it too,
+    // but keep the chosen origin and require a clear drop to that point.
+    const above = creatureCenter(point, tileSize);
+    if (!clearSegment(start, above, obstacles) || !clearSegment(above, end, obstacles))
+      return false;
+    if (gm.campaignWorld) {
+      const support = gm.campaignWorld.findSupportBelow(end, {
+        mapId: gm.campaignMapId,
+        geometry: gm.terrainEngine?.geometry ?? null,
+      });
+      return !!support && Math.abs(support.positionFeet.y - point.y) <= tolerance;
+    }
+    const { gridX, gridY } = spatial.worldToGrid(point.x, point.z);
+    const height = gm.getTerrainHeight(gridX, gridY);
+    return Math.abs(spatial.gridToWorld(gridX, gridY, height).y - point.y) <= tolerance;
+  };
   return {
     tokens,
     tileSize,
@@ -170,8 +211,7 @@ export function targetingBoard(gameManager, groundTokenIds = []) {
             targetMapId: target.mapId,
           })
         : clearSegment(eye(actor), center(target), obstacles),
-    clearPoint: (actor, point) =>
-      clearSegment(eye(actor), { ...point, y: point.y + tileSize * 0.01 }, obstacles),
+    clearPoint,
     clearArea: (origin, target) =>
       clearSegment({ ...origin, y: origin.y + tileSize * 0.5 }, center(target), obstacles),
   };

@@ -8,7 +8,6 @@ beforeEach(() => {
   document.body.innerHTML = `
     <input id="dice-count" type="number" value="1">
     <button id="terrain-raise-btn">Raise</button><button id="terrain-lower-btn">Lower</button>
-    <button id="terrain-wall-btn">Wall</button>
     <div id="terrain-brush-size-controls"><span id="brush-size-display"></span></div>
     <button id="terrain-undo-btn" disabled>Undo</button><button id="terrain-redo-btn" disabled>Redo</button>
     <small id="terrain-history-status"></small><section id="terrain-construction"></section>`;
@@ -36,14 +35,6 @@ afterEach(() => {
   delete window.gameManager;
 });
 
-test('the Wall button selects physical construction and hides the sculpting brush size', () => {
-  document.getElementById('terrain-wall-btn').click();
-  expect(terrain.constructionTool).toBe('wall');
-  expect(document.getElementById('terrain-brush-size-controls').hidden).toBe(true);
-  expect(document.getElementById('terrain-wall-btn').getAttribute('aria-pressed')).toBe('true');
-  expect(document.getElementById('terrain-raise-btn').getAttribute('aria-pressed')).toBe('false');
-});
-
 test('retired construction controls are not mounted at startup or repeated attachment', () => {
   const root = document.getElementById('terrain-construction');
   expect(root.childElementCount).toBe(0);
@@ -53,7 +44,9 @@ test('retired construction controls are not mounted at startup or repeated attac
 });
 
 test('keyboard sculpting shortcuts exit construction mode and keep pressed states synchronized', () => {
-  document.getElementById('terrain-wall-btn').click();
+  terrain.setConstructionTool('wall');
+  expect(document.getElementById('terrain-brush-size-controls').hidden).toBe(true);
+  expect(document.getElementById('terrain-raise-btn').getAttribute('aria-pressed')).toBe('false');
   coordinator.input.handleKeyDown({ code: 'KeyL', preventDefault: jest.fn() });
   expect(terrain.constructionTool).toBeNull();
   expect(terrain.tool).toBe('lower');
@@ -62,7 +55,7 @@ test('keyboard sculpting shortcuts exit construction mode and keep pressed state
 });
 
 test('a focused numeric input does not consume terrain keyboard shortcuts or alter saved terrain', () => {
-  document.getElementById('terrain-wall-btn').click();
+  terrain.setConstructionTool('wall');
   const input = document.getElementById('dice-count');
   input.focus();
   const preventDefault = jest.fn();
@@ -77,11 +70,12 @@ test('a focused numeric input does not consume terrain keyboard shortcuts or alt
   ).toBe(true);
 });
 
-test('repeated UI attachment does not duplicate the wall drawing handler', () => {
+test('repeated UI attachment does not duplicate a terrain tool handler', () => {
   document.dispatchEvent(new Event('DOMContentLoaded'));
-  const choose = jest.spyOn(terrain, 'setConstructionTool');
-  document.getElementById('terrain-wall-btn').click();
+  const choose = jest.spyOn(terrain, 'setTool');
+  document.getElementById('terrain-lower-btn').click();
   expect(choose).toHaveBeenCalledTimes(1);
+  expect(choose).toHaveBeenCalledWith('lower');
 });
 
 test('Undo and Redo remain shared with the real terrain history', () => {

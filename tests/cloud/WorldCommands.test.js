@@ -15,6 +15,7 @@ const { CloudCampaignStore } = require('../../tools/cloud/campaign-store.js');
 const { PhysicalDice } = require('../../tools/physical-dice.js');
 
 const { default: CampaignCharacters } = require('../../src/campaigns/CampaignCharacters.js');
+const { setCharacterCondition } = require('../../src/entities/characters/CharacterConditions.js');
 
 const { default: CampaignWorld } = require('../../src/campaigns/CampaignWorld.js');
 
@@ -1476,6 +1477,65 @@ test(
 );
 
 test(
+  'hosted condition commands preserve owner edits and publish only assigned records',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t, { cleanup: true });
+    await setCharacterCondition(f.library, f.hero, 'blinded', true);
+    await setCharacterCondition(f.library, f.npc, 'petrified', true);
+    const connection = f.track(
+      new CloudPlayerSessionConnection({
+        store: f.member.client,
+        campaignId: f.campaign.id,
+        access: f.grant.access,
+        sessionId: f.live.sessionId,
+      })
+    );
+    await connection.open({ observerTokenId: 'token-1', mapId: 'map-main' });
+    const intent = (condition, active) => ({
+      ...playerMove(f, { state: connection.state }).command,
+      kind: 'condition.set',
+      payload: { condition, active },
+    });
+    const submit = (command) => connection.call('playerCommand', [f.campaign.id, command]);
+    const first = intent('prone', true);
+    const accepted = await submit(first);
+    assert.equal(accepted.receipt.kind, 'condition.set');
+    assert.equal(accepted.receipt.costFeet, 0);
+    assert.equal(accepted.state.gameplay.ownedTokens[0].movement.spentFeet, 0);
+    assert.equal((await submit(first)).outcome, 'duplicate');
+    const saved = await f.owner.client.readCharacters(f.campaign.id);
+    const library = new CampaignCharacters({ ...saved, catalog: f.catalog });
+    assert.deepEqual(library.get(f.hero).conditions, ['blinded', 'prone']);
+    assert.deepEqual(library.get(f.npc).conditions, ['petrified']);
+    assert.ok(!JSON.stringify(accepted.state).includes(f.npc));
+    assert.ok(!JSON.stringify(accepted.state).includes('petrified'));
+    await assert.rejects(submit(intent('prone', false)), {
+      status: 422,
+      code: 'stand-unavailable',
+    });
+    await assert.rejects(submit({ ...first, commandId: randomUUID() }), {
+      status: 409,
+      code: 'stale-revision',
+    });
+    await assert.rejects(submit({ ...intent('blinded', false), tokenId: 'token-2' }), {
+      status: 403,
+      code: 'actor-forbidden',
+    });
+    assert.deepEqual(await f.owner.client.readCharacters(f.campaign.id), saved);
+    const unchanged = await submit(intent('prone', true));
+    assert.equal(unchanged.applied.charactersRevision, saved.revision);
+    const cleared = await submit(intent('blinded', false));
+    const refreshed = (await (await f.openMember()).next()).value.checkpoint.state;
+    assert.equal(refreshed.revision, cleared.applied.charactersRevision);
+    assert.deepEqual(
+      new CampaignCharacters({ ...refreshed, catalog: f.catalog }).get(f.hero).conditions,
+      ['prone']
+    );
+  }
+);
+
+test(
   'hosted weapon readiness gates attacks and survives a new participant checkpoint',
   { timeout: 60000 },
   async (t) => {
@@ -1624,56 +1684,80 @@ test(
   }
 );
 
-test(
-  'cloud-committed-spell-visual reaches the owner and member exactly once',
-  { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t, { cleanup: true });
-    await f.library.edit(f.hero, { classId: 'wizard', level: 5 });
-    const spellId = await f.library.add(f.hero, 'spell:mage-hand');
-    await f.library.prepare(f.hero, spellId, true);
-    const owner = await f.openOwner();
-    assert.equal((await owner.next()).value.kind, 'owner-checkpoint');
-    const member = await f.openMember();
-    const checkpoint = (await member.next()).value.checkpoint;
-    const connection = f.track(
-      new CloudPlayerSessionConnection({
-        store: f.member.client,
-        campaignId: f.campaign.id,
-        access: f.grant.access,
-        sessionId: f.live.sessionId,
-      })
-    );
-    await connection.open({ observerTokenId: 'token-1', mapId: 'map-main' });
-    const command = playerMove(f, checkpoint).command;
-    command.kind = 'action.use';
-    command.payload = {
-      actionId: `spell:${spellId}`,
-      targeting: { origin: { x: 7.5, y: 0, z: 12.5 } },
-    };
-    const accepted = await connection.call('playerCommand', [f.campaign.id, command]);
-    assert.deepEqual(accepted.receipt.visual, {
-      actionId: 'action-cast-quick',
-      animationKey: 'actionCastQuick',
-    });
-    const ownerChange = (await owner.next()).value;
-    const memberChange = (await member.next()).value;
-    for (const change of [ownerChange, memberChange]) {
-      const visual = change.delta.presentations[0];
-      assert.equal(visual.commandId, command.commandId);
-      assert.equal(visual.actionId, 'action-cast-quick');
-      assert.equal(visual.animationKey, 'actionCastQuick');
-      assert.equal(JSON.stringify(visual).includes(spellId), false);
+for (const [entryId, targeting] of [
+  ['spell:mage-hand', { origin: { x: 7.5, y: 0, z: 12.5 } }],
+  ['spell:magic-missile', { targets: [{ tokenId: 'token-2', count: 4 }] }],
+])
+  test(
+    `cloud-committed-spell-visual (${entryId}) reaches the owner and member exactly once`,
+    { timeout: 60000 },
+    async (t) => {
+      const f = await fixture(t, { ruleset: '2024', cleanup: true });
+      await f.library.edit(f.hero, { classId: 'wizard', level: 5 });
+      const spellId = await f.library.add(f.hero, entryId);
+      await f.library.prepare(f.hero, spellId, true);
+      const owner = await f.openOwner();
+      assert.equal((await owner.next()).value.kind, 'owner-checkpoint');
+      const member = await f.openMember();
+      const checkpoint = (await member.next()).value.checkpoint;
+      const connection = f.track(
+        new CloudPlayerSessionConnection({
+          store: f.member.client,
+          campaignId: f.campaign.id,
+          access: f.grant.access,
+          sessionId: f.live.sessionId,
+        })
+      );
+      await connection.open({ observerTokenId: 'token-1', mapId: 'map-main' });
+      const command = playerMove(f, checkpoint).command;
+      command.kind = 'action.use';
+      command.payload = {
+        actionId: `spell:${spellId}`,
+        targeting,
+        ...(targeting.targets ? { choice: { slotLevel: 2 } } : {}),
+      };
+      const accepted = await connection.call('playerCommand', [f.campaign.id, command]);
+      const { spellImpact, ...cast } = accepted.receipt.visual;
+      assert.deepEqual(cast, {
+        actionId: 'action-cast-quick',
+        animationKey: 'actionCastQuick',
+        ...(targeting.targets ? { missiles: targeting.targets } : {}),
+      });
+      if (targeting.targets) {
+        assert.equal(spellImpact.kind, 'direct');
+        assert.deepEqual(
+          spellImpact.cues.map(({ beat, targetId }) => [beat, targetId]),
+          [0, 1, 2, 3].map((beat) => [beat, 'token-2'])
+        );
+      } else assert.equal(spellImpact, undefined);
+      assert.deepEqual(
+        accepted.receipt.followupRolls?.map(({ part, expression, targetTokenId }) => [
+          part,
+          expression,
+          targetTokenId,
+        ]),
+        targeting.targets ? [0, 1, 2, 3].map((part) => [part, '1d4+1', 'token-2']) : undefined
+      );
+      const ownerChange = (await owner.next()).value;
+      const memberChange = (await member.next()).value;
+      for (const change of [ownerChange, memberChange]) {
+        const visual = change.delta.presentations[0];
+        assert.equal(visual.commandId, spellImpact?.castId ?? command.commandId);
+        assert.equal(visual.actionId, 'action-cast-quick');
+        assert.equal(visual.animationKey, 'actionCastQuick');
+        assert.deepEqual(visual.missiles, targeting.targets);
+        assert.deepEqual(visual.spellImpact, spellImpact);
+        assert.equal(JSON.stringify(visual).includes(spellId), false);
+      }
+      const repeated = await f.member.client.commitWorldCommand(
+        f.campaign.id,
+        { sessionId: f.live.sessionId, command },
+        f.grant.access
+      );
+      assert.equal(repeated.outcome, 'duplicate');
+      assert.equal(repeated.presentation, null);
     }
-    const repeated = await f.member.client.commitWorldCommand(
-      f.campaign.id,
-      { sessionId: f.live.sessionId, command },
-      f.grant.access
-    );
-    assert.equal(repeated.outcome, 'duplicate');
-    assert.equal(repeated.presentation, null);
-  }
-);
+  );
 
 test(
   'cloud visual actions never disclose a hidden actor or replay its action when a room becomes visible',
@@ -3156,6 +3240,18 @@ for (const ruleset of ['2014', '2024']) {
       );
       assert.equal(blocked.state.gameplay.ownedTokens[0].availability.move.allowed, false);
       const before = await f.owner.client.readCharacters(f.campaign.id);
+      assert.equal(
+        blocked.state.gameplay.ownedTokens[0].availability['condition.set'].code,
+        'not-your-turn'
+      );
+      const condition = playerMove(f, blocked);
+      Object.assign(condition.command, {
+        kind: 'condition.set',
+        payload: { condition: 'blinded', active: true },
+      });
+      const refusedCondition = await publishPlayer(f, condition);
+      assert.equal(refusedCondition.status, 422);
+      assert.equal(refusedCondition.body.code, 'not-your-turn');
       const denied = await publishPlayer(f, playerMove(f, blocked));
       assert.equal(denied.status, 422);
       assert.equal(denied.body.code, 'not-your-turn');

@@ -56,6 +56,58 @@ test('public actor size accepts finite positive scaling and rejects invalid dime
   }
 });
 
+test.each(['visible', 'adjoining'])('%s actors accept only public weapon slots', (kind) => {
+  const state = JSON.parse(JSON.stringify(wire.observerState));
+  const connected = {
+    id: 'visible-guard',
+    name: 'Guard',
+    type: 'mannequin',
+    allegiance: 'hostile',
+    world: { x: 7, y: 0, z: 1 },
+  };
+  state.publicScene.glimpses = [
+    { positions: '', colors: '', normals: '', constructionMaterials: '', actors: [connected] },
+  ];
+  const actor = kind === 'visible' ? state.publicScene.actors[0] : connected;
+  const sword = { slot: 'back', appearance: 'longsword', active: true, drawn: true };
+  const dagger = { slot: 'hip', appearance: 'dagger', active: false, drawn: false };
+  for (const rows of [[], [sword, dagger], [{ ...sword, active: false, drawn: false }, dagger]]) {
+    actor.weaponLoadout = rows;
+    expect(validatePlayerState(state)).toBe(state);
+  }
+  for (const rows of [
+    undefined,
+    null,
+    sword,
+    [sword, dagger, dagger],
+    [sword, { ...sword, active: false, drawn: false }],
+    [sword, { ...dagger, active: true }],
+    [{ ...dagger, drawn: true }],
+    [{ ...sword, slot: 'hand' }],
+    [{ ...sword, slot: 'hip' }],
+    [{ ...sword, appearance: 'unknown-weapon' }],
+    [{ ...sword, appearance: 'constructor' }],
+    [{ ...sword, appearance: 'assets/private.glb' }],
+    [{ ...sword, itemId: 'private-item' }],
+    [{ ...sword, modelPath: 'assets/private.glb' }],
+    [{ ...sword, active: 'true' }],
+    [{ ...sword, drawn: 1 }],
+    [{ slot: 'hip', appearance: 'dagger', active: true }],
+  ]) {
+    actor.weaponLoadout = rows;
+    expect(() => validatePlayerState(state)).toThrow();
+  }
+  actor.weaponLoadout = [sword];
+  actor.weaponVisual = 'sword';
+  actor.weaponDrawn = 'true';
+  expect(() => validatePlayerState(state)).toThrow();
+  actor.weaponDrawn = true;
+  actor.weaponVisual = 'assets/private.glb';
+  expect(() => validatePlayerState(state)).toThrow();
+  delete actor.weaponVisual;
+  expect(() => validatePlayerState(state)).toThrow();
+});
+
 test('public combat stance intent accepts only reviewed presentation families', () => {
   const state = JSON.parse(JSON.stringify(wire.observerState));
   const actor = state.publicScene.actors[0];

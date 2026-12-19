@@ -15,10 +15,12 @@ import {
   weaponVisualForEntry,
 } from '../../../config/WeaponVisualCatalog.js';
 import { copyAttackResolution, isAttackResolution } from './AttackResolution.js';
+import { isSpellImpact } from './SpellImpacts.js';
 import {
   isSpellProjectileDamage,
   isThrownProjectileStyle,
 } from '../../../config/CombatProjectileCatalog.js';
+import { TARGETING_LIMITS } from '../../../config/targeting/SpellProfiles.js';
 
 const BLADE_ACTIONS = [
   'combat-blade-cycle-a',
@@ -44,9 +46,48 @@ const COMBAT_ACTIONS = new Set([
   'action-shove-braced',
 ]);
 
+const identifier = (value) =>
+  typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
+
+export function isMissileVolley(missiles, { allowHidden = false } = {}) {
+  if (
+    !Array.isArray(missiles) ||
+    !missiles.length ||
+    missiles.length > TARGETING_LIMITS.allocations
+  )
+    return false;
+  const seen = new Set();
+  let total = 0;
+  for (const target of missiles) {
+    if (
+      !target ||
+      typeof target !== 'object' ||
+      Array.isArray(target) ||
+      Object.keys(target).length !== 2 ||
+      !Object.hasOwn(target, 'tokenId') ||
+      !Object.hasOwn(target, 'count') ||
+      (!(allowHidden && target.tokenId === null) && !identifier(target.tokenId)) ||
+      (target.tokenId !== null && seen.has(target.tokenId)) ||
+      !Number.isInteger(target.count) ||
+      target.count < 1 ||
+      (total += target.count) > TARGETING_LIMITS.allocations
+    )
+      return false;
+    seen.add(target.tokenId);
+  }
+  return true;
+}
+
+export function magicMissileTargets(action) {
+  const selection = action?.targetingSelection;
+  return action?.spellEntryId === 'spell:magic-missile' &&
+    !selection?.manual &&
+    selection?.targets?.length
+    ? selection.targets.map(({ tokenId, count }) => ({ tokenId, count }))
+    : null;
+}
+
 function isStrikePlacement(contact, result, additionalKeys = []) {
-  const identifier = (value) =>
-    typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
   return !!(
     contact &&
     typeof contact === 'object' &&
@@ -63,6 +104,7 @@ function isStrikePlacement(contact, result, additionalKeys = []) {
         'projectile',
         'projectileWeapon',
         'damageType',
+        'suppressReaction',
         ...additionalKeys,
       ].includes(key)
     ) &&
@@ -73,6 +115,8 @@ function isStrikePlacement(contact, result, additionalKeys = []) {
       (contact.projectile === 'thrown' && isThrownProjectileStyle(contact.projectileWeapon))) &&
     (contact.damageType === undefined ||
       (contact.projectile === 'bolt' && isSpellProjectileDamage(contact.damageType))) &&
+    (contact.suppressReaction === undefined ||
+      (contact.suppressReaction === true && result === 'hit')) &&
     (contact.projectile !== undefined
       ? contact.weapon === undefined &&
         contact.limb === undefined &&
@@ -142,16 +186,43 @@ export function isCombatVisual(visual) {
     typeof visual === 'object' &&
     !Array.isArray(visual) &&
     Object.keys(visual).every((key) =>
-      ['actionId', 'animationKey', 'contact', 'defence', 'resolution'].includes(key)
+      [
+        'actionId',
+        'animationKey',
+        'contact',
+        'defence',
+        'resolution',
+        'missiles',
+        'spellImpact',
+      ].includes(key)
     ) &&
     COMBAT_ACTIONS.has(visual.actionId) &&
     definition?.animation?.key &&
     definition.animation.key === visual.animationKey &&
+    (visual.missiles === undefined ||
+      (visual.actionId === 'action-cast-quick' &&
+        visual.contact === undefined &&
+        visual.defence === undefined &&
+        visual.resolution === undefined &&
+        isMissileVolley(visual.missiles) &&
+        (visual.spellImpact === undefined ||
+          (isSpellImpact(visual.spellImpact) &&
+            visual.spellImpact.kind === 'direct' &&
+            visual.spellImpact.cues.every(({ targetId }) =>
+              visual.missiles.some(({ tokenId }) => tokenId === targetId)
+            ))))) &&
+    (visual.spellImpact === undefined ||
+      (definition.strike?.projectile === 'bolt' &&
+        visual.resolution === undefined &&
+        isSpellImpact(visual.spellImpact))) &&
     (visual.resolution === undefined ||
       (supportsPairedAttack(visual) && isAttackResolution(visual.resolution))) &&
     (visual.contact === undefined ||
       (supportsPairedAttack(visual) &&
         isCombatContact(visual.contact) &&
+        (!visual.contact.suppressReaction ||
+          definition.strike?.projectile === 'bolt' ||
+          definition.id === 'combat-cast-touch') &&
         matchesStrikePlacement(definition.strike, visual.contact) &&
         visual.resolution?.result === 'hit' &&
         visual.resolution.targetId === visual.contact.targetId)) &&
@@ -174,7 +245,18 @@ export function copyCombatVisual(visual) {
     ...(visual.resolution ? { resolution: copyAttackResolution(visual.resolution) } : {}),
     ...(visual.contact ? { contact: copyCombatContact(visual.contact) } : {}),
     ...(visual.defence ? { defence: copyCombatDefence(visual.defence) } : {}),
+    ...(visual.missiles
+      ? { missiles: visual.missiles.map(({ tokenId, count }) => ({ tokenId, count })) }
+      : {}),
+    ...(visual.spellImpact ? { spellImpact: JSON.parse(JSON.stringify(visual.spellImpact)) } : {}),
   };
+}
+
+export function scopeVisualMissiles(visual, visibleIds) {
+  if (!visual.missiles) return visual;
+  const { missiles, ...gesture } = visual;
+  const visible = missiles.filter(({ tokenId }) => visibleIds.has(tokenId));
+  return visible.length ? { ...gesture, missiles: visible } : gesture;
 }
 
 export function isAttackResponse(value) {
@@ -206,7 +288,7 @@ function pickStrike(pool, sequence, previousVisual) {
   return eligible[(hash >>> 0) % eligible.length];
 }
 
-export function combatVisualForUse(action, character, catalog, previousVisual = null) {
+export function combatVisualForUse(action, character, catalog, previousVisual = null, drawnStyle) {
   if (action.defenceFor || action.visual?.resolution?.result === 'pending') return null;
   if (action.visual !== undefined) return copyCombatVisual(action.visual);
   let commandId;
@@ -243,7 +325,7 @@ export function combatVisualForUse(action, character, catalog, previousVisual = 
       if (!weapon) throw new Error('The committed attack no longer has an equipped weapon');
       const mode = action.targetingSelection?.mode;
       const ranged = mode ? mode !== 'melee' : weapon.range === 'ranged';
-      const style = equippedWeaponVisual(character, catalog);
+      const style = drawnStyle ?? equippedWeaponVisual(character, catalog);
       const weaponStyle = weaponVisualForEntry(entry);
       commandId = ranged ? 'action-ranged-attack' : 'action-sword-strike';
       if (mode === 'thrown' && weapon.properties.includes('thrown')) {
@@ -277,5 +359,7 @@ export function combatVisualForUse(action, character, catalog, previousVisual = 
   if (!commandId) return null;
   const definition = getManualAction(commandId);
   if (!definition?.animation?.key) throw new Error('The combat visual is not configured');
-  return { actionId: definition.id, animationKey: definition.animation.key };
+  const visual = { actionId: definition.id, animationKey: definition.animation.key };
+  const missiles = magicMissileTargets(action);
+  return missiles ? copyCombatVisual({ ...visual, missiles }) : visual;
 }

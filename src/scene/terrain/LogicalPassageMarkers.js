@@ -129,7 +129,8 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
     if (previousHits) release(previousHits);
     return;
   }
-  const map = world.getMap(mapId);
+  const readMap = (id) => world.getMapSnapshot?.(id) ?? world.getMap(id);
+  const map = readMap(mapId);
   const volumes = gm.terrainEngine?.geometry
     ? gm.terrainEngine.geometry.save().volumes
     : map.terrain.geometry?.volumes || [];
@@ -151,14 +152,13 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       };
     const end = passage.ends?.find((entry) => entry.mapId === mapId) || passage;
     const destination = passage.ends?.find((entry) => entry.mapId !== mapId);
-    const target = destination ? world.getMap(destination.mapId) : null;
+    const target =
+      destination && !end.side && passage.kind !== 'portal' && !passage.direction
+        ? readMap(destination.mapId)
+        : null;
     const direction =
       passage.direction ??
-      (!end.side &&
-      passage.kind !== 'portal' &&
-      target &&
-      Number.isFinite(map.originFeet?.y) &&
-      Number.isFinite(target.originFeet?.y)
+      (Number.isFinite(map.originFeet?.y) && Number.isFinite(target?.originFeet?.y)
         ? logicalVerticalDirection(
             logicalPassageElevationFeet(
               map,
@@ -182,7 +182,9 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       world.getPlannedShaftOpening?.(passage.id, mapId, {
         geometry: gm.terrainEngine?.geometry,
       })?.id;
-    const shaft = ['ladder', 'rope', 'trap-door'].includes(passage.kind);
+    // A registered well surrounds the flight, not the tile the actor stands on.
+    const fittedHatch = !!end.landingFeet;
+    const tileShaft = !fittedHatch && ['ladder', 'rope', 'trap-door'].includes(passage.kind);
     const ropeVolumeId =
       passage.kind === 'rope'
         ? (passage.ropeVolumeId ??
@@ -215,7 +217,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
         (volume) =>
           volume.id === openingId &&
           (volume.throughTerrain || end.heightFeet !== undefined) &&
-          (!shaft ||
+          (!tileShaft ||
             end.heightFeet !== undefined ||
             (volume.bounds.min.x >= end.xFeet - 1e-6 &&
               volume.bounds.max.x <= end.xFeet + 5 + 1e-6 &&
@@ -239,12 +241,15 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       ...(sourceDoor ? { door: sourceDoor } : {}),
       direction,
       position,
+      fittedHatch,
       stairTop: top,
       stairFlight: !!flight || !!passage.stairEntry,
       lowerStairSteps:
-        flight?.lowerMapId === mapId && flight.stairProfile === 'hearthfold-compact-spiral'
-          ? flight.steps.filter((step) => step.id.startsWith('step-')).slice(0, 3)
-          : null,
+        fittedHatch && direction === 'up'
+          ? volumes.filter(({ id }) => id.startsWith(`${passage.id}:step-`)).slice(0, 3)
+          : flight?.lowerMapId === mapId && flight.stairProfile === 'hearthfold-compact-spiral'
+            ? flight.steps.filter((step) => step.id.startsWith('step-')).slice(0, 3)
+            : null,
       authoredStraightStair:
         passage.kind === 'stairs' &&
         !!top &&
@@ -385,7 +390,10 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       marker.add(symbol);
     }
     group.add(marker);
-    const stair = entry.stairFlight || ['stairs', 'spiral-stairs', 'ramp'].includes(entry.kind);
+    const stair =
+      entry.stairFlight ||
+      entry.fittedHatch ||
+      ['stairs', 'spiral-stairs', 'ramp'].includes(entry.kind);
     addHitTarget(marker.position, `LogicalPassageHit:${entry.id}`, entry.id, stair);
     if (entry.ropeBounds) {
       const { min, max } = entry.ropeBounds;
@@ -413,7 +421,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
         false
       );
     }
-    if ((stair || entry.kind === 'rope') && entry.opening) {
+    if ((stair || entry.kind === 'rope') && entry.opening && (!entry.fittedHatch || entry.open)) {
       const bounds = entry.opening;
       const target = new three.Mesh(
         new three.PlaneGeometry(
@@ -620,7 +628,12 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       if (direction[0]) door.rotation.y = Math.PI / 2;
       group.add(door);
     }
-    if (entry.kind === 'trap-door' && entry.open !== true && entry.direction === 'down') {
+    if (
+      entry.kind === 'trap-door' &&
+      !entry.fittedHatch &&
+      entry.open !== true &&
+      entry.direction === 'down'
+    ) {
       const bounds = entry.opening;
       const geometry = bounds
         ? new three.BoxGeometry(

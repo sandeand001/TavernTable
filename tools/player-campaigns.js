@@ -523,6 +523,8 @@ class PlayerCampaigns {
   }
 
   canRebaseCommand(session, campaignId, command, scene, gameplay, profile) {
+    // The projected actor baseline does not include every saved condition.
+    if (command.kind === 'condition.set') return false;
     const contexts = this.authorityContexts.get(session);
     const baseline = contexts?.get(
       [campaignId, command.sceneRevision, command.charactersRevision, command.observerTokenId].join(

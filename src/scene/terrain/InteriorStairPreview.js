@@ -4,14 +4,106 @@ import {
   stairPointToLower,
 } from '../../campaigns/InteriorStairGeometry.js';
 import { TerrainGeometry } from '../../terrain/TerrainGeometry.js';
+import { volumeCell } from '../../terrain/TerrainVolumeShape.js';
+import { isSpireReceivingGallery } from '../../config/assets/HearthfoldCastleMaps.js';
 import { CAVERN_BIOME_KEYS } from '../../config/biome/BiomeConstants.js';
-import { getConstructionAppearance } from '../../config/biome/ConstructionPalettes.js';
+import {
+  CONSTRUCTION_MATERIALS,
+  getConstructionAppearance,
+} from '../../config/biome/ConstructionPalettes.js';
 import { cavernRockColor } from '../../terrain/generation/CavernInteriors.js';
 import { darkenColor, lightenColor } from '../../utils/color/ColorUtils.js';
 import { TerrainVolumeMeshBuilder } from './TerrainVolumeMeshBuilder.js';
 import { getMapTerrainAppearance } from './TerrainMaterialFactory.js';
 
 const EPS = 1e-6;
+
+// The upper view uses the clipped supports, not the gallery model. Shade each
+// slab from its exposed lip to the riser so it still reads as a step from above.
+function dressGrandStairPreview(geometry, three) {
+  const { position, normal, color, constructionMaterial } = geometry.attributes;
+  const lip = new Map();
+  for (let i = 0; i < position.count; i++) {
+    if (normal.getY(i) < 0.99) continue;
+    const y = position.getY(i);
+    lip.set(y, Math.min(lip.get(y) ?? Infinity, position.getZ(i)));
+  }
+  const light = new three.Color(0xe0d9c8).multiplyScalar(0.95);
+  const shadow = new three.Color(0xbbb7af).multiplyScalar(0.95);
+  const riser = new three.Color(0xbbb7af).multiplyScalar(0.8);
+  for (let i = 0; i < position.count; i++) {
+    const stone =
+      normal.getY(i) < 0.99
+        ? riser
+        : position.getZ(i) === lip.get(position.getY(i))
+          ? light
+          : shadow;
+    color.setXYZ(i, stone.r, stone.g, stone.b);
+    constructionMaterial.setX(i, CONSTRUCTION_MATERIALS.none);
+  }
+}
+
+// Only the flight is projected, not the room below it. The outside of the open
+// sleeve stops a shallow view from seeing the steps beyond a cutaway floor edge.
+export function lineOpenStairwell(stairs, well, map, floorFeet, three) {
+  if (isSpireReceivingGallery(stairs.userData.campaignMapId))
+    dressGrandStairPreview(stairs.geometry, three);
+  const unit = map.grid.tileWorldSize / 5;
+  const floor = floorFeet * unit;
+  const sides = volumeCell(well).faces.filter(({ plane }) => Math.abs(plane.normal.y) < EPS);
+  stairs.geometry.computeBoundingBox();
+  const bottom = stairs.geometry.boundingBox.min.y;
+  const positions = [];
+  for (const { vertices } of sides) {
+    for (let i = 1; i < vertices.length - 1; i++) {
+      for (const { x, y, z } of [vertices[0], vertices[i], vertices[i + 1]])
+        positions.push(x * unit, y > well.bounds.min.y + EPS ? floor : bottom, z * unit);
+    }
+  }
+  const shell = new three.BufferGeometry();
+  shell.setAttribute('position', new three.Float32BufferAttribute(positions, 3));
+  shell.computeVertexNormals();
+  const mask = new three.Mesh(
+    shell,
+    new three.MeshBasicMaterial({
+      colorWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  mask.renderOrder = stairs.renderOrder - 1;
+  const lining = new three.Mesh(
+    shell,
+    new three.MeshLambertMaterial({
+      color: 0x6b5e51,
+      side: three.BackSide,
+    })
+  );
+  mask.raycast = lining.raycast = () => {};
+  stairs.add(mask, lining);
+  stairs.geometry.addEventListener('dispose', () => {
+    shell.dispose();
+    mask.material.dispose();
+    lining.material.dispose();
+  });
+
+  // Picking uses the same upper aperture, but still hits the actual lower treads.
+  const cast = stairs.raycast.bind(stairs);
+  stairs.raycast = (caster, hits) => {
+    const { origin, direction } = caster.ray;
+    if (direction.y >= 0 || origin.y < floor) return;
+    const t = (floor - origin.y) / direction.y;
+    const x = (origin.x + direction.x * t) / unit;
+    const z = (origin.z + direction.z * t) / unit;
+    if (
+      sides.every(
+        ({ plane: { normal, distance } }) => x * normal.x + z * normal.z <= distance + EPS
+      )
+    )
+      cast(caster, hits);
+  };
+}
 
 function release(preview) {
   if (!preview) return;
@@ -35,7 +127,11 @@ export function interiorStairwellOpenings(gm) {
     return [];
   const entries = [];
   for (const passage of world.getLogicalPassages(mapId)) {
-    if (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind)) continue;
+    if (
+      (passage.castleStair ? !passage.open : passage.kind !== 'trap-door') &&
+      !['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind)
+    )
+      continue;
     const flight = world.getPlannedStairLayout(passage.id);
     if (!flight || flight.upperMapId !== mapId) continue;
     const opening = world.getPlannedShaftOpening(passage.id, mapId, {
@@ -144,7 +240,8 @@ export function createInteriorStairReliefGeometry({
     y: lower.originFeet.y - map.originFeet.y,
     z: upperExit.z - lowerExit.z,
   };
-  const floor = (upperHeight * upperElevationUnit * 5) / map.grid.tileWorldSize;
+  const floor =
+    flight.upper.landingFeet?.y ?? (upperHeight * upperElevationUnit * 5) / map.grid.tileWorldSize;
   const lowerHeight = lower.terrain.heights[flight.lower.zFeet / 5][flight.lower.xFeet / 5];
   const lowerFloor =
     (lowerHeight * lower.terrain.worldElevationUnit * 5) / lower.grid.tileWorldSize;
@@ -168,7 +265,7 @@ export function createInteriorStairReliefGeometry({
       z: Math.max(...corners.map((p) => p.z)),
     },
   };
-  const prefix = `${flight.lowerAreaId}:stairs:${flight.connectionId}:`;
+  const prefix = `${flight.castleFlight ?? `${flight.lowerAreaId}:stairs:${flight.connectionId}`}:`;
   const cavern = CAVERN_BIOME_KEYS.includes(map.terrain.biome);
   const appearance = cavern ? null : getConstructionAppearance(map.terrain.biome);
   const color = cavern ? cavernRockColor(map.terrain.biome) : appearance.wallColor;
@@ -186,10 +283,12 @@ export function createInteriorStairReliefGeometry({
     .volumes.filter(
       (volume) =>
         volume.operation === 'add' &&
-        volume.source === 'generated' &&
+        (flight.castleFlight || volume.source === 'generated') &&
         volume.id.startsWith(prefix) &&
         (!visibleSteps ||
           visibleSteps.has(volume.id.split(':').at(-1)) ||
+          (flight.castleFlight &&
+            (volume.id.endsWith(':landing') || volume.id.includes(':step-'))) ||
           volume.id.endsWith(':column'))
     )
     .map(

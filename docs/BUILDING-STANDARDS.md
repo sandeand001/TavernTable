@@ -208,6 +208,10 @@ is necessary, but does not make a placement believable or useful.
   real exterior parapet and retain a supported return landing. Mantling its
   higher coping must end on actual supported stone with full body clearance;
   ordinary movement limits and partial-climb holds still apply.
+- Keep the full physical door opening and both approaches clear. A clear
+  centreline does not excuse shelving or furniture covering part of the doorway.
+- Doors between rooms already visible on the same map offer door-state controls,
+  not a redundant view/travel action. Entrances to another map retain navigation.
 - Shelves and equipment require access from their working/front side, not merely
   an adjacent reachable cell.
 - Chairs face tables, paired benches face each other, and wall fixtures face into
@@ -512,9 +516,9 @@ The enlarged Minster study has four occupied quarters, with towers at the four
 outer corners, four cross-wall/outer-wall junctions and centre. Each quarter has
 a distinct use and multiple buildings/spires. Main street paving, working
 earth/gravel yards and planted gardens must read differently; a garden being
-turf does not imply the remaining bailey should also be lawn. The broad township
-and its now-furnished upper ranges remain a source-design study, not completed
-settlement generation.
+turf does not imply the remaining bailey should also be lawn. The
+[playable Minster review](#minster-ward-study-01) is a separate authored
+township, not a general settlement generator.
 
 Do not substitute repeated housing plots, identical house counts or slight
 rotation jitter for a lived-in precinct. Minster's revised study uses joined
@@ -761,6 +765,140 @@ the ward beyond the open door.
 Cold-open the same disposable campaign. Loading scenery in a different order
 must not change the save revision, placement order or matching sight and
 cover data. Verify the character, focus, camera, movement and changed doors.
+
+### Honour Spire (Study 01)
+
+Use the `chateau` packet for checked original models, not its old room
+allocations. `generateSpireNativeCastleReview` builds only on an independent
+blank location. The dry gate road, porch, paired receiving doors, grand stair,
+raised Hall and throne share an axis. The guard operates the raised grate at
+the inside lever; the DM can override it. Walk the entire curtain at 4.2 m
+and use the gate flanks for the 6.2 m crossing. All six towers terminate
+under their cones. There is no roof exit or underground level.
+
+The 55 enclosed house maps use 1.5 times the plan dimensions, not enlarged
+objects, heights, steps or openings. Use both open returns of the guest
+gallery without extra doors. Recess the two original 4.2 m flights by
+0.2 m. The grand stair uses full-width, moss-free slabs in the pale marble
+of the receiving gallery columns. Match all 16 measured supports and show
+the same uninterrupted treads from the landing. Leave the weathered stone
+on the kitchen serving stair. Put the approaches 0.45 m beyond each end of the 8 m run so a
+30-foot move covers the flight in either direction. On a continuous spiral,
+begin the next ascent **after** the level landing wedge. From above, the
+descending treads should be visible and selectable only through the open
+well, and only when the lower map is visible to that player.
+Keep the entire Hall open at +8 m. Four eight-seat tables flank a clear
+3.52 m ceremonial aisle. Hang the lights over the tables from the trusses,
+and fit the three west and two rear high panes inside their stone reveals.
+
+All 29 controlled doors, including the two iron leaves, start shut and
+locked. Use the standard DM controls. Check public access **before** opening
+controlled doors on a disposable copy:
+
+- **Public:** porch, reception, grand stair, raised landing, paired Hall
+  doors, chapel and drawing room. Click the Vestry door from the chapel
+  aisle and return from the tower. Only the local panes represent the
+  windows here, not the separate court facade. The guest stair is controlled.
+- **Provision:** west delivery, hot kitchen, serving stair, buttery, Hall.
+  Clear dishes through the separate rear room and northwest spiral to the
+  scullery. The staff bunks sleep six; the watch bunks sleep eight.
+- **Household:** enter the northeast stair from the garden lobby or the
+  guarded passage behind the throne. Keep the royal bedchamber, dressing
+  room and study independent. The southeast stair serves the guest gallery.
+- **Crown:** use the rear watch entrance or the guarded passage. The
+  audience room, treasury and map room each have their own door off the
+  stair; none needs to be opened to reach the lookout.
+
+Run `npm run manual:design:browser -- --grep "Honour Spire"` with the
+private asset configuration. Verify the starting locks, player visibility,
+gate and door operation, both service routes, continuous patrol, exterior
+arrival views and cold reopening. At the garden door, unlock for an invited
+player, let them enter and return, then close and relock. Both clients must
+agree on the Scout's position at each threshold without interpolating
+between unrelated locations. Never persist the all-open route probe.
+
+### Minster Ward (Study 01)
+
+Use `generateMinsterNativeCastleReview` on an independent blank location
+with the checked `manor` packet. Its 235 records include parts of corridors.
+Build 122 maps in three coordinate systems, not a map per record:
+
+- **Town and patrol:** keep streets, yards, curtain walks, gate crossings
+  and roofs together on the 99 x 96 exterior. The 64 corner, junction and
+  gate-flank floors share its native scale. Retain all 46 site uses and
+  36 enclosed footprints. Align fronts along real streets; vary the depth,
+  roofline and stock of the joined ranges and their working courts.
+- **Rooms:** enlarge enclosed plans horizontally by 1.5, never the
+  furnishings, openings or rises. The 25 ground and 29 upper maps contain
+  93 occupied zones including the central watch. Of 84 building openings,
+  36 face streets, nine join boards and 39 share a floor. Cut the common
+  wall once. Walk through the 37 working leaves and two open arches without
+  a map change. Recess the 135 windows in their local walls.
+  Number storeys within each building, counting shared floors. Use the same
+  name in the area selector, overview and connection labels, for example
+  `Central watch - Floor 5: Lookout`. Keep elevations in the geometry, not
+  in the room names.
+- **Undercity:** join chambers and galleries into three walkable floors
+  at -4, -8 and -12 m (84 x 68, 50 x 40 and 44 x 33 squares). Keep 1.5 m
+  clear through bends and around open leaves. Keep all three floors dry.
+  Continue the stone paving across the former B1 channels and B2 pools,
+  with no basin cuts, submerged drains or projecting outlet. Preserve the
+  grid origins for existing landings and saved positions.
+  The DM can survey the whole floor. Publish only the invited character's
+  chamber or passage and short, connected approaches to open exits. Closed
+  doors stop the view without removing the adjoining walls. Apply the same
+  boundary to scenery, other characters and their movement. Show a stair
+  marker only with its supported landing.
+
+Save Knight as the Scout's creature type on the sheet before placing the
+token. Start outside the east Market Gate facing west in Physical movement.
+Raise Market, Pilgrim, Cart and all four internal grilles. Lower
+only Manor. Each protected-side lever and DM override operates one gate.
+The grille is separate from the **72 locked doors**:
+
+- Lock the 24 non-central tower street entrances. Unlocking **one** must
+  give access to all four patrol circuits across 20 curtain runs at +4.2 m
+  and eight gate bridges at +6.2 m. Reach the four-way watch from above
+  without opening its diagonal street door.
+- The 44 building locks include that watch door, the four guest bedrooms
+  and the weaver's bedroom. Keep the guest reception, stairs and galleries
+  public. Only the shared pilgrim chambers offer public sleeping quarters.
+- Control the crypt (A), receiving cellar (B), provision cellar (C) and
+  outside service outlet (E) **below ground**, not at the lids. From the
+  craft yard (D), walk D -> S1 -> S4 -> S3 -> S2 -> D without unlocking
+  anything. Check all 19 chambers and 18 galleries on a separate copy.
+
+Keep the 18 x 18 m Great Hall open to its roof, with high sills at +5.70 m.
+Four eight-seat tables flank the 3.1 m throne approach. Hang four chandeliers
+from the ties and leave room for a fireside audience. Serve from the attached
+hot kitchen and clear through the buttery. Keep bulk preparation above
+cellar C, across the garden. Plated meals never cross the garden or the road.
+Fit the market stalls and working tables with distinct goods supported on the
+actual rotated planks. The review has 984 scheduled pieces, 230 additional
+lights and 26 tabletop goods.
+
+Register A-E and both watch roof hatches against their actual lower columns
+and upper openings. Closed lids support walkers. An open hatch exposes the
+fitted steps, not the other location. A 30-foot Scout can stop on a
+supported tread and resume after reload. Within a location match **each**
+incoming stair to its own well: B1 and B2 each have two from the floor below.
+Show the descent only through the aperture and respect player sight limits.
+The two exposed halves of the belfry ladder operate one 30-foot climb;
+select a visible rung on each floor, not the bounding box of the lower rails.
+
+Run `npm run manual:design:browser -- --grep "Minster Ward" --workers=1`
+with the private asset configuration. Verify independent gates, the guarded
+patrol and watch exit camera, market and keyless circuit, Hall service,
+crypt and belfry. Have an invited Scout operate D, walk into the passage
+and back, resume the climb and use the ladder both ways. The landing should
+disappear and return without revealing the crypt. From beside the foot of
+the ladder, a single click on a rung should walk the Scout around the rail
+and offer the climb after arrival.
+Check that both clients agree on the landing with no pending host edit.
+Verify that a private lodger appears only while visible through the guest
+door and disappears on closing and relocking.
+Cold-open and travel on a copy. Compare placements, cover, sight records,
+locks, pose and camera, not just the number of saved maps.
 
 ### Castle acceptance
 

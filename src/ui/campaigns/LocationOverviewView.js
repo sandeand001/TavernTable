@@ -27,6 +27,11 @@ function levelName(level) {
   return level === 0 ? 'Ground level' : `Level ${level > 0 ? '+' : ''}${level} ft`;
 }
 
+function areaName({ map, name, level }, separator) {
+  if (map.castleRoom) return name;
+  return separator ? `${name}${separator}${levelName(level)}` : `${name} (${levelName(level)})`;
+}
+
 function connectionType(kind) {
   return (
     {
@@ -120,10 +125,10 @@ function drawMap(svg, world, node, creatures, portraitFor, openArea) {
     'data-overview-map': node.id,
     role: 'button',
     tabindex: '0',
-    'aria-label': `Browse ${node.name}, ${levelName(node.level)}`,
+    'aria-label': `Browse ${areaName(node, ', ')}`,
   });
   const title = element('title');
-  title.textContent = `${node.name} - ${levelName(node.level)}`;
+  title.textContent = areaName(node, ' - ');
   group.append(title);
   let surface = group;
   if (node.plannedArea?.shape) {
@@ -251,10 +256,10 @@ function connectionIcon(svg, point, connection, source, destination, openArea) {
     class: 'overview-connection-marker',
     role: 'button',
     tabindex: '0',
-    'aria-label': `Browse ${source.name}, ${levelName(source.level)} via ${connectionType(connection.kind)}`,
+    'aria-label': `Browse ${areaName(source, ', ')} via ${connectionType(connection.kind)}`,
   });
   const label = element('title');
-  label.textContent = `${connectionType(connection.kind)}: ${connection.name} to ${destination.name} (${levelName(destination.level)})`;
+  label.textContent = `${connectionType(connection.kind)}: ${connection.name} to ${areaName(destination)}`;
   group.append(label, element('circle', { r: 7 }));
   const shape =
     connection.kind === 'stairs' || connection.kind === 'spiral-stairs'
@@ -549,6 +554,7 @@ export default class LocationOverviewView {
     });
     const nodes = new Map(overview.nodes.map((node) => [node.id, node]));
     for (const { level, x, y } of overview.levels) {
+      if (!overview.nodes.some((node) => node.level === level && !node.map.castleRoom)) continue;
       const heading = element('text', { x, y: y + 15, class: 'overview-level-label' });
       heading.textContent = levelName(level);
       svg.append(heading);
@@ -577,12 +583,17 @@ export default class LocationOverviewView {
       connectionIcon(svg, edge.points[1], edge, second, first, (id) => this.browse(id));
     }
     this.canvas.replaceChildren(svg);
+    const areas = [...overview.nodes];
+    if (areas.some(({ map }) => map.castleRoom)) {
+      const names = new Intl.Collator(undefined, { numeric: true });
+      areas.sort((a, b) => names.compare(a.name, b.name));
+    }
     this.areaList.replaceChildren(
-      ...overview.nodes.map((node) => {
+      ...areas.map((node) => {
         const item = document.createElement('li');
         const button = document.createElement('button');
         button.type = 'button';
-        button.textContent = `${node.name} - ${levelName(node.level)}`;
+        button.textContent = areaName(node, ' - ');
         button.addEventListener('click', () => void this.browse(node.id));
         item.append(button);
         return item;
@@ -592,7 +603,7 @@ export default class LocationOverviewView {
       ...overview.edges.map((edge) => {
         const [first, second] = edge.ends.map((end) => nodes.get(end.mapId));
         const item = document.createElement('li');
-        item.textContent = `${connectionType(edge.kind)} - ${edge.name}: ${first.name} (${levelName(first.level)}) - ${second.name} (${levelName(second.level)})`;
+        item.textContent = `${connectionType(edge.kind)} - ${edge.name}: ${areaName(first)} - ${areaName(second)}`;
         return item;
       })
     );

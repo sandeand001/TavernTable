@@ -1,7 +1,14 @@
 import { clipCell, createBoxCell, createConvexCell } from '../terrain/ConvexGeometry.js';
 import { HEARTHFOLD_PORTCULLIS_BARS } from '../config/assets/HearthfoldCityDefenceAssets.js';
 import { ALDER_POSTERN } from '../config/assets/HearthfoldAlderEntryAssets.js';
-import { isBaileyStairRoom, isCastleExterior } from '../config/assets/HearthfoldCastleMaps.js';
+import { ALDER_IRON_ARCH } from '../config/assets/HearthfoldAlderHallAssets.js';
+import { SPIRE_GATE } from '../config/assets/HearthfoldSpirePlan.js';
+import {
+  isBaileyStairRoom,
+  isCastleExterior,
+  minsterEntrance,
+  spireEntrance,
+} from '../config/assets/HearthfoldCastleMaps.js';
 import {
   ALDER_GRATE_FIT,
   ALDER_TURRET_DOORWAYS,
@@ -17,6 +24,8 @@ export const ALDER_KEEP_DOORS = Object.freeze({
   private: 'hearthfold-alder-private-door',
   archive: 'hearthfold-alder-archive-iron-door',
   cell: 'hearthfold-castle-barred-cell-door',
+  'service-entry': 'hearthfold-castle-service-right',
+  iron: 'hearthfold-castle-iron-right',
 });
 export const ALDER_SINGLE_DOOR_STYLES = Object.freeze([
   'arched',
@@ -27,6 +36,7 @@ export const ALDER_SINGLE_DOOR_STYLES = Object.freeze([
   'private',
   'postern',
   'service-entry',
+  'iron',
 ]);
 export const ALDER_GATE = 'hearthfold-alder-portcullis';
 export const ALDER_GATE_MODEL = ALDER_GRATE_FIT.modelKey;
@@ -38,17 +48,6 @@ export const ALDER_DOOR_LEAVES = Object.freeze({
   private: 'hearthfold-inn-door-frame',
 });
 const feet = (metres) => metres / 0.3;
-export const ALDER_IRON_ARCH = Object.freeze([
-  [-1, 0.67],
-  [-0.9, 0.85],
-  [-0.72, 0.93],
-  [-0.44, 0.982],
-  [0, 1],
-  [0.44, 0.982],
-  [0.72, 0.93],
-  [0.9, 0.85],
-  [1, 0.67],
-]);
 const WIDTH_SCALE = 3.48 / 3.52;
 const HEIGHT_SCALE = (ALDER_GRATE_FIT.beam - ALDER_GRATE_FIT.sill) / ALDER_GRATE_FIT.sourceBeam;
 
@@ -72,21 +71,51 @@ export function alderMappedDoorView(map, end, open) {
     throw new Error('The Alder entry lost its measured doorway');
   const { min, max } = aperture.bounds;
   const pointFeet = sillCenter(aperture.bounds);
+  const bay = minsterEntrance(map.id, end);
+  if (bay) {
+    const outside = isCastleExterior(map.id);
+    const sign = outside ? 1 : -1;
+    const reach = feet(outside ? (bay.host === 'hub' ? 0.83 : 1.12) : 1.09);
+    if (outside && bay.host !== 'hub') pointFeet[bay.dx ? 'x' : 'z'] = end.wallFeet;
+    return {
+      pointFeet,
+      angleRadians: Math.atan2(-bay.dx, -bay.dz),
+      widthFeet: feet(bay.width),
+      heightFeet: max.y - min.y,
+      style: 'service',
+      approachFeet: {
+        x: pointFeet.x + sign * bay.dx * reach,
+        y: end.heightFeet,
+        z: pointFeet.z + sign * bay.dz * reach,
+      },
+      open,
+    };
+  }
   const normal = ['north', 'south'].includes(end.side) ? 'z' : 'x';
   const along = normal === 'z' ? 'x' : 'z';
   const sign = ['north', 'west'].includes(end.side) ? 1 : -1;
   pointFeet[normal] = end.wallFeet;
   const approach = sign > 0 ? max[normal] + 1.15 : min[normal] - 1.15;
+  const spire = spireEntrance(map.id, end);
   const westSwing =
     (isBaileyStairRoom(map.id) && end.side === 'west') ||
     (end.side === 'east' && /:bailey:(hall|post)$/.test(map.id));
   return {
     pointFeet,
-    angleRadians: normal === 'z' ? 0 : ((westSwing ? -1 : 1) * Math.PI) / 2,
+    angleRadians: spire
+      ? Math.atan2(spire.dx, spire.dz)
+      : normal === 'z'
+        ? 0
+        : ((westSwing ? -1 : 1) * Math.PI) / 2,
     widthFeet: max[along] - min[along],
     heightFeet: max.y - min.y,
-    style:
-      aperture.shape?.kind === 'polyhedron'
+    style: spire
+      ? spire.kind === 'iron'
+        ? 'iron'
+        : spire.right
+          ? 'service-entry'
+          : 'service'
+      : aperture.shape?.kind === 'polyhedron'
         ? 'postern'
         : isCastleExterior(map.id)
           ? 'service-entry'
@@ -157,11 +186,11 @@ export function alderSingleDoorView(world, connection, options = {}) {
 }
 
 export function alderDoorThickness(style) {
-  return style === 'arched' ? 0.8 : 0.55;
+  return style === 'arched' || style === 'iron' ? 0.8 : 0.55;
 }
 
 export function alderDoorSwing(widthFeet, style) {
-  const side = style === 'postern' || style === 'service-entry' ? 1 : -1;
+  const side = style === 'postern' || style === 'service-entry' || style === 'iron' ? 1 : -1;
   // The barrel must sit inside the clear opening once the leaf's depth turns across the jamb.
   return { side, hinge: side * (widthFeet / 2 - alderDoorThickness(style) / 2 - 0.04) };
 }
@@ -202,7 +231,7 @@ export function alderDoorArchPlanes(widthFeet, heightFeet, style) {
   const profile =
     style === 'postern'
       ? ALDER_POSTERN.arch.map(([x, y]) => [x, y / ALDER_POSTERN.height])
-      : style === 'arched' || style === 'cell'
+      : style === 'arched' || style === 'iron' || style === 'cell'
         ? ALDER_IRON_ARCH
         : [];
   return profile.slice(1).map(([b, high], index) => {
@@ -269,18 +298,53 @@ export function alderSingleDoorCells({
   };
 }
 
+// Castle gate ends run from the approach to the protected side on the same map.
+// For these cardinal frames the two opposite corners still define an exact box,
+// but a turned gate can reverse either of its horizontal bounds.
+export function alderGateFrame({ ends }) {
+  const [a, b] = ends.map((end) => end.positionFeet);
+  const angleRadians = Math.atan2(b.x - a.x, b.z - a.z);
+  const dx = Math.round(Math.sin(angleRadians));
+  const dz = Math.round(Math.cos(angleRadians));
+  const point = (origin, [u, y, v]) => ({
+    x: origin.x + feet(u * dz + v * dx),
+    y: origin.y + feet(y),
+    z: origin.z + feet(v * dz - u * dx),
+  });
+  return {
+    angleRadians,
+    lever: point({ x: (a.x + b.x) / 2, y: 0, z: (a.z + b.z) / 2 }, [2.15, 1.06, 2.04]),
+    bounds(origin, min, max) {
+      const low = point(origin, min);
+      const high = point(origin, max);
+      return {
+        min: { x: Math.min(low.x, high.x), y: low.y, z: Math.min(low.z, high.z) },
+        max: { x: Math.max(low.x, high.x), y: high.y, z: Math.max(low.z, high.z) },
+      };
+    },
+  };
+}
+
+function gateTravel(world, connection, options) {
+  const center = sillCenter(opening(world, connection, options));
+  const dropFeet = /:(spire|minster)-exterior$/.test(connection.feature.mapId)
+    ? feet(SPIRE_GATE.raised) - center.y
+    : feet(ALDER_GRATE_FIT.rise);
+  return { center, dropFeet };
+}
+
 export function alderGateView(world, connection, options = {}) {
   if (connection.doorProfile !== ALDER_GATE) return null;
-  const center = sillCenter(opening(world, connection, options));
+  const { center, dropFeet } = gateTravel(world, connection, options);
   return {
     id: connection.id,
     modelKey: ALDER_GATE_MODEL,
-    positionFeet: { ...center, y: center.y + feet(ALDER_GRATE_FIT.rise) },
+    positionFeet: { ...center, y: center.y + dropFeet },
     center,
-    angleRadians: 0,
+    angleRadians: alderGateFrame(connection).angleRadians,
     scaleFeet: feet(2 * WIDTH_SCALE),
     heightScale: HEIGHT_SCALE / WIDTH_SCALE,
-    dropFeet: feet(ALDER_GRATE_FIT.rise),
+    dropFeet,
   };
 }
 
@@ -293,14 +357,12 @@ export function alderGateModels(world, mapId) {
 }
 
 export function alderGateCells(world, connection, options = {}) {
-  const { center } = alderGateView(world, connection, options);
-  const lift = (options.open ?? connection.open === true) ? feet(ALDER_GRATE_FIT.rise) : 0;
-  const fit = ([x, y, z]) => ({
-    x: center.x + feet(x * WIDTH_SCALE),
-    y: center.y + lift + feet(y * HEIGHT_SCALE),
-    z: center.z + feet(z * WIDTH_SCALE),
-  });
+  const { center, dropFeet } = gateTravel(world, connection, options);
+  const frame = alderGateFrame(connection);
+  const lift = (options.open ?? connection.open === true) ? dropFeet : 0;
+  const origin = { ...center, y: center.y + lift };
+  const fit = ([x, y, z]) => [x * WIDTH_SCALE, y * HEIGHT_SCALE, z * WIDTH_SCALE];
   return HEARTHFOLD_PORTCULLIS_BARS.map(({ min, max }) =>
-    createBoxCell({ min: fit(min), max: fit(max) })
+    createBoxCell(frame.bounds(origin, fit(min), fit(max)))
   );
 }

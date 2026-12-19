@@ -6,12 +6,16 @@ import { sceneState } from '../../helpers/sceneState.js';
 import CombatSession from '../../../src/entities/characters/CombatSession.js';
 import { linkTokenCharacter } from '../../../src/entities/creatures/TokenMovement.js';
 
-function fixture({ ceiling, prone = false, squeezing = false }) {
+function fixture({ ceiling, prone = false, squeezing = false, type }) {
   localStorage.clear();
   const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
   const characterId = library.create('Posture actor');
   if (prone) library.edit(characterId, { conditions: ['prone'] });
   const initial = sceneState({ characterId, name: 'Posture actor' });
+  if (type) {
+    initial.creatures[0].type = type;
+    initial.tokenCounters.types = [[type, 1]];
+  }
   initial.version = 2;
   initial.movementRules = { version: 1, walking: 'physical' };
   initial.terrain.heights = Array.from({ length: 5 }, () => Array(5).fill(0));
@@ -95,6 +99,19 @@ test('the host refuses standing beneath a low ceiling before changing Prone or m
   const before = JSON.parse(JSON.stringify(scene));
   const character = JSON.parse(JSON.stringify(library.get(characterId)));
   await expect(
+    executePlayerCommand(
+      scene,
+      library,
+      {
+        kind: 'condition.set',
+        tokenId: 'token-1',
+        observerTokenId: 'token-1',
+        payload: { condition: 'prone', active: false },
+      },
+      { ownedIds: [characterId] }
+    )
+  ).rejects.toMatchObject({ code: 'stand-unavailable' });
+  await expect(
     executePlayerCommand(scene, library, {
       kind: 'stand',
       tokenId: 'token-1',
@@ -104,4 +121,26 @@ test('the host refuses standing beneath a low ceiling before changing Prone or m
   ).rejects.toMatchObject({ code: 'stand-unavailable' });
   expect(library.get(characterId)).toEqual(character);
   expect(scene).toEqual(before);
+});
+
+test('setting Prone must still fit a squeezing sprite whose prone body is taller', async () => {
+  const { library, characterId, scene } = fixture({
+    ceiling: 4,
+    squeezing: true,
+    type: 'quaternius-puglin',
+  });
+  await expect(
+    executePlayerCommand(
+      scene,
+      library,
+      {
+        kind: 'condition.set',
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        payload: { condition: 'prone', active: true },
+      },
+      { ownedIds: [characterId] }
+    )
+  ).rejects.toMatchObject({ code: 'condition-pose' });
+  expect(library.get(characterId).conditions).toEqual([]);
 });

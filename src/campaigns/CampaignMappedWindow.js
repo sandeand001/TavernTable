@@ -22,8 +22,10 @@ function rotate(point, turns) {
 function mappedWindowWorld(world, passage, options) {
   const outsideId = passage.ends[0].mapId;
   const insideId = passage.ends[1].mapId;
-  const outside = world.getMap(outsideId);
-  const inside = world.getMap(insideId);
+  // A single flight queries the facade many times. All queries share the
+  // same checkpoint; none needs an editable copy of the town.
+  const outside = world.getMapSnapshot(outsideId);
+  const inside = world.getMapSnapshot(insideId);
   const sourceGeometry =
     options.mapId === outsideId && options.geometry
       ? options.geometry
@@ -106,6 +108,7 @@ function mappedWindowWorld(world, passage, options) {
       : {}),
   });
   const proxy = Object.create(world);
+  proxy.getMap = (id) => world.getMapSnapshot(id);
   const insideObstacles = new Map();
   proxy.toCampaignPosition = (mapId, point) =>
     mapId === insideId

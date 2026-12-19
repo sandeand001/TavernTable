@@ -579,6 +579,19 @@ function faceAttackOpeners(gameManager, entries) {
   }
 }
 
+export function holdAttackWeapons(gameManager, tokenIds) {
+  const adapter = gameManager.token3DAdapter;
+  const wanted = new Set(tokenIds);
+  const release = adapter?.holdWeaponDrawn?.([...wanted]);
+  if (!release) return null;
+  return () => {
+    release();
+    for (const token of gameManager.placedTokens)
+      if (wanted.has(token.id) && adapter._weaponSlots?.get(token)?.size > 1)
+        adapter.refreshTokenAppearance(token);
+  };
+}
+
 export async function playAttackVisuals(gameManager, entries, play) {
   if (!entries.length) return [];
   const adapter = gameManager.token3DAdapter;
@@ -593,7 +606,7 @@ export async function playAttackVisuals(gameManager, entries, play) {
     return entries.map(() => ({ completed: false, reason: 'duplicate-presentation' }));
   }
   const armed = new Set(entries.filter(usesCarriedWeaponVisual).map(({ tokenId }) => tokenId));
-  const releaseWeapons = adapter?.holdWeaponDrawn?.(armed);
+  const releaseWeapons = holdAttackWeapons(gameManager, armed);
   const run = (async () => {
     const results = [];
     if (adapter?.prepareAttackWeapon)

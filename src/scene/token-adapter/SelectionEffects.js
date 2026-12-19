@@ -180,7 +180,7 @@ function _getCombatRecoveryFacing(token) {
   return held;
 }
 
-function combatHeading(adapter, token, point) {
+export function combatHeading(adapter, token, point) {
   if (!point) return undefined;
   const origin = adapter.getTokenViewPosition(token);
   const dx = point.x - origin.x;
@@ -188,6 +188,25 @@ function combatHeading(adapter, token, point) {
   if (!Number.isFinite(dx) || !Number.isFinite(dz))
     throw new Error('The preview target has no valid direction');
   return Math.hypot(dx, dz) > 1e-8 ? Math.atan2(dz, dx) : undefined;
+}
+
+export function spellAimPoint(adapter, token, impact) {
+  const project = (world) => adapter.getTokenViewPosition({ mapId: impact.mapId, world });
+  if (impact.direction) {
+    const source = project(impact.origin);
+    const end = project({
+      x: impact.origin.x + impact.direction.x,
+      y: impact.origin.y,
+      z: impact.origin.z + impact.direction.z,
+    });
+    const actor = adapter.getTokenViewPosition(token);
+    return { x: actor.x + end.x - source.x, y: actor.y, z: actor.z + end.z - source.z };
+  }
+  if (impact.kind === 'burst') return project(impact.origin);
+  const target = impact.cues?.find(
+    ({ targetId, mapId }) => targetId !== token.id && mapId === impact.mapId
+  );
+  return target ? project(target.origin) : null;
 }
 
 function _rememberCombatFacing(token, heading) {
@@ -203,7 +222,7 @@ function _rememberCombatFacing(token, heading) {
   });
 }
 
-function retainCombatFacing(token, target = null) {
+function retainCombatFacing(token, target = null, viewPoint = null) {
   if (
     !token?.__threeMesh ||
     !token.world ||
@@ -213,15 +232,25 @@ function retainCombatFacing(token, target = null) {
     this._manualAnimationStates.get(token)
   )
     return;
-  const heading = target
-    ? combatHeading(this, token, this.getTokenViewPosition(target))
-    : this._combatAimFacings?.get(token);
+  const heading =
+    target || viewPoint
+      ? combatHeading(this, token, target ? this.getTokenViewPosition(target) : viewPoint)
+      : this._combatAimFacings?.get(token);
   if (heading === undefined) return;
   this._rememberCombatFacing(token, heading);
-  if (target) {
+  if (target || viewPoint) {
     this._combatAimFacings?.delete(token);
     this._applyOrientationImmediate(token, token.facingAngle ?? 0);
   }
+}
+
+function retainPendingSpellFacing(token, cast) {
+  const gm = this.gameManager;
+  if (gm.campaignWorld && !gm.campaignWorld.sharesLocation(cast.source.mapId, gm.campaignMapId))
+    return;
+  const aim = spellAimPoint(this, token, { ...cast.source, cues: cast.targets });
+  if (aim) retainCombatFacing.call(this, token, null, aim);
+  else retainCombatFacing.call(this, token);
 }
 
 function previewCombatFacing(token, target = null, viewPoint = null) {
@@ -262,10 +291,12 @@ function _applyOrientationImmediate(tokenEntry, angle) {
   const is3DToken = !!mesh?.userData?.__tt3DToken;
   if (mesh && is3DToken) {
     const baseYaw = mesh.userData.__ttBaseYaw || 0;
+    const manual = this._manualAnimationStates.get(tokenEntry);
     const aim =
       !this.isMovementInProgress(tokenEntry) && !this.isWallAttached(tokenEntry)
-        ? (this._combatAimFacings?.get(tokenEntry) ??
-          this._manualAnimationStates.get(tokenEntry)?.aimHeading)
+        ? (manual?.spellPlayback?.aimHeading ??
+          this._combatAimFacings?.get(tokenEntry) ??
+          manual?.aimHeading)
         : undefined;
     const held = this._getCombatRecoveryFacing(tokenEntry);
     const yaw =
@@ -655,6 +686,7 @@ function installSelectionMethods(prototype) {
   prototype.updateTokenOrientation = updateTokenOrientation;
   prototype.previewCombatFacing = previewCombatFacing;
   prototype.retainCombatFacing = retainCombatFacing;
+  prototype.retainPendingSpellFacing = retainPendingSpellFacing;
   prototype._rememberCombatFacing = _rememberCombatFacing;
   prototype._getCombatRecoveryFacing = _getCombatRecoveryFacing;
   prototype._shouldDeferOrientation = _shouldDeferOrientation;

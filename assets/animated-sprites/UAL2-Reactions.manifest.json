@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "creator": "Quaternius",
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-2-quaternius/contents/Source/Unreal-Godot/UAL2.glb",
+  "sourceURL": "https://quaternius.itch.io/universal-animation-library-2",
+  "sourceSha256": "ad3ae049c7d3d4846133b59dba6218fdabebe05d3aec646caef6665f6c540684",
+  "output": "assets/animated-sprites/UAL2-Reactions.glb",
+  "bytes": 938300,
+  "sha256": "5071194944ee12d9af79ba7014e5e01a5c3fd3c789eada302135028cbe827295",
+  "clips": [
+    {
+      "name": "Idle_FoldArms_Loop",
+      "sources": [
+        "Idle_FoldArms_Loop"
+      ],
+      "sourceDurations": [
+        2.5
+      ],
+      "duration": 2.5,
+      "channels": 195,
+      "tracksSha256": "69200a3058e05b401e19d7e83809b5c5794d52640616b55b889b8ab588117e1b"
+    },
+    {
+      "name": "Idle_No_Loop",
+      "sources": [
+        "Idle_No_Loop"
+      ],
+      "sourceDurations": [
+        2.5
+      ],
+      "duration": 2.5,
+      "channels": 195,
+      "tracksSha256": "aacdc81a09982c65ce853c3754166f2329f9b99f862390d6b405afa19dc416c0"
+    },
+    {
+      "name": "Surprise",
+      "sources": [
+        "Surprise"
+      ],
+      "sourceDurations": [
+        2.4666666984558105
+      ],
+      "duration": 2.4666666984558105,
+      "channels": 195,
+      "tracksSha256": "8f88783562c99a67c8992bb50a4c1e2223965112004e74a166d48eeda6e37e26"
+    },
+    {
+      "name": "Yes",
+      "sources": [
+        "Yes"
+      ],
+      "sourceDurations": [
+        2.5
+      ],
+      "duration": 2.5,
+      "channels": 195,
+      "tracksSha256": "908ecd5d0022b8c3155d36682ef4f525f57f9f086272fed0d876221b157422f7"
+    }
+  ]
+}

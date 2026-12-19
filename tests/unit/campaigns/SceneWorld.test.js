@@ -383,7 +383,8 @@ test('autosave acknowledges a complete board and rejects conflicting scene/chara
     await autosave.flush();
     const reopened = await CampaignCharacters.open({ store, campaignId: campaign.id, catalog });
     const saved = decodeScene(reopened.savedScene, { ruleset: '2014', library: reopened });
-    expect(saved.terrain.heights[2][2]).toBe(9);
+    expect(saved.movementRules.walking).toBe('physical');
+    expect(saved.maps.find((map) => map.id === saved.view.mapId).terrain.heights[2][2]).toBe(9);
     expect(saved.creatures[0].name).toBe('Saved name');
     expect(saved.combat.histories[0].entries).toHaveLength(1);
     expect(saved.combat.states[0].budget.actions).toBe(0);

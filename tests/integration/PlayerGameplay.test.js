@@ -32,6 +32,7 @@ import {
 } from '../../src/campaigns/BuildingAssembly.js';
 import {
   decodePlayerTerrainBuffer,
+  scopePlayerReceipt,
   validatePlayerState,
   validatePlayerCommandResult,
 } from '../../src/campaigns/PlayerPublicProtocol.js';
@@ -336,6 +337,101 @@ async function assignedParticipant(campaignId, characterId) {
   };
 }
 
+test('a spell save is reserved for its assigned defender and releases the pending turn once', async () => {
+  const { campaignId, player, npcCharacterId } = await table('2024', {
+    characterUpdates: { classId: 'wizard', level: 5 },
+    spells: ['spell:fireball'],
+    gridSize: 8,
+    npcPosition: { gridX: 6, gridY: 6 },
+  });
+  const { player: defender } = await assignedParticipant(campaignId, npcCharacterId);
+  const read = async (client, tokenId) => {
+    const response = await client.request('playerState', [
+      { observerTokenId: tokenId, presentationVersion: 1 },
+    ]);
+    expect(response.status).toBe(200);
+    return response.body.result;
+  };
+  const command = (state, tokenId, kind, payload) => ({
+    version: 1,
+    commandId: randomUUID(),
+    sceneRevision: state.sceneRevision,
+    charactersRevision: state.revision,
+    observerTokenId: tokenId,
+    tokenId,
+    kind,
+    payload,
+  });
+  const caster = await read(player, 'token-1');
+  const fireball = caster.gameplay.ownedTokens[0].availableActions.find(
+    ({ label }) => label === 'Fireball'
+  );
+  const cast = await player.request('playerCommand', [
+    campaignId,
+    command(caster, 'token-1', 'action.use', {
+      actionId: fireball.id,
+      choice: { slotLevel: 3 },
+      targeting: { origin: { x: 32.5, y: 0, z: 32.5 } },
+    }),
+  ]);
+  expect(cast.status).toBe(200);
+  const waiting = cast.body.result.state;
+  const sequence = cast.body.result.receipt.sequence;
+  expect(cast.body.result.receipt).toMatchObject({ visualDeferred: true, spellSavesPending: true });
+  expect(waiting.gameplay.spellSaveRequests).toEqual([]);
+  expect(waiting.gameplay.ownedTokens[0].availability['turn.end']).toMatchObject({
+    allowed: false,
+    code: 'spell-saves-pending',
+  });
+  const attemptedEnd = await player.request('playerCommand', [
+    campaignId,
+    command(waiting, 'token-1', 'turn.end', {}),
+  ]);
+  expect(attemptedEnd.status).not.toBe(200);
+  const view = await read(defender, 'token-2');
+  expect(() => validatePlayerState(view)).not.toThrow();
+  expect(view.gameplay.spellSaveRequests).toEqual([
+    expect.objectContaining({ sequence, tokenId: 'token-2', ability: 'dexterity' }),
+  ]);
+  const payload = { sequence, mode: 'normal' };
+  const forbidden = await player.request('playerCommand', [
+    campaignId,
+    command(waiting, 'token-2', 'spell.save', payload),
+  ]);
+  expect(forbidden.status).not.toBe(200);
+  const accepted = await settleFallCommand(
+    defender,
+    campaignId,
+    command(view, 'token-2', 'spell.save', payload)
+  );
+  expect(accepted.body.error).toBeUndefined();
+  expect(accepted.status).toBe(200);
+  expect(() =>
+    validatePlayerCommandResult(accepted.body.result, { cachedAssets: view.publicScene.assets })
+  ).not.toThrow();
+  const done = await read(player, 'token-1');
+  expect(done.gameplay.spellSavesPending).toBeUndefined();
+  expect(done.gameplay.ownedTokens[0].availability['turn.end'].allowed).toBe(true);
+  const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  expect(
+    saved.combat.histories.find(({ characterId }) => characterId === npcCharacterId).entries
+  ).toEqual([expect.objectContaining({ type: 'roll', spellSaveFor: sequence })]);
+  const duplicate = await defender.request('playerCommand', [
+    campaignId,
+    accepted.submittedCommand,
+  ]);
+  expect(duplicate.body.result.outcome).toBe('duplicate');
+  const current = await read(defender, 'token-2');
+  expect(
+    (
+      await defender.request('playerCommand', [
+        campaignId,
+        command(current, 'token-2', 'spell.save', payload),
+      ])
+    ).status
+  ).toBe(409);
+}, 30000);
+
 test.each(['2014', '2024'])(
   '%s defensive Shield finalizes the original attack once through separate assigned player sessions',
   async (ruleset) => {
@@ -411,6 +507,15 @@ test.each(['2014', '2024'])(
       ])
     ).body.result;
     const offered = own.gameplay.ownedTokens.find((token) => token.tokenId === 'token-2');
+    expect(offered.availability['condition.set']).toMatchObject({
+      allowed: false,
+      code: 'condition-busy',
+    });
+    const busy = await defender.request('playerCommand', [
+      campaignId,
+      actorCommand(own, 'condition.set', { condition: 'blinded', active: true }),
+    ]);
+    expect(busy).toMatchObject({ status: 422, body: { code: 'condition-busy' } });
     expect(offered.armorClass).toBe(10);
     const shield = offered.availableActions.find(
       (action) => action.defenceFor?.decision === 'shield'
@@ -735,20 +840,34 @@ test.each(['2014', '2024'])(
   30000
 );
 
-test('a committed dagger uses the stepping cycle on the authoritative player path', async () => {
+test('a dagger drawn instead of the default bow uses its stepping cycle and contact on the authoritative player path', async () => {
   const { campaignId, player } = await table('2024', {
     activeTurn: false,
     npcPosition: { gridX: 2, gridY: 1 },
-    equipment: ['item:dagger'],
-    weaponDrawn: true,
+    equipment: ['item:longbow', 'item:dagger'],
   });
-  const state = (
+  let state = (
     await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
   ).body.result;
   const character = JSON.parse(
     state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
   );
   const dagger = character.equipment.find((item) => item.entryId === 'item:dagger');
+  const drawn = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: state.sceneRevision,
+      charactersRevision: state.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'weapon.draw',
+      payload: { itemId: dagger.id },
+    },
+  ]);
+  expect(drawn.status).toBe(200);
+  state = drawn.body.result.state;
   const result = await settleFallCommand(player, campaignId, {
     version: 1,
     commandId: randomUUID(),
@@ -768,6 +887,8 @@ test('a committed dagger uses the stepping cycle on the authoritative player pat
     actionId: 'combat-blade-cycle-a',
     animationKey: 'combatBladeCycleStep',
   });
+  const { contact, defence } = result.body.result.receipt.visual;
+  expect(contact ?? defence).toMatchObject({ weapon: 'dagger' });
 }, 30000);
 
 test.each([
@@ -790,7 +911,7 @@ test.each([
       npcUpdates: { acBonus: -10 },
       characterUpdates: spell ? { classId: 'wizard', level: 5 } : {},
       equipment: spell ? [] : [entryId],
-      weaponDrawn: mode === 'thrown',
+      weaponDrawn: mode === 'thrown' || mode === 'ranged',
       spells: spell ? [entryId] : [],
     });
     const state = (
@@ -798,9 +919,12 @@ test.each([
     ).body.result;
     if (mode === 'ranged') {
       const archer = state.publicScene.actors.find(({ id }) => id === 'token-1');
-      expect(archer.weaponVisual).toBe('bow');
-      expect(archer).not.toHaveProperty('weaponDrawn');
-      expect(state.gameplay.ownedTokens[0]).not.toHaveProperty('weaponCarry');
+      expect(archer).toMatchObject({
+        weaponVisual: 'bow',
+        weaponDrawn: true,
+        weaponLoadout: [{ slot: 'back', appearance: 'longbow', active: true, drawn: true }],
+      });
+      expect(state.gameplay.ownedTokens[0].weaponCarry.drawn).toBe(true);
     }
     const sheet = JSON.parse(
       state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
@@ -842,9 +966,160 @@ test.each([
   30000
 );
 
+async function actorState(player, observerTokenId) {
+  const response = await player.request('playerState', [
+    { observerTokenId, presentationVersion: 1 },
+  ]);
+  expect(response.status).toBe(200);
+  return response.body.result;
+}
+
+function actorCommand(state, kind, payload) {
+  return {
+    version: 1,
+    commandId: randomUUID(),
+    sceneRevision: state.sceneRevision,
+    charactersRevision: state.revision,
+    observerTokenId: state.observerTokenId,
+    tokenId: state.observerTokenId,
+    kind,
+    payload,
+  };
+}
+
+test.each(['2014', '2024'])(
+  '%s assigned condition changes preserve other statuses and cost no action or movement',
+  async (ruleset) => {
+    const { campaignId, player, characterId, npcCharacterId } = await table(ruleset, {
+      activeTurn: ruleset === '2024',
+      npcPosition: { gridX: 2, gridY: 1 },
+      conditions: ['petrified'],
+    });
+    const { player: peer } = await assignedParticipant(campaignId, npcCharacterId);
+    let state = await actorState(player, 'token-1');
+    const submit = (command) => player.request('playerCommand', [campaignId, command]);
+    const set = async (condition, active) => {
+      const command = actorCommand(state, 'condition.set', { condition, active });
+      const response = await submit(command);
+      expect(response.status).toBe(200);
+      const result = validatePlayerCommandResult(response.body.result);
+      expect(result.receipt).toMatchObject({ kind: 'condition.set', tokenId: 'token-1' });
+      state = result.state;
+      return command;
+    };
+    const record = (records) =>
+      JSON.parse(
+        records.find(({ key }) => key === `taverntable.character.v1.${characterId}`).value
+      );
+    const before = (await host.request('readCharacters', [campaignId])).body.result;
+    expect(state.gameplay.ownedTokens[0].availability['condition.set']).toMatchObject({
+      allowed: true,
+    });
+    const changed = await set('grappled', true);
+    expect(record(state.records).conditions).toEqual(['petrified', 'grappled']);
+    const revision = state.revision;
+    expect((await submit(changed)).body.result.outcome).toBe('duplicate');
+    const conflict = await submit({
+      ...changed,
+      payload: { condition: 'grappled', active: false },
+    });
+    expect(conflict).toMatchObject({ status: 409, body: { code: 'command-id-conflict' } });
+    await set('grappled', true);
+    expect(state.revision).toBe(revision);
+    await set('petrified', false);
+    expect(record(state.records).conditions).toEqual(['grappled']);
+    expect(state.gameplay.ownedTokens[0].movement.spentFeet).toBe(0);
+    const saved = (await host.request('readCharacters', [campaignId])).body.result;
+    expect(JSON.parse(saved.scene)).toEqual(JSON.parse(before.scene));
+    expect(record(saved.records).conditions).toEqual(['grappled']);
+    const seen = await actorState(peer, 'token-2');
+    expect(seen.publicScene.actors.find(({ id }) => id === 'token-1')).toMatchObject({
+      owned: false,
+      characterId: null,
+    });
+    expect(seen.gameplay.ownedTokens.map(({ tokenId }) => tokenId)).toEqual(['token-2']);
+    expect(JSON.stringify(seen)).not.toContain(characterId);
+    expect(JSON.stringify(seen)).not.toContain('grappled');
+  },
+  30000
+);
+
+test('a condition intent cannot replace a newer owner edit or edit a foreign or off-turn creature', async () => {
+  const { campaignId, player, playerId, characterId, npcCharacterId } = await table('2024', {
+    conditions: ['restrained'],
+  });
+  const { player: peer } = await assignedParticipant(campaignId, npcCharacterId);
+  const state = await actorState(player, 'token-1');
+  const offTurn = await actorState(peer, 'token-2');
+  const change = { condition: 'grappled', active: false };
+  const stale = actorCommand(state, 'condition.set', change);
+  expect(offTurn.gameplay.ownedTokens[0].availability['condition.set']).toMatchObject({
+    allowed: false,
+    code: 'not-your-turn',
+  });
+  const original = (await host.request('readCharacters', [campaignId])).body.result;
+  const offTurnResult = await peer.request('playerCommand', [
+    campaignId,
+    actorCommand(offTurn, 'condition.set', change),
+  ]);
+  expect(offTurnResult).toMatchObject({ status: 422, body: { code: 'not-your-turn' } });
+  const foreign = await player.request('playerCommand', [
+    campaignId,
+    { ...stale, tokenId: 'token-2' },
+  ]);
+  expect(foreign).toMatchObject({ status: 403, body: { code: 'actor-forbidden' } });
+  const withGrapple = (records) =>
+    records.map((row) =>
+      row.key === `taverntable.character.v1.${characterId}`
+        ? {
+            ...row,
+            value: JSON.stringify({
+              ...JSON.parse(row.value),
+              conditions: ['restrained', 'grappled'],
+            }),
+          }
+        : row
+    );
+  const directEdit = await player.request('playerCommit', [
+    campaignId,
+    { ruleset: '2024', revision: state.revision, records: withGrapple(state.records) },
+  ]);
+  expect(directEdit.status).toBe(403);
+  expect((await host.request('readCharacters', [campaignId])).body.result).toEqual(original);
+  const ownerEdit = await host.request('commitCharacters', [
+    campaignId,
+    { ruleset: '2024', revision: original.revision, records: withGrapple(original.records) },
+  ]);
+  expect(ownerEdit.status).toBe(200);
+  const updated = (await host.request('readCharacters', [campaignId])).body.result;
+  expect(await player.request('playerCommand', [campaignId, stale])).toMatchObject({
+    status: 409,
+    body: { code: 'stale-revision' },
+  });
+  expect((await host.request('readCharacters', [campaignId])).body.result).toEqual(updated);
+  const assignment = await host.request('assignCharacter', [
+    campaignId,
+    playerId,
+    npcCharacterId,
+    true,
+  ]);
+  expect(assignment.status).toBe(200);
+  const both = await actorState(player, 'token-1');
+  expect(
+    both.gameplay.ownedTokens.find(({ tokenId }) => tokenId === 'token-2').availability[
+      'condition.set'
+    ]
+  ).toMatchObject({ allowed: false, code: 'actor-forbidden' });
+  const inactive = { ...actorCommand(both, 'condition.set', change), tokenId: 'token-2' };
+  expect(await player.request('playerCommand', [campaignId, inactive])).toMatchObject({
+    status: 403,
+    body: { code: 'actor-forbidden' },
+  });
+}, 30000);
+
 test('the host authorizes only the drawn weapon and shares its placement without item ids', async () => {
   const { campaignId, player, npcCharacterId, characterId } = await table('2014', {
-    equipment: ['item:longsword', 'item:longsword'],
+    equipment: ['item:longsword', 'item:dagger'],
     activeTurn: false,
     npcPosition: { gridX: 2, gridY: 1 },
   });
@@ -896,14 +1171,172 @@ test('the host authorizes only the drawn weapon and shares its placement without
     characterId: null,
     weaponVisual: 'sword',
     weaponDrawn: true,
+    weaponLoadout: expect.arrayContaining([
+      { slot: 'back', appearance: 'longsword', active: true, drawn: true },
+      { slot: 'hip', appearance: 'dagger', active: false, drawn: false },
+    ]),
   });
   expect(JSON.stringify(seen)).not.toContain(first.id);
+  expect(JSON.stringify(seen)).not.toContain(second.id);
   const stow = await send('weapon.stow', {});
   expect(stow.status).toBe(200);
   state = stow.body.result.state;
   expect(own().weaponCarry).toEqual({ itemId: first.id, drawn: false });
   expect((await read(player, 'token-1')).publicScene.actors[0].weaponDrawn).toBe(false);
+  expect((await send('weapon.draw', { itemId: 'not-in-this-inventory' })).body.code).toBe(
+    'no-carried-weapon'
+  );
+  expect((await send('weapon.stow', { itemId: second.id })).status).toBe(400);
+  const choice = await send('weapon.draw', { itemId: second.id });
+  expect(choice.status).toBe(200);
+  state = choice.body.result.state;
+  expect(own().weaponCarry).toEqual({ itemId: second.id, drawn: true });
+  expect((await send('weapon.draw', { itemId: first.id })).body.code).toBe('already-drawn');
+  const observed = (await read(peer, 'token-2')).publicScene.actors.find(
+    ({ id }) => id === 'token-1'
+  );
+  expect(observed.weaponLoadout).toEqual([
+    { slot: 'back', appearance: 'longsword', active: false, drawn: false },
+    { slot: 'hip', appearance: 'dagger', active: true, drawn: true },
+  ]);
+  expect(observed.weaponVisual).toBe('dagger');
+  expect(JSON.stringify(observed)).not.toContain(second.id);
 });
+
+test('the host records Magic Missile damage by dart and masks invisible target ids', async () => {
+  const { campaignId, player, characterId } = await table('2024', {
+    spells: ['spell:magic-missile'],
+    characterUpdates: { classId: 'wizard', level: 5 },
+  });
+  const state = (
+    await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+  ).body.result;
+  const spell = state.gameplay.ownedTokens[0].availableActions.find(
+    ({ label }) => label === 'Magic Missile'
+  );
+  const missiles = [{ tokenId: 'token-2', count: 3 }];
+  const command = {
+    version: 1,
+    commandId: randomUUID(),
+    sceneRevision: state.sceneRevision,
+    charactersRevision: state.revision,
+    observerTokenId: 'token-1',
+    tokenId: 'token-1',
+    kind: 'action.use',
+    payload: { actionId: spell.id, targeting: { targets: missiles } },
+  };
+  const accepted = await player.request('playerCommand', [campaignId, command]);
+  expect(accepted.status).toBe(200);
+  const result = accepted.body.result;
+  expect(result.receipt).not.toHaveProperty('roll');
+  expect(result.receipt.followupRolls).toEqual(
+    [0, 1, 2].map((part) => ({
+      part,
+      label: expect.stringContaining(`dart ${part + 1}`),
+      expression: '1d4+1',
+      targetTokenId: 'token-2',
+    }))
+  );
+  expect(result.receipt.visual).toEqual({
+    actionId: 'action-cast-quick',
+    animationKey: 'actionCastQuick',
+    missiles,
+    spellImpact: expect.objectContaining({
+      kind: 'direct',
+      cues: [0, 1, 2].map((beat) => expect.objectContaining({ beat, targetId: 'token-2' })),
+    }),
+  });
+  expect(() =>
+    validatePlayerCommandResult(result, { cachedAssets: state.publicScene.assets })
+  ).not.toThrow();
+  const occluded = { publicScene: { actors: [state.publicScene.actors[0]] }, maps: state.maps };
+  const scoped = scopePlayerReceipt(result.receipt, occluded);
+  expect(scoped.visual).not.toHaveProperty('missiles');
+  expect(scoped.visual.spellImpact.cues).toEqual([]);
+  expect(scoped.followupRolls.map(({ targetTokenId }) => targetTokenId)).toEqual([
+    null,
+    null,
+    null,
+  ]);
+  const retry = await player.request('playerCommand', [campaignId, command]);
+  expect(retry.body.result.outcome).toBe('duplicate');
+  expect(retry.body.result.state.publicScene.updates).toEqual([]);
+  const sequence = result.receipt.sequence;
+  const damage = (part, current) => ({
+    ...command,
+    commandId: randomUUID(),
+    sceneRevision: current.sceneRevision,
+    charactersRevision: current.revision,
+    kind: 'roll',
+    dice3D: false,
+    payload: { followupDamage: { sequence, part } },
+  });
+  let latest = result.state;
+  for (const part of [2, 0]) {
+    const rolled = await settleFallCommand(player, campaignId, damage(part, latest));
+    expect(rolled.status).toBe(200);
+    const { state: next, receipt } = rolled.body.result;
+    expect(receipt.roll).toMatchObject({
+      label: expect.stringContaining(`dart ${part + 1}`),
+      expression: '1d4+1',
+      showResult: false,
+    });
+    expect(receipt.roll.values).toHaveLength(1);
+    expect(receipt.roll.total).toBe(receipt.roll.values[0] + 1);
+    latest = next;
+  }
+  const repeated = await player.request('playerCommand', [campaignId, damage(2, latest)]);
+  expect(repeated.status).not.toBe(200);
+  const saved = await host.request('readScene', [campaignId]);
+  const history = JSON.parse(saved.body.result.scene).combat.histories.find(
+    (entry) => entry.characterId === characterId
+  ).entries;
+  expect(
+    history
+      .filter(({ parentSequence }) => parentSequence === sequence)
+      .map(({ parentPart }) => parentPart)
+  ).toEqual([0, 2]);
+}, 30000);
+
+test('the host accepts a Fireball ground point beyond a shallow terrain lip without raising its origin', async () => {
+  const { campaignId, player } = await table('2024', {
+    gridSize: 8,
+    npcPosition: { gridX: 6, gridY: 1 },
+    spells: ['spell:fireball'],
+    characterUpdates: { classId: 'wizard', level: 5 },
+    sceneTransform: (scene) => {
+      scene.terrain.heights = scene.terrain.heights.map((row) =>
+        row.map((_, x) => (x < 5 ? 1 : 0))
+      );
+      scene.creatures[0].pose.world.y = scene.terrain.worldElevationUnit;
+      return scene;
+    },
+  });
+  const state = (
+    await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+  ).body.result;
+  const spell = state.gameplay.ownedTokens[0].availableActions.find(
+    ({ label }) => label === 'Fireball'
+  );
+  const origin = { x: 26, y: 0, z: 7.5 };
+  const response = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: state.sceneRevision,
+      charactersRevision: state.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'action.use',
+      payload: { actionId: spell.id, targeting: { origin } },
+    },
+  ]);
+  expect(response.status).toBe(200);
+  const saved = await host.request('readScene', [campaignId]);
+  const history = JSON.parse(saved.body.result.scene).combat.histories[0].entries[0];
+  expect(history.targetingSelection.area.origin).toEqual(origin);
+}, 30000);
 
 test('a player releases their completed attack rolls in order and can roll only confirmed hit damage', async () => {
   const { campaignId, player } = await table('2024', {
@@ -949,7 +1382,11 @@ test('a player releases their completed attack rolls in order and can roll only 
     expect(owned()).toMatchObject({
       queuedAttacks: count,
       economy: { actions: 0, attacksRemaining: 2 - count },
-      availability: { 'attack.finish': { allowed: true }, 'turn.end': { allowed: true } },
+      availability: {
+        'attack.finish': { allowed: true },
+        'turn.end': { allowed: true },
+        'condition.set': { allowed: false, code: 'condition-busy' },
+      },
     });
     expect(owned().attackDamage).toBeUndefined();
     rolled.push(receipt);
@@ -999,7 +1436,10 @@ test('a player releases their completed attack rolls in order and can roll only 
       })
     );
     expect(damage.status).toBe(200);
-    expect(damage.body.result.receipt.roll.expression).toBe(choice.expression);
+    expect(damage.body.result.receipt.roll).toMatchObject({
+      expression: choice.expression,
+      showResult: false,
+    });
     state = damage.body.result.state;
     expect((owned().attackDamage ?? []).some(({ sequence }) => sequence === choice.sequence)).toBe(
       false
@@ -1023,7 +1463,10 @@ test('a player releases their completed attack rolls in order and can roll only 
       })
     );
     expect(extra.status).toBe(200);
-    expect(extra.body.result.receipt.roll.expression).toBe('1d6');
+    expect(extra.body.result.receipt.roll).toMatchObject({
+      expression: '1d6',
+      showResult: false,
+    });
     expect(extra.body.result.state.records).toEqual(initial);
   }
 }, 30000);
@@ -4399,6 +4842,7 @@ test('another authorized client sees the committed canonical placement and exact
       'move',
       'turn.end',
       'stand',
+      'condition.set',
       'roll',
       'action.use',
       'weapon.draw',
@@ -4421,6 +4865,7 @@ test('another authorized client sees the committed canonical placement and exact
       'medium.depth',
       'surface.climb',
       'initiative.roll',
+      'spell.save',
     ],
     ownedTokens: [
       {
@@ -4664,36 +5109,40 @@ test('a player initiative roll through the host completes the turn order without
   expect(saved.combat).toMatchObject({ activeTokenId: first, tracker: { cursorTokenId: first } });
 }, 30000);
 
-test('standing preserves action economy and spends half maximum movement while clearing persistent prone', async () => {
-  const { campaignId, player } = await table('2024', { conditions: ['prone'] });
-  const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
-  const stood = await player.request('playerCommand', [
-    campaignId,
-    {
-      version: 1,
-      commandId: randomUUID(),
-      sceneRevision: before.body.result.sceneRevision,
-      charactersRevision: before.body.result.revision,
-      observerTokenId: 'token-1',
-      tokenId: 'token-1',
-      kind: 'stand',
-      payload: {},
-    },
-  ]);
-  expect(stood.status).toBe(200);
-  const after = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
-  const owned = JSON.parse(
-    after.body.result.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
-  );
-  expect(owned.conditions).not.toContain('prone');
-  const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
-  const state = canonical.combat.states.find((entry) => entry.tokenId === 'token-1');
-  expect(state).toMatchObject({
-    movementSpent: 15,
-    budget: { actions: 1, bonusActions: 1, reactions: 1 },
-  });
-  expect(after.body.result.gameplay.ownedTokens[0].movement.remainingFeet).toBe(15);
-}, 30000);
+test.each(['2014', '2024'])(
+  '%s standing preserves action economy and spends half maximum movement while clearing persistent prone',
+  async (ruleset) => {
+    const { campaignId, player } = await table(ruleset, { conditions: ['blinded'] });
+    const before = await actorState(player, 'token-1');
+    const send = (state, kind, payload) =>
+      player.request('playerCommand', [campaignId, actorCommand(state, kind, payload)]);
+    const prone = await send(before, 'condition.set', { condition: 'prone', active: true });
+    expect(prone.status).toBe(200);
+    const lowered = prone.body.result.state;
+    expect(lowered.publicScene.actors.find(({ id }) => id === 'token-1').flags.prone).toBe(true);
+    const clear = { condition: 'prone', active: false };
+    const stopped = await send(lowered, 'condition.set', clear);
+    expect(stopped).toMatchObject({ status: 422, body: { code: 'stand-unavailable' } });
+    const stood = await send(lowered, 'stand', {});
+    expect(stood.status).toBe(200);
+    const after = stood.body.result.state;
+    const noop = await send(after, 'condition.set', clear);
+    expect(noop.status).toBe(200);
+    expect(noop.body.result.state.revision).toBe(after.revision);
+    const owned = JSON.parse(
+      after.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+    );
+    expect(owned.conditions).toEqual(['blinded']);
+    const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    const state = canonical.combat.states.find((entry) => entry.tokenId === 'token-1');
+    expect(state).toMatchObject({
+      movementSpent: 15,
+      budget: { actions: 1, bonusActions: 1, reactions: 1 },
+    });
+    expect(after.gameplay.ownedTokens[0].movement.remainingFeet).toBe(15);
+  },
+  30000
+);
 
 test.each(['normal', 'advantage', 'disadvantage'])(
   'an owned d20 request in %s mode is resolved by host physical dice and records a real roll without changing action budget',
@@ -7046,6 +7495,11 @@ test('Scorching Ray resolves every allocated physical attack before one canonica
   expect(used.body.result.receipt.visual).toEqual({
     actionId: 'action-cast-quick',
     animationKey: 'actionCastQuick',
+    spellImpact: expect.objectContaining({
+      damageType: 'fire',
+      kind: 'direct',
+      cues: [0, 1, 2].map((beat) => expect.objectContaining({ beat, targetId: 'token-2' })),
+    }),
   });
   const rolls = used.body.result.receipt.rolls;
   expect(rolls).toHaveLength(3);

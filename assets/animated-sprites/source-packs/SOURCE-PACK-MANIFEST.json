@@ -80,6 +80,34 @@
             "sha256": "1bcb6cf77005336cdfa6f8743f8395893e0d7b7b325ffc589a55eb7cdf43c320",
             "sourceTier": "Source",
             "manifest": "assets/animated-sprites/UAL1-CombatPractice.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL1-Emotions.glb",
+            "clips": ["Celebration", "Crying", "Dance_Loop"],
+            "sha256": "27b37ba51a2dd2b258bd7f895a6221a91dc8f7f8086824f76ba73dce6e8c2d6d",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL1-Emotions.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL1-HandSigns.glb",
+            "clips": ["Idle_Paper", "Idle_Rock", "Idle_Scissors"],
+            "sha256": "8231e3d99af84038c459af59d0bae5f77ebc5a552823e58f30c7df6bbb2029ba",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL1-HandSigns.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL1-SocialIdles.glb",
+            "clips": ["Idle_LookAround_Loop", "Idle_Talking_Loop", "Idle_Tired_Loop"],
+            "sha256": "663b03996c35353c3045447ac363e86353189825ba90a5eb0ae22faac764f04f",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL1-SocialIdles.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL1-MimedScenes.glb",
+            "clips": ["Drink", "Idle_Torch_Loop", "Sitting_Nodding_Loop", "Sitting_Talking_Loop"],
+            "sha256": "7caa9fecc5422fa22212b152bbbdf380b5e7f3988611d3ef07ba056b35572881",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL1-MimedScenes.manifest.json"
           }
         ]
       },
@@ -297,6 +325,25 @@
             "sha256": "293b30b4086a772d7e861128eff5904033f8feea414bbd4f23cb5d88406a4f42",
             "sourceTier": "Source",
             "manifest": "assets/animated-sprites/UAL2-CombatPractice.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL2-Reactions.glb",
+            "clips": ["Idle_FoldArms_Loop", "Idle_No_Loop", "Surprise", "Yes"],
+            "sha256": "5071194944ee12d9af79ba7014e5e01a5c3fd3c789eada302135028cbe827295",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL2-Reactions.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL2-MimedScenes.glb",
+            "clips": [
+              "Idle_Lantern_Loop",
+              "Idle_Rail_Call",
+              "Idle_Rail_Loop",
+              "Idle_TalkingPhone_Loop"
+            ],
+            "sha256": "28f2b3b0f86eb13d277740324065e0b864468c1e1ac9d8a5275cec70595ef771",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL2-MimedScenes.manifest.json"
           }
         ]
       },

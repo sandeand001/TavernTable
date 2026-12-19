@@ -1,0 +1,12 @@
+{
+  "hosting": {
+    "site": "taverntable",
+    "redirects": [
+      {
+        "source": "**",
+        "destination": "https://taverntable-489d5.web.app/",
+        "type": 302
+      }
+    ]
+  }
+}

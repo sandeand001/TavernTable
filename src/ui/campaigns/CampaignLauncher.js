@@ -737,13 +737,14 @@ export function mountCampaignControls(gameManager, services) {
     const sharing = document.createElement('button');
     sharing.type = 'button';
     sharing.textContent = 'Players & sharing';
+    let sharingPanel;
     sharing.addEventListener(
       'click',
       () =>
-        void new CampaignSharingPanel({
+        void (sharingPanel ??= new CampaignSharingPanel({
           workspace: services.workspace,
           campaignId: services.campaign.id,
-        }).open()
+        })).open()
     );
     bar.append(sharing);
     attachHostSessionUpdates({ gameManager, services, parent: bar });

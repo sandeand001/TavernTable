@@ -249,6 +249,24 @@ export async function generateBaileyNativeCastleReview(gm) {
   );
 }
 
+export async function generateSpireNativeCastleReview(gm) {
+  const { prepareSpireNativeCastleReview } = await import('./HearthfoldSpire.js');
+  return generateHearthfoldPilot(
+    gm,
+    prepareSpireNativeCastleReview,
+    'Honour Spire native castle review'
+  );
+}
+
+export async function generateMinsterNativeCastleReview(gm) {
+  const { prepareMinsterNativeCastleReview } = await import('./HearthfoldMinster.js');
+  return generateHearthfoldPilot(
+    gm,
+    prepareMinsterNativeCastleReview,
+    'Minster Ward native castle review'
+  );
+}
+
 export async function generateHearthfoldBuildingShowcase(gm) {
   return generateHearthfoldPilot(gm, prepareHearthfoldBuildingShowcase, 'building showcase');
 }

@@ -6,6 +6,8 @@ import {
 import {
   MANUAL_ACTIONS,
   HUMANOID_ANIMATIONS,
+  RADIAL_EMOTES,
+  getManualAction,
 } from '../../../../src/config/HumanoidActionCatalog.js';
 import { TOKEN_3D_MODELS } from '../../../../src/config/token-adapter/MannequinConfig.js';
 import { CREATURE_SCALES } from '../../../../src/config/GameConstants.js';
@@ -80,6 +82,42 @@ test('one action definition supplies the menu, clip and playback metadata withou
   }
   expect(HUMANOID_ANIMATIONS.jump.path).toContain('Rumba Dancing');
   expect(HUMANOID_ANIMATIONS.actionJump.path).toContain('Jumping.fbx');
+});
+
+test('the expressive picker references named manual actions without replacing legacy commands', () => {
+  expect(RADIAL_EMOTES.slice(0, 5).map(({ id }) => id)).toEqual([
+    'action-wave',
+    'emote-rumba',
+    'emote-fancy-pose',
+    'emote-dynamic-pose',
+    'emote-defeated',
+  ]);
+  expect(RADIAL_EMOTES.slice(5).map(({ animation }) => animation.clipName)).toEqual([
+    'Celebration',
+    'Crying',
+    'Dance_Loop',
+    'Drink',
+    'Idle_LookAround_Loop',
+    'Idle_Paper',
+    'Idle_Rock',
+    'Idle_Scissors',
+    'Idle_Talking_Loop',
+    'Idle_Tired_Loop',
+    'Idle_Torch_Loop',
+    'Sitting_Nodding_Loop',
+    'Sitting_Talking_Loop',
+    'Idle_FoldArms_Loop',
+    'Idle_Lantern_Loop',
+    'Idle_No_Loop',
+    'Idle_Rail_Call',
+    'Idle_Rail_Loop',
+    'Surprise',
+    'Yes',
+    'Idle_TalkingPhone_Loop',
+  ]);
+  for (const action of RADIAL_EMOTES) expect(getManualAction(action.id)).toBe(action);
+  expect(getManualAction('emote-jump')).toBe(getManualAction('emote-rumba'));
+  expect(getManualAction('emote-idle').choices).toContain('idle');
 });
 
 const motionFile = 'assets/animated-sprites/humanoid-motion.bin';

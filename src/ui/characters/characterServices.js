@@ -16,11 +16,31 @@ import {
   defenceRequestFor,
   pendingBladeDefence,
 } from '../../entities/characters/combat/DefensiveDecisions.js';
+import { spellSaveRequest, spellSaveRoll } from '../../entities/characters/combat/SpellImpacts.js';
 import { presentCommittedCombatVisual } from './playActions.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { postureChangeAvailability } from '../../entities/creatures/movement/postureClearance.js';
+import { setCharacterCondition } from '../../entities/characters/CharacterConditions.js';
+import { MOVEMENT_CONDITIONS } from '../../config/TokenMovementConfig.js';
+import { queueCampaignOperation } from '../../campaigns/SceneWorld.js';
 
 const pendingCharacters = new WeakMap();
+
+async function assignedCharacterIds(services) {
+  const store = services.workspace?.store;
+  const campaignId = services.campaign?.id ?? services.library.campaign?.id;
+  if (store?.identity?.role === 'dm') {
+    const { players } = await store.sessionCall('sessionInfo', [campaignId]);
+    return new Set(
+      players.filter((player) => !player.revoked).flatMap(({ characterIds }) => characterIds)
+    );
+  }
+  if (store?.capabilities?.invitations === true) {
+    const seats = await store.listSeats(campaignId);
+    return new Set(seats.flatMap(({ characterIds }) => characterIds));
+  }
+  return new Set();
+}
 
 export function notifyCombatChanged(gameManager) {
   window.dispatchEvent(new CustomEvent('taverntable:combatChanged', { detail: { gameManager } }));
@@ -88,6 +108,16 @@ export function connectCharacterServices(gameManager, services) {
   const connected = {
     ...services,
     combat,
+    setCondition: (token, condition, active) =>
+      queueCampaignOperation(gameManager, 'pointer', () =>
+        afterCharacterCommit(
+          editTokenCondition(gameManager, connected, token, condition, active),
+          () => {
+            notifyCharacterChanged(gameManager, token.characterSheetId);
+            return true;
+          }
+        )
+      ),
     chooseFurnitureBunk: (token, levels) => chooseFurnitureBunk({ gameManager, token, levels }),
   };
   gameManager.characterServices = connected;
@@ -114,6 +144,29 @@ export function connectCharacterServices(gameManager, services) {
     notifyCombatChanged(gameManager);
     connected.defencePrompt?.refresh();
   });
+  let assignmentCheck;
+  let checkedCast;
+  let assignments;
+  let assignmentError;
+  const checkAssignments = () => {
+    const cast = combat.pendingSpell;
+    if (!cast || assignmentCheck === cast) return;
+    assignmentCheck = cast;
+    void assignedCharacterIds(connected)
+      .then((ids) => {
+        if (assignmentCheck !== cast) return;
+        assignments = ids;
+        checkedCast = cast;
+        assignmentError = null;
+      })
+      .catch((error) => {
+        if (assignmentCheck !== cast) return;
+        assignmentError = error;
+        checkedCast = null;
+        GameErrors.input(error, { component: 'DefencePrompt', operation: 'spellSaveOwners' });
+      })
+      .finally(() => connected.defencePrompt?.refresh());
+  };
   connected.defencePrompt = new DefencePrompt({
     isReady: () => !gameManager.campaignViewBusy && gameManager.sceneAutosave?.ready !== false,
     getRequest: () => {
@@ -121,12 +174,70 @@ export function connectCharacterServices(gameManager, services) {
       const target = gameManager.placedTokens.find(
         (token) => token.id === pending?.visual.resolution.targetId
       );
-      return target ? defenceRequestFor(combat, target) : null;
+      if (target) return defenceRequestFor(combat, target);
+      if (!combat.pendingSpell) return null;
+      checkAssignments();
+      if (checkedCast !== combat.pendingSpell) return null;
+      for (const token of gameManager.placedTokens) {
+        const request = spellSaveRequest(combat, token);
+        if (
+          request &&
+          !combat.isActionBusy(token) &&
+          (combat.library.get(token.characterSheetId).characterKind === 'npc' ||
+            !assignments.has(token.characterSheetId))
+        )
+          return request;
+      }
+      return null;
+    },
+    getWaiting: () =>
+      !combat.pendingSpell
+        ? ''
+        : assignmentError
+          ? 'Could not check spell save owners — retry'
+          : `Waiting for ${combat.pendingSpell.targets.filter(({ outcome }) => outcome === 'pending').length} spell saving throw(s)`,
+    retry: () => {
+      assignmentCheck = null;
+      assignmentError = null;
+      checkAssignments();
     },
     respond: async (request, option, choice) => {
       const token = gameManager.placedTokens.find(
         (token) => token.id === request.tokenId && token.characterSheetId === request.characterId
       );
+      if (request.kind === 'spell-save') {
+        const find = (id) => gameManager.placedTokens.find((token) => token.id === id);
+        const confirmOwner = async () => {
+          if (!token || spellSaveRequest(combat, token)?.sequence !== request.sequence)
+            throw new Error('This spell save is no longer pending');
+          if (
+            combat.library.get(token.characterSheetId).characterKind !== 'npc' &&
+            (await assignedCharacterIds(connected)).has(token.characterSheetId)
+          )
+            throw new Error('The assigned player must answer this saving throw');
+        };
+        await confirmOwner();
+        const { rollDiceExpression } = await import('../../systems/dice/dice.js');
+        const roll = await rollDiceExpression(
+          { ...spellSaveRoll(combat, token, request.sequence), mode: choice.mode },
+          { publish: false }
+        );
+        if (roll.cancelled) return null;
+        await confirmOwner();
+        const result = await combat.resolveSpellSave(token, request.sequence, roll, find);
+        notifyCharacterChanged(gameManager, token.characterSheetId);
+        const caster = find(result.casterId);
+        if (result.pending) return null;
+        if (!caster || !result.use?.visual?.spellImpact)
+          return {
+            warning: ' The cast was resolved but its original placement is no longer available.',
+          };
+        const warning = await presentCommittedCombatVisual(
+          { gameManager, services: connected, token: caster, characterId: caster.characterSheetId },
+          result.use
+        );
+        return { warning };
+      }
       if (!token || pendingBladeDefence(combat)?.sequence !== request.sequence)
         throw new Error('This defensive decision has already ended');
       const used = await combat.runWhenReady(token, () =>
@@ -187,6 +298,62 @@ export function getTokenCharacter(gameManager, token, services) {
   return pending;
 }
 
+export function conditionEditAvailability(
+  gm,
+  services,
+  token,
+  condition,
+  active,
+  character = null
+) {
+  const unavailable = (reason) => ({ allowed: false, reason });
+  if (!services?.library || !token) return unavailable('Wait for the character data to load.');
+  if (services.sessionRole === 'player' || services.playerGameplay) {
+    if (!services.playerGameplay || ['library', 'assigned'].includes(services.sheetContext))
+      return unavailable('Use the active assigned creature on the board to edit statuses.');
+    return services.playerGameplay.conditionAvailability(token, condition, active);
+  }
+  if (services.sheetContext !== 'library' && !gm.placedTokens?.includes(token))
+    return unavailable('Choose a creature on this board.');
+  if (gm.campaignMapFailure || gm.sceneAutosave?.error)
+    return unavailable((gm.campaignMapFailure || gm.sceneAutosave.error).message);
+  if (
+    gm.campaignViewBusy ||
+    services.library.isSaving ||
+    services.combat?.hasPendingDefence?.() ||
+    services.combat?.isActorBusy?.(token) ||
+    gm.token3DAdapter?.isMovementInProgress?.(token) ||
+    gm.token3DAdapter?.isWallAttached?.(token)
+  )
+    return unavailable('Finish the current action, movement, or save before changing statuses.');
+  if (condition === 'prone' && !active) {
+    if (services.sheetContext === 'library')
+      return unavailable('Place this character on the board to stand using its movement.');
+    if (token.characterSheetId) return services.combat.standingAvailability(token, character);
+  }
+  return { allowed: true, reason: null };
+}
+
+export function editTokenCondition(gm, services, token, condition, active) {
+  if (!MOVEMENT_CONDITIONS.includes(condition) || typeof active !== 'boolean')
+    throw new Error('Choose a supported status and whether to apply or remove it.');
+  const allowed = conditionEditAvailability(gm, services, token, condition, active);
+  if (!allowed.allowed) throw new Error(allowed.reason);
+  if (services.playerGameplay)
+    return services.playerGameplay.setCondition(token, condition, active);
+  const { library } = services;
+  return afterCharacterCommit(
+    token.characterSheetId
+      ? library.get(token.characterSheetId)
+      : getTokenCharacter(gm, token, services),
+    (character) => {
+      if (character.conditions.includes(condition) === active) return false;
+      if (condition === 'prone' && !active) return services.falling.stand(token);
+      return setCharacterCondition(library, character.id, condition, active);
+    }
+  );
+}
+
 export function notifyCharacterChanged(gameManager, characterId, entryKind = null, origin = null) {
   gameManager.characterServices?.targeting?.beginQuery();
   gameManager.characterServices?.combat?.syncEffects();
@@ -194,6 +361,7 @@ export function notifyCharacterChanged(gameManager, characterId, entryKind = nul
   syncLinkedCreatureNames(gameManager, characterId);
   for (const token of gameManager.placedTokens) {
     if (token.characterSheetId === characterId) {
+      gameManager.characterServices?.combat?.syncWeaponEquipment?.(token);
       gameManager.token3DAdapter?.refreshTokenAppearance?.(token);
       gameManager.token3DAdapter?.syncProneState?.(token);
     }

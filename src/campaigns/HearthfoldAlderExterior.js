@@ -965,7 +965,7 @@ export function openTurretShell(state, site) {
     `${prefix}:interior`,
     alderTurretCircle(site, ALDER_TURRET_INSIDE_RADIUS),
     floor,
-    7.8,
+    site.coneBase ?? 7.8,
     MASONRY,
     true
   );
@@ -979,6 +979,7 @@ export function openTurretShell(state, site) {
       MASONRY,
       true
     );
+  if (site.coneBase) return;
   const { hatchHalfFeet, deck } = ALDER_TURRET_ROOF;
   const half = hatchHalfFeet * 0.3;
   const { halfWidth, halfDepth, top } = ALDER_TURRET_ROOF.entrySoffit;

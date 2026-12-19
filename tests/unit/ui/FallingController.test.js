@@ -199,5 +199,5 @@ test.each([
     rollStatus: document.createElement('output'),
   };
   await rollForSheet(context, { expression: '1d20+2', label: 'Attack', check: true, attack: true });
-  expect(roll).toHaveBeenCalledWith(expect.objectContaining({ mode }));
+  expect(roll).toHaveBeenCalledWith(expect.objectContaining({ mode }), { showResult: true });
 });

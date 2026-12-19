@@ -18,7 +18,9 @@ import {
   stationaryEvasionOptions,
 } from './StationaryEvasion.js';
 import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
-import { boundsIntersectSolid } from '../../terrain/ConvexGeometry.js';
+import { bodySize, combatSpaceClearance as lungeClearance } from './CombatSpace.js';
+import { prepareSpellHitResponse, SPELL_HIT_DURATION } from './SpellHitResponse.js';
+import { combatHeading } from './SelectionEffects.js';
 import {
   isThrownProjectileStyle,
   THROWN_PROJECTILES,
@@ -543,25 +545,6 @@ function strikingVertices(root, contact, three, tile) {
     .filter((point) => point.reach >= reach - tile * 0.025)
     .sort((a, b) => b.reach - a.reach)
     .slice(0, 24);
-}
-
-function bodySize(mesh, three) {
-  const at = (name) => {
-    const bone = mesh.getObjectByName(`mixamorig${name}`);
-    if (!bone?.isBone) throw new Error(`Melee alignment needs the ${name} bone`);
-    return bone.getWorldPosition(new three.Vector3());
-  };
-  const radius = at('LeftArm').distanceTo(at('RightArm')) * 0.5;
-  const hips = at('Hips');
-  const neck = at('Neck');
-  const head = at('Head');
-  return {
-    radius,
-    center: at('Spine2'),
-    minimumY: Math.min(hips.y - radius, at('LeftLeg').y, at('RightLeg').y),
-    maximumY: neck.y + radius,
-    top: head.y + head.distanceTo(neck),
-  };
 }
 
 function collisionLayout(mesh) {
@@ -1167,98 +1150,6 @@ function _poseCombatDefence(plan, elapsed) {
   plan.defence.pose(plan.targetMesh, elapsed);
 }
 
-function lungeClearance(adapter, mapId, three, retained = null) {
-  const gm = adapter.gameManager;
-  const tile = gm.spatial.tileWorldSize;
-  const scale = 5 / tile;
-  const covers = gm.placeableMeshPool?.targetingCoverBounds() || [];
-  const world = gm.campaignWorld;
-  const geometry = gm.terrainEngine?.geometry;
-  const obstacles = world
-    ? world.getObstacles({
-        mapId: gm.campaignMapId,
-        geometry,
-        coverBounds: covers,
-      })
-    : covers;
-  const occupants = gm.placedTokens.flatMap((token) => {
-    const mesh = token.__threeMesh;
-    if (!mesh || (token.mapId ?? 'map-main') !== mapId) return [];
-    if (retained?.token === token) return [retained];
-    mesh.updateWorldMatrix(true, true);
-    const position = mesh.getWorldPosition(new three.Vector3());
-    if (mesh.userData?.__tt3DToken) {
-      const { radius, top } = bodySize(mesh, three);
-      return [{ token, position, radius, top }];
-    }
-    const bounds = new three.Box3().setFromObject(mesh);
-    return [
-      {
-        token,
-        position,
-        radius: Math.max(
-          tile * 0.2,
-          (bounds.max.x - bounds.min.x) / 2,
-          (bounds.max.z - bounds.min.z) / 2
-        ),
-        top: bounds.max.y,
-      },
-    ];
-  });
-  return (actor, start, offset, radius, height) => {
-    const steps = offset.lengthSq() > 0 ? 8 : 0;
-    const point = new three.Vector3();
-    for (let index = 0; index <= steps; index++) {
-      point.set(start.x, start.y, start.z).addScaledVector(offset, steps ? index / steps : 0);
-      const bounds = {
-        min: { x: point.x - radius, y: point.y + tile * 0.002, z: point.z - radius },
-        max: { x: point.x + radius, y: point.y + height, z: point.z + radius },
-      };
-      if (geometry) {
-        const belowFeet = point.y * scale + 0.01;
-        const support = geometry.findSupport(point.x * scale, point.z * scale, {
-          belowFeet,
-          clearanceFeet: height * scale,
-        });
-        if (!support || Math.abs(support.heightFeet - point.y * scale) > 0.05) return false;
-        const feet = {
-          min: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, bounds.min[axis] * scale])),
-          max: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, bounds.max[axis] * scale])),
-        };
-        if (!geometry.isGroundSpaceClear(feet, belowFeet)) return false;
-      } else {
-        const grid = gm.spatial.worldToGrid(point.x, point.z);
-        if (
-          grid.gridX < 0 ||
-          grid.gridY < 0 ||
-          grid.gridX >= gm.cols ||
-          grid.gridY >= gm.rows ||
-          Math.abs(
-            gm.getTerrainHeight(grid.gridX, grid.gridY) * gm.spatial.elevationUnit - point.y
-          ) >
-            tile * 0.01
-        )
-          return false;
-      }
-      const physical = world ? world.toCampaignBounds(gm.campaignMapId, bounds) : bounds;
-      if (obstacles.some((obstacle) => boundsIntersectSolid(physical, obstacle, 1e-6)))
-        return false;
-      if (
-        occupants.some(
-          (other) =>
-            other.token !== actor &&
-            point.y < other.top &&
-            point.y + height > other.position.y &&
-            Math.hypot(point.x - other.position.x, point.z - other.position.z) <
-              radius + other.radius
-        )
-      )
-        return false;
-    }
-    return true;
-  };
-}
-
 function stillCurrent(adapter, plan) {
   const gm = adapter.gameManager;
   const other = plan.combo?.otherDefender;
@@ -1314,16 +1205,32 @@ function stillCurrent(adapter, plan) {
 // -- Preparation and ownership --
 async function _waitForCombatContact(token, targetId) {
   const target = this.gameManager.placedTokens.find((entry) => entry.id === targetId);
-  const pending = new Set([this._combatContacts?.get(token), this._combatContacts?.get(target)]);
+  const pending = new Set([
+    this._combatContacts?.get(token),
+    this._combatContacts?.get(target),
+    this._tokenAnimationData.get(token)?.spellRecoil,
+    this._tokenAnimationData.get(target)?.spellRecoil,
+  ]);
   await Promise.all([...pending].filter(Boolean).map((plan) => plan.finished));
 }
 
-function prepareHitReaction(adapter, plan, reaction, three) {
+function prepareHitReaction(adapter, plan, reaction, three, spellDirection = null) {
+  if (plan.spellStrike) {
+    plan.hitResponse = prepareSpellHitResponse(
+      adapter,
+      plan.target,
+      spellDirection,
+      'hit',
+      Math.min(SPELL_HIT_DURATION, plan.duration - plan.impactTime),
+      three
+    );
+    return;
+  }
   const { targetData } = plan;
-  const raw = targetData.actions[reaction.animation.key].getClip();
   const reactionKey =
     targetData.current === 'combatHitReaction0' ? 'combatHitReaction1' : 'combatHitReaction0';
   if (!targetData.actions[reactionKey]) {
+    const raw = targetData.actions[reaction.animation.key].getClip();
     const clipped = three.AnimationUtils.subclip(
       raw,
       reactionKey,
@@ -1605,13 +1512,13 @@ async function prepareProjectile(
     };
   }
   try {
-    if (reaction) {
+    if (contact.result === 'hit') {
       ray.set(launch, center.clone().sub(launch).normalize());
       const distance = firstSkinContact(body, ray, three);
       if (!Number.isFinite(distance))
         throw new Error('The projectile cannot reach the target body');
       plan.delivery = flight(ray.at(distance + tile * 0.002, new three.Vector3()), true);
-      prepareHitReaction(adapter, plan, reaction, three);
+      if (reaction) prepareHitReaction(adapter, plan, reaction, three, ray.direction);
       return plan;
     }
     plan.strikeTravel = toward.clone();
@@ -1750,17 +1657,17 @@ async function _prepareCombatContact(
     prepareDuration: definition.playback.prepareDuration ?? 0,
     duration: data.clips[key],
     key,
+    spellStrike: contact.projectile === 'bolt' || definition.id === 'combat-cast-touch',
     playing: false,
     finished: new Promise((resolve) => {
       finish = resolve;
     }),
     finish: () => finish(),
   };
-  if (stayFacing) {
-    const from = this.getTokenViewPosition(token);
-    const to = this.getTokenViewPosition(target);
-    const heading = Math.atan2(to.z - from.z, to.x - from.x);
-    plan.recoveryFacing = { heading, yaw: (plan.mesh.userData.__ttBaseYaw ?? 0) - heading };
+  if (stayFacing || plan.spellStrike) {
+    const heading = combatHeading(this, token, this.getTokenViewPosition(target));
+    if (heading !== undefined)
+      plan.recoveryFacing = { heading, yaw: (plan.mesh.userData.__ttBaseYaw ?? 0) - heading };
   }
   if (!plan.detached) ownContact(this, plan);
   try {
@@ -1777,10 +1684,12 @@ async function _prepareCombatContact(
       this.recordStablePlacement(token);
       this.recordStablePlacement(target);
     }
-    const reaction = contact.result === 'miss' ? null : getManualAction('action-hit');
+    const reaction =
+      contact.result === 'miss' || contact.suppressReaction ? null : getManualAction('action-hit');
     if (contact.result === 'miss' && this._getManualAnimationState(target))
       throw new Error('Finish the defender visual action before playing its matched dodge');
-    if (reaction && !plan.detached) await this._ensureTokenAnimation(target, reaction.animation);
+    if (reaction && !plan.detached && !plan.spellStrike)
+      await this._ensureTokenAnimation(target, reaction.animation);
     const three = await this._getThree();
     const model = await this._cloneTemplate(data.templateRoot);
     if (!model || !stillCurrent(this, plan))
@@ -2471,7 +2380,14 @@ async function _prepareCombatContact(
         throw new Error('The melee space changed during stationary evasion preparation');
       return plan;
     }
-    if (!flow) prepareHitReaction(this, plan, reaction, three);
+    if (!flow && reaction)
+      prepareHitReaction(
+        this,
+        plan,
+        reaction,
+        three,
+        plan.spellStrike ? plan.hitPoint.clone().sub(origin) : null
+      );
     return plan;
   } catch (error) {
     if (!plan.detached) this._releaseCombatContact(plan);
@@ -2577,15 +2493,19 @@ function _advanceCombatContact(token, manual) {
   const data = this._tokenAnimationData.get(token);
   const action = data.actions[plan.key];
   const { delivery } = plan;
-  const recoilAt = plan.hitResponse && plan.impactTime + plan.hitResponse.showAfter;
+  const { hitResponse } = plan;
+  const recoilBeat = hitResponse?.beats
+    ? hitResponse.beats[plan.recoilBeat ?? 0]
+    : plan.responseShown
+      ? undefined
+      : hitResponse?.showAfter;
+  const recoilAt = recoilBeat === undefined ? null : plan.impactTime + recoilBeat;
   const nextBeat =
     delivery && !delivery.released
       ? delivery.releaseTime
       : !plan.impacted
         ? plan.impactTime
-        : recoilAt && !plan.responseShown
-          ? recoilAt
-          : null;
+        : recoilAt;
   const requested = plan.finishPlayback ? plan.duration : action.time;
   const presentBeat = nextBeat !== null && requested >= nextBeat - 1e-6;
   if (presentBeat || action.time !== requested) {
@@ -2632,18 +2552,22 @@ function _advanceCombatContact(token, manual) {
   } else if (plan.hitResponse) {
     plan.hitResponse.pose(plan.targetMesh, time - plan.impactTime);
     if (time >= plan.impactTime - 1e-6) plan.impacted = true;
-    if (time >= recoilAt - 1e-6) plan.responseShown = true;
+    if (recoilAt !== null && time >= recoilAt - 1e-6) {
+      if (hitResponse.beats) plan.recoilBeat = (plan.recoilBeat ?? 0) + 1;
+      else plan.responseShown = true;
+    }
     plan.targetMesh.updateMatrixWorld(true);
   } else if (!plan.impacted && time >= plan.impactTime - 1e-6) {
     plan.impacted = true;
-    plan.targetData.mixer.timeScale = plan.previousTimeScale;
+    if (plan.frozen) plan.targetData.mixer.timeScale = plan.previousTimeScale;
     plan.frozen = false;
-    plan.reactionFinished = this._startPreparedTokenAction(
-      plan.target,
-      plan.reaction,
-      plan.reaction.animation.key,
-      { waitForFinish: manual.waitForFinish }
-    );
+    if (plan.reaction)
+      plan.reactionFinished = this._startPreparedTokenAction(
+        plan.target,
+        plan.reaction,
+        plan.reaction.animation.key,
+        { waitForFinish: manual.waitForFinish }
+      );
   }
   if (plan.finishPlayback && !presentBeat) plan.finishPlayback();
 }

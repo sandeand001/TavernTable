@@ -6,12 +6,14 @@ import { createHash } from 'node:crypto';
 
 import {
   ASSET_SOURCE_CATALOG,
+  getSourcePack,
   normalizeSourcePack,
 } from '../../../src/config/assets/AssetSourceCatalog.js';
 
 import { PURE_POLY_ASSETS } from '../../../src/config/assets/PurePolyAssets.js';
 
 import { HEARTHFOLD_SCENERY_ASSETS } from '../../../src/config/assets/HearthfoldAssets.js';
+import { HEARTHFOLD_WEAPON_ASSETS } from '../../../src/config/assets/HearthfoldWeaponAssets.js';
 
 import { CHARACTER_DEFINITIONS } from '../../../src/config/CharacterCatalog.js';
 
@@ -58,6 +60,73 @@ test('fungal runtime assets match the reviewed source fingerprints', () => {
   }
 });
 
+test('updated Hearthfold archives index base assets without replacing retained runtime sources', () => {
+  const manifest = JSON.parse(
+    fs.readFileSync(
+      path.resolve('assets', 'terrain', 'source-packs', 'hearthfold', 'SOURCE-PACK-MANIFEST.json'),
+      'utf8'
+    )
+  );
+  const lines = fs
+    .readFileSync(path.resolve('docs', 'ASSET-INVENTORY.csv'), 'utf8')
+    .trimEnd()
+    .split(/\r?\n/)
+    .slice(1);
+  const replacementIds = [
+    'hearthfold-mines-caves-ruins',
+    'hearthfold-loot-items',
+    'hearthfold-weapons-shields',
+    'hearthfold-armor-wearables',
+    'hearthfold-dungeon',
+  ];
+  expect(
+    manifest.packs.filter(({ retrievedAt }) => retrievedAt === '2026-12-16').map(({ id }) => id)
+  ).toEqual(replacementIds);
+  expect(new Set(manifest.packs.map(({ id }) => id)).size).toBe(manifest.packs.length);
+  for (const record of manifest.packs) {
+    const pack = getSourcePack(record.id);
+    expect(pack).toMatchObject({
+      modelFiles: record.modelFiles,
+      distinctAssets: record.distinctAssets,
+      reviewState: 'source-only',
+      productionApproved: false,
+    });
+    expect([...pack.formats].sort()).toEqual(record.formats);
+    expect(pack.retainedSourceAssets ?? []).toEqual(record.retainedSourceAssets);
+    if (replacementIds.includes(record.id)) {
+      expect(record).toMatchObject({
+        version: '2.0',
+        licenseUnchangedFromV1: true,
+        addedSourceAssets: [],
+        retainedSourceAssets: [],
+      });
+      expect(record.archive).toBe(record.previousArchive.archive.replace('_v1.0.zip', '_v2.0.zip'));
+    }
+    const retained = new Set(record.retainedSourceAssets);
+    const names = lines
+      .filter((line) => line.startsWith(`${pack.id},`))
+      .map((line) => line.split(',', 2)[1])
+      .filter((name) => !retained.has(name))
+      .map((name) => `${name}.glb`);
+    expect(names).toHaveLength(record.distinctAssets);
+    expect(new Set(names).size).toBe(names.length);
+    expect(
+      createHash('sha256')
+        .update(names.sort().join('\n') + '\n')
+        .digest('hex')
+    ).toBe(record.assetIndexSha256);
+    for (const source of retained)
+      expect(
+        HEARTHFOLD_SCENERY_ASSETS.some(
+          (asset) => asset.sourcePack === pack.id && asset.source === source
+        )
+      ).toBe(true);
+  }
+  const willow = HEARTHFOLD_SCENERY_ASSETS.find(({ id }) => id === 'hearthfold-willow-01');
+  expect(getSourcePack(willow.sourcePack).retainedSourceAssets).toContain(willow.source);
+  expect(willow.source).not.toBe('HF_Nat_Tree_Chestnut_01');
+});
+
 test('an incomplete source catalog entry cannot be admitted', () => {
   const [pack] = ASSET_SOURCE_CATALOG;
   expect(() => normalizeSourcePack({ ...pack, noticeFile: '' })).toThrow(/invalid/i);
@@ -67,6 +136,13 @@ test('an incomplete source catalog entry cannot be admitted', () => {
   expect(() => normalizeSourcePack({ ...pack, inventoryGranularity: 'unknown' })).toThrow(
     /invalid/i
   );
+  expect(() => normalizeSourcePack({ ...pack, retainedSourceAssets: 'legacy' })).toThrow(
+    /invalid/i
+  );
+  expect(() => normalizeSourcePack({ ...pack, retainedSourceAssets: [''] })).toThrow(/invalid/i);
+  expect(() =>
+    normalizeSourcePack({ ...pack, retainedSourceAssets: ['legacy', 'legacy'] })
+  ).toThrow(/invalid/i);
   expect(() =>
     normalizeSourcePack({ ...pack, use: [{ variants: [], role: 'bad', consumer: '' }] })
   ).toThrow(/invalid/i);
@@ -107,18 +183,25 @@ test('selected Pure Poly models are encrypted and match their source and integri
   }
 });
 
-test('Hearthfold scenery is registered and matches its encrypted provenance', () => {
+test('Hearthfold scenery and equipment are registered and match their encrypted provenance', () => {
   const manifest = JSON.parse(
     fs.readFileSync(
       path.resolve('assets', 'terrain', 'source-packs', 'hearthfold', 'ENCRYPTED-MODELS.json')
     )
   );
   const cache = new ModelAssetCache();
-  const assets = HEARTHFOLD_SCENERY_ASSETS.filter(({ protectedAssetId }) => !protectedAssetId);
+  const assets = [
+    ...HEARTHFOLD_SCENERY_ASSETS.filter(({ protectedAssetId }) => !protectedAssetId),
+    ...HEARTHFOLD_WEAPON_ASSETS,
+  ];
   expect(assets.length).toBeGreaterThan(0);
   for (const asset of assets) {
     const entry = manifest.files.find(({ assetId }) => assetId === asset.id);
-    expect(entry).toMatchObject({ source: `${asset.source}.glb`, path: asset.path });
+    expect(entry).toMatchObject({
+      source: `${asset.source}.glb`,
+      sourcePack: asset.sourcePack,
+      path: asset.path,
+    });
     expect(cache._loadRegistryEntry(asset.id)).toMatchObject({
       path: asset.path,
       format: 'GLB',

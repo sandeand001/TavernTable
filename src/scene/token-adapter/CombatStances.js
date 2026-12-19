@@ -112,6 +112,7 @@ function syncCombatStances() {
     if (
       data.current !== key &&
       (data.current === 'idle' || stanceKeys.has(data.current)) &&
+      !data.spellRecoil &&
       !this._getManualAnimationState(token) &&
       !this.isMovementInProgress(token)
     ) {

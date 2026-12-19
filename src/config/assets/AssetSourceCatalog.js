@@ -1,6 +1,7 @@
 import { ASSET_CATALOG_VERSION } from './AssetCatalog.js';
 import { PURE_POLY_ASSETS } from './PurePolyAssets.js';
 import { HEARTHFOLD_CAVE_TILES, HEARTHFOLD_SCENERY_ASSETS } from './HearthfoldAssets.js';
+import { HEARTHFOLD_WEAPON_ASSETS } from './HearthfoldWeaponAssets.js';
 
 const SOURCE_PACKS = [
   {
@@ -473,8 +474,9 @@ const SOURCE_PACKS = [
     sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-nature-pack',
     license: 'Hearthfold Asset License; no standalone redistribution',
     noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
-    modelFiles: 209,
+    modelFiles: 707,
     distinctAssets: 104,
+    retainedSourceAssets: ['HF_Nat_Tree_Willow_01'],
     formats: ['fbx', 'glb', 'blend'],
     runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
       ({ sourcePack }) => sourcePack === 'hearthfold-nature-environment'
@@ -502,10 +504,14 @@ const SOURCE_PACKS = [
     sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-mines-caves-ruins-pack',
     license: 'Hearthfold Asset License; no standalone redistribution',
     noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
-    modelFiles: 229,
+    modelFiles: 609,
     distinctAssets: 93,
     formats: ['fbx', 'glb', 'blend'],
-    runtimeAssets: [...HEARTHFOLD_SCENERY_ASSETS, ...HEARTHFOLD_CAVE_TILES]
+    runtimeAssets: [
+      ...HEARTHFOLD_SCENERY_ASSETS,
+      ...HEARTHFOLD_CAVE_TILES,
+      ...HEARTHFOLD_WEAPON_ASSETS,
+    ]
       .filter(({ sourcePack }) => sourcePack === 'hearthfold-mines-caves-ruins')
       .map(({ id }) => id),
     use: [
@@ -521,6 +527,12 @@ const SOURCE_PACKS = [
         consumer: 'src/terrain/flora/BiomePopulation.js',
         detail: 'Selected cave modules, crystals, rocks and ruins for private previews',
       },
+      {
+        variants: ['equipped', 'stowed'],
+        role: 'private-pilot-sprite-equipment',
+        consumer: 'src/config/assets/HearthfoldWeaponAssets.js',
+        detail: 'The mining pick is a visual proxy for a war pick, not a dedicated combat model',
+      },
     ],
   },
   {
@@ -531,7 +543,7 @@ const SOURCE_PACKS = [
     sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-harbor-coast-pack',
     license: 'Hearthfold Asset License; no standalone redistribution',
     noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
-    modelFiles: 193,
+    modelFiles: 673,
     distinctAssets: 80,
     formats: ['fbx', 'glb', 'blend'],
     runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
@@ -560,7 +572,7 @@ const SOURCE_PACKS = [
     sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-temple-shrine-graveyard-pack',
     license: 'Hearthfold Asset License; no standalone redistribution',
     noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
-    modelFiles: 173,
+    modelFiles: 585,
     distinctAssets: 70,
     formats: ['fbx', 'glb', 'blend'],
     runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
@@ -589,7 +601,7 @@ const SOURCE_PACKS = [
     sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-dungeon-pack',
     license: 'Hearthfold Asset License; no standalone redistribution',
     noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
-    modelFiles: 231,
+    modelFiles: 215,
     distinctAssets: 82,
     formats: ['fbx', 'glb', 'blend'],
     runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
@@ -618,7 +630,7 @@ const SOURCE_PACKS = [
     sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-modular-building-pack',
     license: 'Hearthfold Asset License; no standalone redistribution',
     noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
-    modelFiles: 205,
+    modelFiles: 591,
     distinctAssets: 93,
     formats: ['fbx', 'glb', 'blend'],
     runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
@@ -640,6 +652,26 @@ const SOURCE_PACKS = [
     ],
   },
   {
+    id: 'hearthfold-castle-fortress',
+    group: 'biome-structures',
+    name: 'Hearthfold Castle & Fortress',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-castle-fortress-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 505,
+    distinctAssets: 92,
+    formats: ['fbx', 'glb', 'blend'],
+    use: [
+      {
+        variants: ['castle', 'ruinedCastle'],
+        role: 'fortification-source-candidates',
+        consumer: 'src/terrain/generation/BiomeStructures.js',
+        detail: 'Unreviewed walls, gates, keeps and fortification props; source-only',
+      },
+    ],
+  },
+  {
     id: 'hearthfold-furniture-interior',
     group: 'biome-structures',
     name: 'Hearthfold Furniture & Interiors',
@@ -647,7 +679,7 @@ const SOURCE_PACKS = [
     sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-furniture-interiors-pack',
     license: 'Hearthfold Asset License; no standalone redistribution',
     noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
-    modelFiles: 229,
+    modelFiles: 745,
     distinctAssets: 88,
     formats: ['fbx', 'glb', 'blend'],
     runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
@@ -740,7 +772,7 @@ const SOURCE_PACKS = [
     sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-village-pack',
     license: 'Hearthfold Asset License; no standalone redistribution',
     noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
-    modelFiles: 195,
+    modelFiles: 673,
     distinctAssets: 80,
     formats: ['fbx', 'glb', 'blend'],
     runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
@@ -763,7 +795,7 @@ const SOURCE_PACKS = [
     sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-crafting-stations-pack',
     license: 'Hearthfold Asset License; no standalone redistribution',
     noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
-    modelFiles: 215,
+    modelFiles: 635,
     distinctAssets: 70,
     formats: ['fbx', 'glb', 'blend'],
     runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
@@ -786,7 +818,7 @@ const SOURCE_PACKS = [
     sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-camps-siege-travel-pack',
     license: 'Hearthfold Asset License; no standalone redistribution',
     noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
-    modelFiles: 241,
+    modelFiles: 695,
     distinctAssets: 80,
     formats: ['fbx', 'glb', 'blend'],
     runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
@@ -804,6 +836,29 @@ const SOURCE_PACKS = [
         role: 'private-pilot-care-and-garrison',
         consumer: 'src/campaigns/HearthfoldCityCommerceReview.js',
         detail: 'Original-scale treatment cots, washstands, campaign storage and training props',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-weapons-shields',
+    group: 'equipment',
+    name: 'Hearthfold Weapons & Shields (v2.0)',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 211,
+    distinctAssets: 94,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_WEAPON_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-weapons-shields'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['equipped', 'stowed'],
+        role: 'private-pilot-sprite-equipment',
+        consumer: 'src/config/assets/HearthfoldWeaponAssets.js',
+        detail: 'Selected weapon silhouettes only; no shields, ground props, icons or ammunition',
       },
     ],
   },
@@ -838,7 +893,7 @@ const SOURCE_PACKS = [
     sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-market-pack',
     license: 'Hearthfold Asset License; no standalone redistribution',
     noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
-    modelFiles: 208,
+    modelFiles: 699,
     distinctAssets: 84,
     formats: ['fbx', 'glb', 'blend'],
     runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
@@ -850,6 +905,66 @@ const SOURCE_PACKS = [
         role: 'private-pilot-trade-goods',
         consumer: 'src/terrain/generation/HearthfoldCottage.js',
         detail: 'Goods, signs and storage for the native village trade and workshop pilots',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-loot-items',
+    group: 'props',
+    name: 'Hearthfold Loot & Items',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-loot-items-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 243,
+    distinctAssets: 104,
+    formats: ['fbx', 'glb', 'blend'],
+    use: [
+      {
+        variants: ['town', 'city', 'castle', 'dungeon'],
+        role: 'loot-prop-candidates',
+        consumer: 'src/terrain/generation/InteriorProps.js',
+        detail: 'Treasure and pickup models with matching inventory icons; source-only',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-weapons-shields',
+    group: 'equipment',
+    name: 'Hearthfold Weapons & Shields',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-weapons-shields-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 211,
+    distinctAssets: 94,
+    formats: ['fbx', 'glb', 'blend'],
+    use: [
+      {
+        variants: ['town', 'city', 'castle', 'dungeon'],
+        role: 'weapon-and-shield-candidates',
+        consumer: 'src/config/WeaponVisualCatalog.js',
+        detail: 'Grip-aligned weapons and shields; unreviewed for the current character rigs',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-armor-wearables',
+    group: 'equipment',
+    name: 'Hearthfold Armor & Wearables',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-armor-wearables-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 201,
+    distinctAssets: 84,
+    formats: ['fbx', 'glb', 'blend'],
+    use: [
+      {
+        variants: ['town', 'city', 'castle'],
+        role: 'armory-prop-candidates',
+        consumer: 'src/terrain/generation/InteriorProps.js',
+        detail: 'Armor stands and racks; wearable pieces need rig compatibility review',
       },
     ],
   },
@@ -878,6 +993,10 @@ export function normalizeSourcePack(input) {
     (input.distinctAssets !== undefined &&
       (!Number.isInteger(input.distinctAssets) || input.distinctAssets < 1)) ||
     (input.inventoryGranularity !== undefined && input.inventoryGranularity !== 'file-variant') ||
+    (input.retainedSourceAssets !== undefined &&
+      (!Array.isArray(input.retainedSourceAssets) ||
+        new Set(input.retainedSourceAssets).size !== input.retainedSourceAssets.length ||
+        input.retainedSourceAssets.some((asset) => !identifier(asset)))) ||
     !Array.isArray(input.formats) ||
     !input.formats.length ||
     !Array.isArray(input.runtimeAssets) ||

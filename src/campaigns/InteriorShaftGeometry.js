@@ -1,6 +1,7 @@
 import { isAlignedShaftConnection } from './InteriorLayoutPlan.js';
 import { interiorAreaContains } from './InteriorAreaShape.js';
 import { hearthfoldCastleHatch, isHearthfoldCastleHatch } from './HearthfoldCellarHatch.js';
+import { mappedCastleHatch } from './HearthfoldMappedStair.js';
 import { stairPointToLower } from './InteriorStairGeometry.js';
 
 export function hatchMapBounds(hatch, upper, map) {
@@ -119,6 +120,12 @@ export function plannedInteriorHatches(scene, geometryForMap, { mapIds = null } 
     .map((connection) =>
       hearthfoldCastleHatch(connection, geometryForMap(connection.feature.mapId))
     );
+  for (const passage of scene.logicalPassages ?? []) {
+    if (!passage.castleStair) continue;
+    const upper = passage.ends[1].mapId;
+    if (!mapIds || mapIds.has(upper))
+      hatches.push(mappedCastleHatch(passage, geometryForMap(upper)));
+  }
   if (!(scene.interiorLayouts || []).some((layout) => layout.connectorFixtureVersion === 4))
     return hatches;
   const maps = new Map((scene.maps || []).map((map) => [map.id, map]));

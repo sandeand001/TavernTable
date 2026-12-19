@@ -283,7 +283,12 @@ function spiralTemplate(rise) {
   };
 }
 
-export function compactSpiralTemplate(rise, entryLeadAngle = 0, railCeilingFeet = Infinity) {
+export function compactSpiralTemplate(
+  rise,
+  entryLeadAngle = 0,
+  railCeilingFeet = Infinity,
+  sharedLanding = false
+) {
   const radius = COMPACT_SPIRAL_STAIR.radiusFeet;
   const inner = 0.25;
   const thickness = 1 / 6;
@@ -293,7 +298,9 @@ export function compactSpiralTemplate(rise, entryLeadAngle = 0, railCeilingFeet 
   const start = Math.PI;
   const top = start + halfTurns * Math.PI;
   const landingHalfAngle = Math.PI / 8;
-  const sweep = (top - landingHalfAngle - start) / (count - 1);
+  // A continuing flight starts beyond the level wedge where the last one ended.
+  const firstRiser = start + (sharedLanding ? landingHalfAngle : 0);
+  const sweep = (top - landingHalfAngle - firstRiser) / (count - 1);
   const point = (radius, angle) => ({ x: radius * Math.cos(angle), z: radius * Math.sin(angle) });
   const bounds = (points, bottom, height) => ({
     min: {
@@ -311,7 +318,7 @@ export function compactSpiralTemplate(rise, entryLeadAngle = 0, railCeilingFeet 
   const path = [];
   const angles = [];
   for (let index = 0; index < count; index++) {
-    const a = index === count - 1 ? top - landingHalfAngle : start + index * sweep;
+    const a = index === count - 1 ? top - landingHalfAngle : firstRiser + index * sweep;
     const b = index === count - 1 ? top + landingHalfAngle : a + sweep;
     const toe = index === 0 ? a - entryLeadAngle : a;
     const segments = index === count - 1 ? 4 : Math.ceil((b - toe) / (Math.PI / 16));
@@ -381,7 +388,9 @@ export function compactSpiralTemplate(rise, entryLeadAngle = 0, railCeilingFeet 
     };
   };
   const lowerGuards = [];
-  const first = angles[1][0];
+  // On a shallow half-turn the near tip of the rail would project across
+  // the first tread. Start it over the first post instead of in the approach.
+  const first = sweep < 0.2 && !sharedLanding ? (angles[1][0] + angles[1][1]) / 2 : angles[1][0];
   const last = angles[count - 2][1];
   const segments = Math.ceil((last - first) / (Math.PI / 12));
   const railPoints = Array.from({ length: segments + 1 }, (_, index) => {
@@ -456,6 +465,7 @@ export function compactSpiralTemplate(rise, entryLeadAngle = 0, railCeilingFeet 
     point(radius, (index * Math.PI * 2) / COMPACT_SPIRAL_STAIR.openingSegments)
   );
   // Keep the compact foot reachable from the five-foot landing grid.
+  if (sharedLanding) path.unshift({ ...point(2.1, start), y: 0 });
   path.unshift({ ...point(4, start), y: 0 });
   return {
     entry: { ...point(7.5, start), y: 0 },

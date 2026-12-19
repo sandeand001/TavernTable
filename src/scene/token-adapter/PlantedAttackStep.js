@@ -318,7 +318,7 @@ function plantFeet(root, targets, phase, tile, three, rightFirst = false, lift =
   );
 }
 
-function solveFeet(root, targets, tile, three, { lowerHips = true } = {}) {
+export function solveFeet(root, targets, tile, three, { lowerHips = true } = {}) {
   const { hips, legs: rig } = joints(root);
   const previous = rig.map((chain) => chain.map((joint) => joint.quaternion.clone()));
   const height = hips.position.clone();

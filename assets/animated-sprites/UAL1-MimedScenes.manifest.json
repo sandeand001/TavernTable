@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "creator": "Quaternius",
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-quaternius/contents/Source/Unreal-Godot/UAL1.glb",
+  "sourceURL": "https://quaternius.itch.io/universal-animation-library",
+  "sourceSha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+  "output": "assets/animated-sprites/UAL1-MimedScenes.glb",
+  "bytes": 966012,
+  "sha256": "7caa9fecc5422fa22212b152bbbdf380b5e7f3988611d3ef07ba056b35572881",
+  "clips": [
+    {
+      "name": "Drink",
+      "sources": [
+        "Drink"
+      ],
+      "sourceDurations": [
+        3
+      ],
+      "duration": 3,
+      "channels": 195,
+      "tracksSha256": "f0f9cecf13a7f44d136c4fe9a712e8dec0cc4cb1d2575d7741f96f46d59a166d"
+    },
+    {
+      "name": "Idle_Torch_Loop",
+      "sources": [
+        "Idle_Torch_Loop"
+      ],
+      "sourceDurations": [
+        1.2666666507720947
+      ],
+      "duration": 1.2666666507720947,
+      "channels": 195,
+      "tracksSha256": "f6c5240c1410a5855dacccdf969a7d1739d2846882ad6964308cbc195676a1d0"
+    },
+    {
+      "name": "Sitting_Nodding_Loop",
+      "sources": [
+        "Sitting_Nodding_Loop"
+      ],
+      "sourceDurations": [
+        2.933333396911621
+      ],
+      "duration": 2.933333396911621,
+      "channels": 195,
+      "tracksSha256": "f32d9e57c79dfc77443a10fc4f92302e17c9898a688a0c79eeea2e829cf87099"
+    },
+    {
+      "name": "Sitting_Talking_Loop",
+      "sources": [
+        "Sitting_Talking_Loop"
+      ],
+      "sourceDurations": [
+        2.933333396911621
+      ],
+      "duration": 2.933333396911621,
+      "channels": 195,
+      "tracksSha256": "c97386f6050337655ae834becf5e5832219698e9a9c49abe0bbabea3c55a5eea"
+    }
+  ]
+}

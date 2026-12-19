@@ -1,8 +1,14 @@
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
-import { stylePopout } from '../components/popoutAppearance.js';
+import { fitPopoutHeight, stylePopout } from '../components/popoutAppearance.js';
 import { rollSummaryMarkup } from '../dice/rollSummary.js';
 import { escapeHtml as escape } from './escapeHtml.js';
-import { continueSelectedAttacks, finishAttackSeries, rollAttackDamage } from './playActions.js';
+import {
+  continueSelectedAttacks,
+  finishAttackSeries,
+  rollAttackDamage,
+  rollForSheet,
+  rollRecentAction,
+} from './playActions.js';
 import { reconcileContent } from './reconcileContent.js';
 
 export default class CombatActionWindow {
@@ -31,6 +37,15 @@ export default class CombatActionWindow {
     this.controller = controller;
     this.queueStatus = '';
     this.root.hidden = true;
+    const host = this._openHost();
+    if (!this.popup) return null;
+    this.popup.document.title = 'Choose attack targets - TavernTable';
+    this.popup.focus();
+    return host;
+  }
+
+  _openHost() {
+    if (this.popup?.closed) this.close();
     const owner = this.context.root.ownerDocument.defaultView;
     if (!this.popup && owner && owner !== window) {
       try {
@@ -40,10 +55,11 @@ export default class CombatActionWindow {
           'popup=yes,width=465,height=595,resizable=yes,scrollbars=yes'
         );
         if (!popup || popup.closed)
-          throw new Error('The attack window was blocked. Choose targets in the board window.');
+          throw new Error('The combat popout was blocked. Use the controls in the board window.');
         this.popup = popup;
         this.body = popup.document.body;
         this.disconnectAppearance = stylePopout(popup, 'character-sheet-popout combat-popup');
+        this.disconnectFit = fitPopoutHeight(popup, '.targeting-panel:not([hidden])');
         popup.addEventListener('pagehide', this.onClose);
         this.body.append(this.root);
       } catch (error) {
@@ -51,12 +67,7 @@ export default class CombatActionWindow {
         GameErrors.input(error, { component: 'CombatActionWindow', operation: 'open' });
       }
     }
-    if (this.popup && !this.popup.closed) {
-      this.popup.document.title = 'Choose attack targets - TavernTable';
-      this.popup.focus();
-      return this.body;
-    }
-    return null;
+    return this.body ?? document.body;
   }
 
   hits() {
@@ -75,17 +86,35 @@ export default class CombatActionWindow {
     this.show('queue');
   }
 
+  completeTargeting(use, rolls) {
+    if (!this.popup || !this.root.hidden) return;
+    if (!this.popup.closed && rolls?.length) {
+      this.followup = { sequence: use.sequence, rolls, completed: new Map(), pending: false };
+      this.show('followup');
+    } else this.close();
+  }
+
   show(mode) {
+    const switched = this.mode !== mode;
+    const host = this._openHost();
     this.mode = mode;
-    if (this.popup && !this.popup.closed)
-      this.popup.document.title = `${mode === 'damage' ? 'Attack damage' : 'Queued attacks'} - TavernTable`;
-    if (!this.root.isConnected) (this.body ?? document.body).append(this.root);
+    if (mode !== 'followup') this.followup = null;
+    if (this.root.parentNode !== host) host.append(this.root);
     this.root.hidden = false;
     this.render();
+    if (switched) this.root.scrollTop = 0;
+    if (this.popup && !this.popup.closed) {
+      this.popup.document.title = `${mode === 'queue' ? 'Queued attacks' : 'Damage rolls'} - TavernTable`;
+      if (switched) this.popup.focus();
+    }
   }
 
   render() {
     if (this.root.hidden || !this.mode || !this.context.token) return;
+    if (this.mode === 'followup') {
+      this.renderFollowup();
+      return;
+    }
     const { services, token, attackSeriesPlaying, pendingAttackDamage } = this.context;
     const owned = services.playerGameplay?.commands
       .getState()
@@ -188,6 +217,56 @@ export default class CombatActionWindow {
     );
   }
 
+  renderFollowup() {
+    const { rolls, completed, pending } = this.followup;
+    const targets = new Map(
+      this.context.gameManager.placedTokens.map(({ id, name }) => [id, name])
+    );
+    const title = 'Damage and follow-up rolls';
+    this.root.setAttribute('aria-label', title);
+    reconcileContent(
+      this.root,
+      `<header><h3>${title}</h3><button type="button" data-combat-window="close">Close</button></header>
+        <p>Resolve any saves or other outcomes first. Rolls do not apply HP changes.</p>
+        <p role="status">${escape(this.context.rollStatus.textContent)}</p>
+        ${rolls
+          .map(({ part, label, expression, targetTokenId }) => {
+            const result = completed.get(part);
+            const title =
+              targetTokenId === undefined
+                ? label
+                : `${label} vs ${targets.get(targetTokenId) || 'unavailable target'}`;
+            if (!result)
+              return `<button type="button" data-combat-window="followup" data-part="${part}" ${pending ? 'disabled' : ''}>${escape(title)}: ${escape(expression)}</button>`;
+            return `<div>${escape(title)}: <output>${escape(result.summary?.total ?? result.text)}</output></div>`;
+          })
+          .join('')}`
+    );
+  }
+
+  async rollFollowup(part) {
+    const current = this.followup;
+    const request = current?.rolls.find((roll) => roll.part === part);
+    if (!request || current.pending || current.completed.has(part)) return;
+    const { context } = this;
+    current.pending = true;
+    try {
+      const rolling = context.services.playerGameplay
+        ? rollForSheet(context, request, { parentSequence: current.sequence, parentPart: part })
+        : rollRecentAction(context, current.sequence, part, { showResult: false });
+      this.render();
+      const result = await rolling;
+      if (result && !result.cancelled && !result.rerollRequired)
+        current.completed.set(part, result);
+    } catch (error) {
+      context.rollStatus.textContent = error.message;
+      context._failure(error, 'followupRoll');
+    } finally {
+      current.pending = false;
+      if (this.followup === current) this.render();
+    }
+  }
+
   click(event) {
     const button = event.target.closest('[data-combat-window]');
     if (!button || button.disabled) return;
@@ -216,6 +295,9 @@ export default class CombatActionWindow {
           button.dataset.part
         );
         break;
+      case 'followup':
+        void this.rollFollowup(Number(button.dataset.part));
+        break;
       case 'bonus': {
         const hit = button.closest('[data-hit]');
         void rollAttackDamage(context, hit.dataset.hit, undefined, {
@@ -235,11 +317,14 @@ export default class CombatActionWindow {
     this.popup = null;
     this.disconnectAppearance?.();
     this.disconnectAppearance = null;
+    this.disconnectFit?.();
+    this.disconnectFit = null;
     if (this.body?.contains(this.controller?.root)) this.controller.cancel();
     this.body = null;
     this.root.hidden = true;
     this.root.remove();
     this.mode = null;
+    this.followup = null;
     if (popup) {
       popup.removeEventListener('pagehide', this.onClose);
       if (!popup.closed) popup.close();

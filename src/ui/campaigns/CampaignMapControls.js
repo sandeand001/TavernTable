@@ -95,7 +95,7 @@ export default class CampaignMapControls {
           <option value="grid">Grid walking</option>
           <option value="physical">Physical walking and flight (preview)</option>
         </select></label>
-        <small class="walking-preview-note" hidden>Physical preview: approved route and stop marker; reachable-area guides are pending.</small>
+        <small class="walking-preview-note" hidden>The blue outline shows reachable ground and shrinks as movement is spent.</small>
         <output role="status" aria-live="polite" aria-label="Map view status"></output>
       </div>`;
     this.location = this.root.querySelector('[aria-label="Viewed location"]');
@@ -273,33 +273,16 @@ export default class CampaignMapControls {
     const gm = this.gameManager;
     this.pending = true;
     this.error = null;
-    let before = null;
-    let changed = false;
     this.render();
     try {
-      if (isPlayerCampaignView(gm) || !gm.campaignWorld || !gm.sceneAutosave?.ready)
+      if (isPlayerCampaignView(gm) || !gm.sceneAutosave?.ready)
         throw new Error('Campaign saving must be ready before changing movement rules');
-      if (gm.characterServices?.combat?.active)
-        throw new Error('End combat before changing movement rules');
-      if (gm.placedTokens.some((token) => gm.token3DAdapter.isMovementInProgress(token)))
-        throw new Error('Finish movement before changing movement rules');
-      await gm.sceneAutosave.flush();
-      before = gm.campaignWorld.save();
-      gm.campaignWorld.setWalkingMetric(walking);
-      changed = true;
-      gm.sceneAutosave.changed('movement measurement rules');
-      await gm.sceneAutosave.flush();
-      gm.token3DAdapter._movementRangeDirty = true;
+      await gm.sceneAutosave.changeWalkingMetric(walking);
     } catch (error) {
-      if (changed && before) {
-        gm.campaignWorld.acceptCheckpoint(before);
-        gm.sceneAutosave.changed('movement measurement rollback');
-        gm.token3DAdapter._movementRangeDirty = true;
-      }
       this.error = error;
       GameErrors.input(error, { component: 'CampaignMapControls', operation: 'walkingRules' });
     } finally {
-      this.pending = false;
+      this.pending = this.pendingViews > 0;
       this.render();
     }
   }

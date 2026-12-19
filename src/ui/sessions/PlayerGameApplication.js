@@ -15,7 +15,10 @@ import { doorwayView } from '../../campaigns/CampaignConnectionGeometry.js';
 import AuthoritativeDiceReplay from '../../systems/dice/AuthoritativeDiceReplay.js';
 import CampaignTraversalPopup from '../campaigns/CampaignTraversalPopup.js';
 import { samePlacement } from '../../scene/token-adapter/SavedPlacements.js';
-import { playAttackVisuals } from '../../scene/token-adapter/AttackCombination.js';
+import {
+  holdAttackWeapons,
+  playAttackVisuals,
+} from '../../scene/token-adapter/AttackCombination.js';
 import { getCharacterDefinition } from '../../config/CharacterCatalog.js';
 import { readDice3DPreference, dicePreferenceParticipant } from '../../config/DicePreferences.js';
 import DefencePrompt from '../characters/DefencePrompt.js';
@@ -26,6 +29,12 @@ const samePresentedPlacement = (left, right) =>
   Number.isFinite(left?.facingAngle) &&
   Number.isFinite(right?.facingAngle) &&
   Math.abs(left.facingAngle - right.facingAngle) < 1e-6;
+
+// Traversal can wait for the sprite without blocking other commands or
+// serializing the local animation promise into the host's receipt.
+function attachPresentation(receipt, presentation) {
+  Object.defineProperty(receipt, 'presentation', { value: presentation, configurable: true });
+}
 
 function assertObserverSelection(state, cachedAssets) {
   validatePlayerState(state, { cachedAssets });
@@ -152,8 +161,15 @@ export default class PlayerGameApplication {
       getRequest: () =>
         this.destroyed || this.accessEnded
           ? null
-          : (this.state.gameplay?.defenceRequests?.[0] ?? null),
-      respond: (request, option, choice) => this.respondToDefence(request, option, choice),
+          : (this.state.gameplay?.defenceRequests?.[0] ??
+            this.state.gameplay?.spellSaveRequests?.[0] ??
+            null),
+      getWaiting: () =>
+        this.state.gameplay?.spellSavesPending ? 'Waiting for spell saving throws' : '',
+      respond: (request, option, choice) =>
+        request.kind === 'spell-save'
+          ? this.respondToSpellSave(request, choice)
+          : this.respondToDefence(request, option, choice),
       onError: (error) => {
         this.controls.status.textContent = `Reaction: ${error.message}`;
         GameErrors.input(error, { component: 'PlayerDefencePrompt', operation: 'respond' });
@@ -421,8 +437,15 @@ export default class PlayerGameApplication {
         (entry) => entry.attackSeries && entry.sceneRevision > this.runtime.revision
       );
     const releaseWeapons = finishingCombat
-      ? this.gameManager.token3DAdapter.holdWeaponDrawn?.(
-          this.state.publicScene.actors.filter((actor) => actor.weaponDrawn).map(({ id }) => id)
+      ? holdAttackWeapons(
+          this.gameManager,
+          this.state.publicScene.actors
+            .filter((actor) =>
+              Object.hasOwn(actor, 'weaponLoadout')
+                ? actor.weaponLoadout.some(({ drawn }) => drawn)
+                : actor.weaponDrawn
+            )
+            .map(({ id }) => id)
         )
       : null;
     let result;
@@ -588,11 +611,17 @@ export default class PlayerGameApplication {
       ? { applied: true, reason: 'already-rendered' }
       : await this.showState(receipt.state, this.selectionVersion, { movement, doorway });
     if (!result.applied) return result;
-    if (result.presentation)
-      Object.defineProperty(receipt, 'presentation', {
-        value: result.presentation,
-        configurable: true,
-      });
+    if (result.presentation) attachPresentation(receipt, result.presentation);
+    if (
+      animate &&
+      receipt.receipt.spellVisual &&
+      !result.sharedVisuals?.some(
+        ({ commandId }) => commandId === receipt.receipt.spellVisual.commandId
+      )
+    ) {
+      await result.presentation;
+      await this._playSharedVisual(receipt.receipt.spellVisual);
+    }
     if (receipt.receipt.attackVisuals) {
       if (animate) {
         await result.presentation;
@@ -619,7 +648,7 @@ export default class PlayerGameApplication {
             ? this._presentReceiptRoll(receipt, command)
             : result.movementPresentation
         );
-        Object.defineProperty(receipt, 'presentation', { value: followup, configurable: true });
+        attachPresentation(receipt, followup);
         this.presentationTasks.add(followup);
         followup
           .catch((error) => {
@@ -646,7 +675,7 @@ export default class PlayerGameApplication {
         const presented = await this.gameManager.token3DAdapter.playApprovedVisual(
           this.gameManager.placedTokens.find((token) => token.id === visualTokenId),
           {
-            commandId: command.commandId,
+            commandId: visual.spellImpact?.castId ?? command.commandId,
             tokenId: visualTokenId,
             kind: 'emote',
             actionId: visual.actionId,
@@ -654,6 +683,8 @@ export default class PlayerGameApplication {
             ...(visual.contact ? { contact: visual.contact } : {}),
             ...(visual.defence ? { defence: visual.defence } : {}),
             ...(visual.resolution ? { resolution: visual.resolution } : {}),
+            ...(visual.missiles ? { missiles: visual.missiles } : {}),
+            ...(visual.spellImpact ? { spellImpact: visual.spellImpact } : {}),
             ...(receipt.receipt.from ? { from: receipt.receipt.from } : {}),
             placement: receipt.receipt.placement || {
               mapId: actor.mapId,
@@ -743,7 +774,7 @@ export default class PlayerGameApplication {
       this.observerId === command.observerTokenId &&
       this.state.sceneRevision >= receipt.applied.sceneRevision
     ) {
-      if (this.controls.diceResult)
+      if (this.controls.diceResult && receipt.receipt.roll.showResult !== false)
         this.controls.diceResult.textContent = receipt.receipt.roll.text;
     }
     return presentation;
@@ -757,7 +788,8 @@ export default class PlayerGameApplication {
       });
       if (!result.completed) continue;
       if (this.destroyed || this.accessEnded) return { completed: false };
-      if (this.controls.diceResult) this.controls.diceResult.textContent = roll.text;
+      if (this.controls.diceResult && roll.showResult !== false)
+        this.controls.diceResult.textContent = roll.text;
     }
     return result;
   }
@@ -805,6 +837,7 @@ export default class PlayerGameApplication {
       commandId: command.commandId,
       ...motion,
     });
+    attachPresentation(acknowledgement, presenting);
     this.presentationTasks.add(presenting);
     presenting
       .catch((error) => {
@@ -1091,6 +1124,23 @@ export default class PlayerGameApplication {
       ...(option.decision === 'shield'
         ? { targeting: { targets: [{ tokenId: request.tokenId, count: 1 }] } }
         : {}),
+    });
+  }
+
+  async respondToSpellSave(request, choice) {
+    const current = () =>
+      this.state.gameplay?.spellSaveRequests?.some(
+        (entry) =>
+          entry.sequence === request.sequence &&
+          entry.tokenId === request.tokenId &&
+          entry.characterId === request.characterId
+      );
+    if (!current()) throw new Error('This spell save is no longer pending');
+    if (this.observerId !== request.tokenId) await this.chooseObserver(request.tokenId);
+    if (!current()) throw new Error('This spell save changed while opening the target');
+    return this.commands.send('spell.save', request.tokenId, {
+      sequence: request.sequence,
+      mode: choice.mode,
     });
   }
 

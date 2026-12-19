@@ -52,8 +52,7 @@ function overviewFixture() {
   const mesh = new three.Mesh(new three.CircleGeometry(0.46), new three.MeshBasicMaterial());
   mesh.position.copy(actor.world);
   const update = () => {
-    mesh.position.copy(actor.world);
-    overview.update([{ token: actor, mesh }], camera, canvas, scene);
+    overview.update([{ token: actor, mesh, anchor: actor.world }], camera, canvas, scene);
   };
   const dispose = () => {
     overview.dispose();

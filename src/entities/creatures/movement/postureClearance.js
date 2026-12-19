@@ -8,6 +8,18 @@ import {
 import { movementOccupants, navigationGeometry } from './surfaceGeometry.js';
 import { createMediumMovementContext } from './physicalMediumMovement.js';
 
+export function proneConditionClearance(gm, token, character) {
+  const conditions = character.conditions ?? [];
+  if (conditions.includes('prone')) return { allowed: true, reason: '' };
+  const prone = { ...character, conditions: [...conditions, 'prone'] };
+  // Some sprites' measured prone bodies are taller than their squeezing posture.
+  if (
+    getTokenBodyDimensions(token, prone).height <= getTokenBodyDimensions(token, character).height
+  )
+    return { allowed: true, reason: '' };
+  return postureChangeAvailability(gm, token, { character: prone });
+}
+
 export function postureChangeAvailability(
   gm,
   token,

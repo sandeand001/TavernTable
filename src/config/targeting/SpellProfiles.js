@@ -267,6 +267,7 @@ export const TARGET_AREA_SHAPES = Object.freeze([
 import { CORE_SPELL_PROFILES_2014, CORE_SPELL_PROFILES_2024 } from './CoreSpellProfiles.js';
 
 export const TARGETING_LIMITS = Object.freeze({
+  allocations: 100,
   rangeFeet: 5000000,
   areaFeet: 100000,
   durationTurns: 10000000,

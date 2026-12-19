@@ -5,6 +5,46 @@ import LocationOverviewView from '../../../src/ui/campaigns/LocationOverviewView
 import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
 import { sceneState } from '../../helpers/sceneState.js';
 
+test('the overview lists named castle floors in order without adding heights in feet', () => {
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const context = { ruleset: '2014', library };
+  const scene = CampaignWorld.fromScene(sceneState(), context).save();
+  scene.creatures = [];
+  scene.view.focusTokenId = null;
+  const map = scene.maps[0];
+  map.name = 'Central watch - Floor 5: Lookout';
+  map.base = 'floor';
+  map.castleRoom = true;
+  map.originFeet.y = 54;
+  const lower = {
+    ...map,
+    id: 'map-main:hub4',
+    name: 'Central watch - Floor 2: Duty clerk',
+    originFeet: { ...map.originFeet, y: 14 },
+  };
+  scene.maps.push(lower);
+  const world = CampaignWorld.fromScene(scene, context);
+  const gm = { campaignWorld: world, campaignMapId: map.id, characterServices: { library } };
+  const view = new LocationOverviewView({ gameManager: gm, onViewMap: async () => true });
+  try {
+    view.scene = scene;
+    view.world = world;
+    view.populateLocations(world.getLocationId(map.id));
+    view.render();
+    expect(
+      [...view.areaList.querySelectorAll('button')].map((button) => button.textContent)
+    ).toEqual([lower.name, map.name]);
+    for (const floor of [lower, map]) {
+      const area = view.canvas.querySelector(`[data-overview-map="${floor.id}"]`);
+      expect(area.getAttribute('aria-label')).toBe(`Browse ${floor.name}`);
+      expect(area.querySelector('title').textContent).toBe(floor.name);
+    }
+    expect(view.canvas.textContent).not.toMatch(/\d+ ft/);
+  } finally {
+    view.dispose();
+  }
+});
+
 test('the overview uses tactical portrait precedence and keeps markers without images', () => {
   const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
   const characterId = library.create('Portrait hero');

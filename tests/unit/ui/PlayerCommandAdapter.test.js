@@ -73,6 +73,23 @@ function fixture() {
   return { adapter, sent, state, response };
 }
 
+test('a stale status edit is not silently resubmitted against newer character data', async () => {
+  const { adapter, state } = fixture();
+  state.gameplay.commands = [...new Set([...state.gameplay.commands, 'condition.set'])];
+  state.gameplay.ownedTokens[0].availability['condition.set'] = { allowed: true, code: 'allowed' };
+  const stale = Object.assign(new Error('Refresh the character'), {
+    status: 409,
+    code: 'stale-revision',
+  });
+  adapter.connection.call = jest.fn().mockRejectedValue(stale);
+  await expect(
+    adapter.send('condition.set', 'real-scout', { condition: 'blinded', active: true })
+  ).rejects.toBe(stale);
+  expect(adapter.connection.call.mock.calls.map(([operation]) => operation)).toEqual([
+    'playerCommand',
+  ]);
+});
+
 test('a same-ID retry keeps the original participant dice preference after settings change', async () => {
   const { adapter, response } = fixture();
   let enabled = false;

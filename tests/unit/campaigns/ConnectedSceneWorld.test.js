@@ -92,6 +92,9 @@ test('live campaign restore and capture retain inactive grids, exact local poses
     camera.lookAt(2.5, 0, 2.5);
     camera.updateMatrixWorld(true);
     gm.threeSceneManager.camera = camera;
+    const canvas = document.createElement('canvas');
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 600 });
+    gm.threeSceneManager.canvas = canvas;
     gm.token3DAdapter.attach();
     gm.advanceFrame();
     expect(gm.token3DAdapter.getTokenVisual(gm.placedTokens[0])?.visible).toBe(true);
@@ -99,6 +102,7 @@ test('live campaign restore and capture retain inactive grids, exact local poses
     expect(gm.token3DAdapter.getTokenMovementRange(gm.placedTokens[1])).toBeNull();
   } finally {
     for (const token of [...gm.placedTokens]) gm.tokenManager.removeToken(token);
+    gm.token3DAdapter.disposeTacticalTokens();
     gm.token3DAdapter.disposeMovementRange();
   }
 });

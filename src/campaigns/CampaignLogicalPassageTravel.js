@@ -22,6 +22,7 @@ import { localWorldToCampaign } from './CampaignCoordinates.js';
 import { localMapSupport } from './PhysicalMapQueries.js';
 import { planMappedWindow } from './CampaignMappedWindow.js';
 import { alderMappedDoorView } from './HearthfoldAlderFittings.js';
+import { minsterEntrance } from '../config/assets/HearthfoldCastleMaps.js';
 import { buildingExteriorDoorLocalPoint, buildingLocalToFeet } from '../terrain/BuildingModel.js';
 import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
 import {
@@ -75,6 +76,7 @@ export function logicalPassageEndpoint(
     typeof sideOrEnd === 'string' ? { side: sideOrEnd } : sideOrEnd || {};
   if (!map?.grid) throw new Error('A connection requires a valid map');
   const { cols, rows, tileWorldSize } = map.grid;
+  if (sideOrEnd?.landingFeet) return footEndpoint(sideOrEnd.landingFeet, tileWorldSize);
   if (sideOrEnd?.apertureId) {
     const { approachFeet } = alderMappedDoorView(map, sideOrEnd, false);
     return footEndpoint(approachFeet, tileWorldSize);
@@ -203,7 +205,9 @@ export function isLogicalStairSupport(flight, support) {
     flight &&
     support &&
     ((support.layerId === 'stairs' &&
-      support.id.startsWith(`${flight.lowerAreaId}:stairs:${flight.connectionId}:`)) ||
+      support.id.startsWith(
+        `${flight.castleFlight ?? `${flight.lowerAreaId}:stairs:${flight.connectionId}`}:`
+      )) ||
       (flight.stairProfile === 'hearthfold-straight' &&
         support.id === `${flight.connectionId}-stair-landing`))
   );
@@ -263,8 +267,8 @@ function validatePhysicalStairRoute(
   fromTop = false,
   approved = null
 ) {
-  const lowerMap = world.getMap(flight.lowerMapId);
-  const upperMap = world.getMap(flight.upperMapId);
+  const lowerMap = world.getMapSnapshot(flight.lowerMapId);
+  const upperMap = world.getMapSnapshot(flight.upperMapId);
   const geometry =
     mapId === flight.lowerMapId && options.geometry
       ? options.geometry
@@ -289,13 +293,16 @@ function validatePhysicalStairRoute(
     mapId === flight.upperMapId && options.elevationUnit !== undefined
       ? options.elevationUnit
       : upperMap.terrain.worldElevationUnit;
-  const upperFloor = (upperLevel * upperUnit * 5) / upperMap.grid.tileWorldSize;
+  const upperFloor =
+    flight.upper.landingFeet?.y ?? (upperLevel * upperUnit * 5) / upperMap.grid.tileWorldSize;
   const upperGeometry =
     mapId === flight.upperMapId && options.geometry
       ? options.geometry
       : world.getMapGeometry(flight.upperMapId);
   const opening = upperGeometry.getVolume(
-    flight.upperOpening.id ?? `${flight.upperAreaId}:stairs:opening:${flight.connectionId}`
+    flight.openingId ??
+      flight.upperOpening?.id ??
+      `${flight.upperAreaId}:stairs:opening:${flight.connectionId}`
   );
   if (
     !(opening && (opening.throughTerrain || flight.upper.heightFeet !== undefined)) ||
@@ -574,9 +581,9 @@ function planPhysicalStairPassage(
   targetEntry,
   options
 ) {
-  const lower = world.getMap(flight.lowerMapId);
-  const upper = world.getMap(flight.upperMapId);
-  const source = world.getMap(mapId);
+  const lower = world.getMapSnapshot(flight.lowerMapId);
+  const upper = world.getMapSnapshot(flight.upperMapId);
+  const source = mapId === lower.id ? lower : upper;
   const lowerEntry = mapId === lower.id ? sourceEntry : targetEntry;
   const upperEntry = mapId === upper.id ? sourceEntry : targetEntry;
   const floor = (lowerEntry.world.y * 5) / lower.grid.tileWorldSize;
@@ -639,10 +646,15 @@ function planPhysicalStairPassage(
         point,
         mapId: offset === points.length - 1 ? upper.id : lower.id,
       }))
-    : [
-        { point: path.at(-1), mapId: upper.id },
-        { point: path.at(-2), mapId: lower.id },
-      ];
+    : flight.castleFlight
+      ? path
+          .slice()
+          .reverse()
+          .map((point, i) => ({ point, mapId: i ? lower.id : upper.id }))
+      : [
+          { point: path.at(-1), mapId: upper.id },
+          { point: path.at(-2), mapId: lower.id },
+        ];
   const segments = [];
   let from = start;
   let owner = mapId;
@@ -701,7 +713,7 @@ function planPhysicalStairPassage(
   const contexts = new Map();
   const floorContext = (id, origin) => {
     if (contexts.has(id)) return contexts.get(id);
-    const map = world.getMap(id);
+    const map = world.getMapSnapshot(id);
     const gm = {
       campaignWorld: world,
       campaignMapId: id,
@@ -734,7 +746,7 @@ function planPhysicalStairPassage(
       };
     }
     if (id === previousOwner && Math.abs(segment.to.y - segment.from.y) < 1e-7) {
-      const map = world.getMap(id);
+      const map = world.getMapSnapshot(id);
       const scale = 5 / map.grid.tileWorldSize;
       const actual = (point) => {
         const position = local(map, point);
@@ -752,7 +764,7 @@ function planPhysicalStairPassage(
     bridge,
   });
   const targetMapId = movement.stopState.mapId;
-  const targetMap = world.getMap(targetMapId);
+  const targetMap = world.getMapSnapshot(targetMapId);
   const targetWorld = local(targetMap, movement.endpoint);
   const targetGeometry = targetMapId === mapId ? sourceGeometry : world.getMapGeometry(targetMapId);
   const support = localMapSupport(targetMap, targetGeometry, targetWorld, { clearanceFeet: 5 });
@@ -807,6 +819,19 @@ export function requiresLogicalLandingClearance(support) {
 }
 
 function doorwayBody(world, map, end, entryWorld) {
+  const door = minsterEntrance(map.id, end);
+  if (door?.dx && door.dz) {
+    const start = world.toCampaignPosition(map.id, entryWorld);
+    const center = alderMappedDoorView(map, end, true).pointFeet;
+    const unit = map.grid.tileWorldSize / 5;
+    const edge = world.toCampaignPosition(map.id, {
+      x: center.x * unit,
+      y: entryWorld.y,
+      z: center.z * unit,
+    });
+    const sweep = sweptBodyCell(start, edge, 0.5, start.y + EPS, start.y + 5 - EPS);
+    return { ...sweep.bounds, sweep };
+  }
   const feetPerWorld = 5 / map.grid.tileWorldSize;
   const center = Object.fromEntries(
     ['x', 'y', 'z'].map((axis) => [axis, entryWorld[axis] * feetPerWorld])
@@ -840,6 +865,13 @@ function requireDoorwaySupport(world, map, end, entryWorld, geometry) {
   if (end.side === 'south') edge.z = (plane * tile) / 5 - margin;
   if (end.side === 'west') edge.x = (plane * tile) / 5 + margin;
   if (end.side === 'east') edge.x = (plane * tile) / 5 - margin;
+  const door = minsterEntrance(map.id, end);
+  if (door?.dx && door.dz) {
+    const center = alderMappedDoorView(map, end, true).pointFeet;
+    const sign = map.castleRoom ? -1 : 1;
+    edge.x = (center.x * tile) / 5 + sign * door.dx * margin;
+    edge.z = (center.z * tile) / 5 + sign * door.dz * margin;
+  }
   const start = world.toCampaignPosition(map.id, entryWorld);
   const finish = world.toCampaignPosition(map.id, edge);
   const samples = Math.max(1, Math.ceil(distance(start, finish) / 0.5));
@@ -876,8 +908,8 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
   const target = portal ? passage.ends[1] : passage.ends.find((end) => end.mapId !== mapId);
   if (!source || source.mapId !== mapId || !target)
     throw new Error('The cavern passage is not on this map');
-  const sourceMap = world.getMap(mapId);
-  const targetMap = world.getMap(target.mapId);
+  const sourceMap = world.getMapSnapshot(mapId);
+  const targetMap = world.getMapSnapshot(target.mapId);
   const doorway = passage.version === 2 || passage.version === 5;
   const fitted = passage.version === 5 || source.apertureId !== undefined;
   const entranceName = fitted ? 'building doorway' : 'cavern entrance';
@@ -1045,6 +1077,7 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
         // The native facade supplies collision beyond the mapped room's floor mask.
         !(passage.version === 5 && index > 0 && solid.outsideInteriorFootprint) &&
         boundsIntersectSolid(body, solid, epsilon) &&
+        (!body.sweep || cellIntersectsSolid(body.sweep, solid)) &&
         (index !== 0 || !sweep || cellIntersectsSolid(sweep, solid))
     );
   if (

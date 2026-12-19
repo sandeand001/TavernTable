@@ -61,6 +61,16 @@ License permits game and app use and modification, but prohibits standalone
 asset redistribution and AI training or datasets. Attribution is optional.
 Production distribution remains subject to review of the original terms.
 
+Hearthfold sprite equipment
+Weapons & Shields v2.0 and the mining pick from Mines, Caves & Ruins v1.0:
+Copyright (c) 2026 Bluefrost Lowpoly, https://bluefrost-lowpoly.itch.io/
+Selected originals are encrypted for the private game pilot. Model orientation
+and grip are adapted in memory. The Hearthfold Asset License allows use and
+modification in games; it does not permit standalone redistribution, sharing
+as an asset pack/template/library, or AI training/dataset use. No source ZIP,
+plaintext model, texture export or key is included. This is not a production
+distribution approval.
+
 Tropical vegetation: owner-reported free use, November 14, 2026
 The nine current palm, banana, monstera and fern variants use the separate
 MZRa_Pack_M02P.fbx family and its textures. The project owner reports that
@@ -150,6 +160,13 @@ Selected representative files from source packs are used in the application:
   The earlier left-hand strike remains available for saved-visual compatibility.
   Its matching manifest retains fingerprints and authored timings. It is
   rig-only, without character geometry or textures.
+  The on-demand expressive motions use the in-place Source exports:
+  UAL1-Emotions, UAL1-HandSigns, UAL1-SocialIdles and UAL1-MimedScenes
+  contain 13 first-library motions; UAL2-Reactions and UAL2-MimedScenes
+  contain eight second-library motions. These six GLBs retain only the rig
+  and selected animation tracks. No seat, prop, character art or texture
+  is supplied. Each matching manifest records the original and derivative
+  SHA-256 and the signature of every selected take.
 - Fantasy Props MegaKit by Quaternius, CC0 1.0:
   https://quaternius.itch.io/fantasy-props-megakit
   Sword, axe and pick models use embedded, reduced-resolution texture maps.

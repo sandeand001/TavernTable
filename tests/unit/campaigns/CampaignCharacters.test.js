@@ -1,5 +1,6 @@
 import CampaignStore from '../../../src/campaigns/CampaignStore.js';
 import CampaignCharacters from '../../../src/campaigns/CampaignCharacters.js';
+import { setCharacterCondition } from '../../../src/entities/characters/CharacterConditions.js';
 import { testIndexedDB } from '../../helpers/indexedDB.js';
 import CombatSession from '../../../src/entities/characters/CombatSession.js';
 import snapshot from '../../../assets/data/srd2014.json';
@@ -16,6 +17,34 @@ const catalog = {
   classes: [],
   enabledEntryIds: [],
 };
+
+test('one condition edit preserves the rest, waits for its save and cannot silently clear Prone', async () => {
+  const store = new CampaignStore({ indexedDB: testIndexedDB(), packs });
+  try {
+    const campaign = await store.create({ name: 'Condition bookkeeping', ruleset: '2014' });
+    const library = await CampaignCharacters.open({ store, campaignId: campaign.id, catalog });
+    const id = await library.create('Hero', { conditions: ['prone', 'blinded'] });
+    const saving = setCharacterCondition(library, id, 'grappled', true);
+    expect(library.get(id).conditions).toEqual(['prone', 'blinded']);
+    expect(() => setCharacterCondition(library, id, 'stunned', true)).toThrow(/save/i);
+    await saving;
+    await setCharacterCondition(library, id, 'blinded', false);
+    const revision = library.revision;
+    expect(setCharacterCondition(library, id, 'grappled', true)).toBeUndefined();
+    expect(setCharacterCondition(library, id, 'blinded', false)).toBeUndefined();
+    expect(() => setCharacterCondition(library, id, 'prone', false)).toThrow(/stand/i);
+    expect(() => setCharacterCondition(library, id, 'exhausted', true)).toThrow(/condition/i);
+    expect(() => setCharacterCondition(library, id, 'prone', 'false')).toThrow(/condition/i);
+    expect(library.revision).toBe(revision);
+    const reopened = await CampaignCharacters.open({ store, campaignId: campaign.id, catalog });
+    expect(reopened.get(id).conditions).toEqual(['prone', 'grappled']);
+    store.close();
+    await expect(setCharacterCondition(library, id, 'petrified', true)).rejects.toThrow('closed');
+    expect(library.get(id).conditions).toEqual(['prone', 'grappled']);
+  } finally {
+    store.close();
+  }
+});
 
 test('NPC statblock imports and spent resource pools require acknowledged writes and survive reopening', async () => {
   const store = new CampaignStore({ indexedDB: testIndexedDB(), packs });

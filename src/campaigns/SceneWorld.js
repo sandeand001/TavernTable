@@ -356,6 +356,8 @@ export function applySceneCharacterLinks(gameManager, scene, library) {
         token.nameMode = creature.nameMode;
       }
       changed.push(token);
+      if (previousId !== creature.characterId)
+        gameManager.token3DAdapter?.refreshTokenStatus?.(token);
     }
     if (previousId !== creature.characterId)
       gameManager.characterServices.combat.forget(token, {
@@ -413,6 +415,7 @@ export async function restoreCampaignScene(gameManager, scene, library, combat) 
     if (creature.fallTraits) token.fallTraits = { ...creature.fallTraits };
     if (creature.characterId)
       TokenMovement.linkTokenCharacter(token, library, creature.characterId);
+    gm.token3DAdapter.refreshTokenStatus?.(token);
     restored.push({ token, creature });
   }
   const typeCounts = new Map(scene.tokenCounters.types);
@@ -432,9 +435,17 @@ export async function restoreCampaignScene(gameManager, scene, library, combat) 
   gm.tokenManager._tokenTypeCounts = typeCounts;
   combat.restore(scene.combat, gm.placedTokens);
   await Promise.all(
-    gm.placedTokens.map((token) =>
-      gm.token3DAdapter.refreshTokenWeapon?.(token, null, { settle: true })
-    )
+    gm.placedTokens.map(async (token) => {
+      try {
+        await gm.token3DAdapter.refreshTokenWeapon?.(token, null, { settle: true });
+      } catch (error) {
+        GameErrors.rendering(error, {
+          component: 'SceneWorld',
+          operation: 'restoreWeaponAppearance',
+          tokenId: token.id,
+        });
+      }
+    })
   );
   const selection = world ? scene.view.focusTokenId : scene.selection;
   const camera = world ? scene.view.camera : scene.camera;

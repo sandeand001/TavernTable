@@ -1188,6 +1188,7 @@ export class ThreeSceneManager {
     }
     this._clearGraphicsContextListeners();
     this.gameManager?.token3DAdapter?.disposeTacticalTokens?.();
+    this.gameManager?.token3DAdapter?.disposeStatusBadges?.();
     try {
       if (this._animationHandle) cancelAnimationFrame(this._animationHandle);
     } catch (_) {

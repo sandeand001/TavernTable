@@ -33,15 +33,15 @@ export const COVER_POSES = {
     'src/config/CharacterCatalog.js':
       '6f1256740c3ccbb903c151fd8e140a26b1fbbcac0e5a4852cce05036c3e5fa1e',
     'src/config/HumanoidActionCatalog.js':
-      '206539d7aaa5c6c7f055a017777d3c8a6e144c7453c13b2117251fa766be1eb9',
+      '6776e515df27749d5386bbb4daaa99abdb315bcf25d3547ded4c733aa3874808',
     'src/config/WeaponVisualCatalog.js':
-      '7dd7dc7cd94b9dd56295342fad702105641ed206256916e9d18631a2063d45a0',
+      'ce20c9f6a8558db95afbec937bcaf62f09f6dc968e3783b83c40a741d95eb98a',
     'src/config/token-adapter/HumanoidMotionDigest.js':
       'febad3cb9693131c3edef460eba22753b577994ccc4c63735206c0389f3b8010',
     'src/config/token-adapter/MannequinConfig.js':
       '32e48e770a7fa010ca54b11b8aadf2a07e9e0996eebbc19e578aacc1212f06e8',
     'src/scene/token-adapter/AnimationController.js':
-      '15d1ab76044ef62676c39ae5432c302b944ddce4ed72f2ac7a7bdc1fef6c98af',
+      '1b3b49f27eec739d1f72b3e13fa41cc23f872de3a1cc62374c2fcbb61cc1251e',
     'src/scene/token-adapter/HumanoidMotionPack.js':
       '098a3c7ccdb08087d6a5268840f9c387c21c223a0fdcfae3e018dce5970c76a9',
     'src/scene/token-adapter/HumanoidRig.js':
@@ -49,11 +49,11 @@ export const COVER_POSES = {
     'src/scene/token-adapter/ManualActionMotion.js':
       'f3cd5ba10c4a080371c48d577840d455602f427db950b56362bbabd3eecc1eb1',
     'src/scene/token-adapter/MeshFactory.js':
-      '1e62794ab8b60e5f42dec5277ac37d28449caafbd35ad56e3322d0b6501ae858',
+      '84c82267f84857ee106319179d4f5d94984c7be85fe532b13ace0bf25fbf6e72',
     'src/scene/token-adapter/WeaponVisuals.js':
-      'e3e136c942bf081a91d92b4e941201706e33c6a68009a6d9acc521c689d5f8b8',
+      'd2170f49f3ecf96c981089ce4bbd28dd398d9a484c2bba6b783a21d75799bae3',
     'src/scene/token-adapter/spatial/RootMotion.js':
-      '01edefb4a1a7bfadae21a636c0e710ec1c380541c2d389af45fe0ee05e7433b9',
+      '9979cf7b4115fb76b016e10077127efcde0b5d0a4c55e5f8f47f173afdd71983',
     'tools/measure-cover-poses.js':
       'afd5b5a44b0cb0005ecc16e7552a75faee9a541dfcb73b2302d787ed15b9fdff',
   },
