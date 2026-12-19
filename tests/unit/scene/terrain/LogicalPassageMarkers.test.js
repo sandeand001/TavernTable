@@ -58,6 +58,58 @@ test('public rope body and base targets stay bound to the correct visible fixtur
   }
 });
 
+test('a fitted hatch is selectable on the exposed opening above and the first tread below', () => {
+  const id = 'b1:stair:D';
+  const well = {
+    id: 'street:well:D',
+    throughTerrain: true,
+    bounds: { min: { x: 6.85, y: -1, z: 6.85 }, max: { x: 13.15, y: 0, z: 13.15 } },
+  };
+  const step = {
+    id: `${id}:step-0`,
+    bounds: { min: { x: 7, y: 0.3, z: 9 }, max: { x: 9, y: 0.5, z: 10 } },
+  };
+  for (const up of [true, false]) {
+    const mapId = up ? 'b1' : 'street';
+    const map = {
+      id: mapId,
+      grid: { tileWorldSize: 1, cols: 5, rows: 5 },
+      terrain: { geometry: { volumes: [up ? step : well] } },
+    };
+    const passage = {
+      id,
+      mapId,
+      kind: 'trap-door',
+      open: true,
+      direction: up ? 'up' : 'down',
+      landingFeet: { x: up ? 4 : 16, y: 0, z: 10 },
+      xFeet: up ? 0 : 15,
+      zFeet: 10,
+      ...(up ? { stairTop: { x: 12, y: 12.9, z: 10 } } : { openingId: well.id }),
+    };
+    const mesh = new three.Group();
+    updateLogicalPassageMarkers(
+      mesh,
+      {
+        campaignMapId: mapId,
+        publicPlayerPresentation: true,
+        campaignWorld: { getMap: () => map, getLogicalPassages: () => [passage] },
+        terrainEngine: { getHeightAt: () => 0 },
+      },
+      three
+    );
+    mesh.updateMatrixWorld(true);
+    const point = up ? [8, 1, 9.5] : [12, 1, 12];
+    const ray = new three.Raycaster(
+      new three.Vector3(...point).multiplyScalar(0.2),
+      new three.Vector3(0, -1, 0)
+    );
+    const hits = mesh.getObjectByName('LogicalPassageHitTargets');
+    expect(ray.intersectObjects(hits.children, false)[0]?.object.userData.passageId).toBe(id);
+    expect(mesh.getObjectByName(`LogicalHatch:${id}`)).toBeUndefined();
+  }
+});
+
 test('compact spiral traversal is clickable on its actual lower treads, not only the top landing', () => {
   const plan = hearthfoldCityDefenceInteriorPlan('cityGuardhouse');
   const flight = {

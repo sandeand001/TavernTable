@@ -526,6 +526,14 @@ function addStair(link, byRoom) {
     link.sharedLanding
   );
   const id = `${lower.map.id}:stair:${link.id}`;
+  const exit = link.exitPoint ? { ...link, point: link.exitPoint } : link;
+  if (link.landingAbove) {
+    // Make the last turn from the back third of the tread, before the
+    // traveller's shoulders would intersect the overhanging upper wedge.
+    const step = template.path.at(-2);
+    const back = template.path.at(-3);
+    for (const axis of ['x', 'z']) step[axis] += (back[axis] - step[axis]) / 3;
+  }
   const route = template.path.slice(1).map((point) =>
     mapFeetToCampaign(
       lower.map,
@@ -537,7 +545,7 @@ function addStair(link, byRoom) {
   );
   const landing = (state, room, sign, y) => {
     for (const offset of link.landingFeet ? [link.landingFeet] : [6.4, 5.2, 4.64, 4.15, 3.95]) {
-      const p = stairOnMap(state, link, lower.elevation, {
+      const p = stairOnMap(state, sign > 0 ? exit : link, lower.elevation, {
         x: offset * sign,
         y,
         z: sign < 0 && link.gateTurn ? 0.95 : 0,
@@ -564,10 +572,10 @@ function addStair(link, byRoom) {
   const ends = [landing(lower, lowerRoom, -1, 0), landing(upper, upperRoom, 1, rise)];
   const volumeIds = template.steps
     .filter((step) => step.shape.kind === 'prism')
-    .map((step) => {
+    .map((step, index, steps) => {
       const drop = Math.max(0, step.bounds.max.y - treadTopFeet);
       return volume(
-        lower,
+        link.landingAbove && index === steps.length - 1 ? upper : lower,
         `${id}:${step.id}`,
         step.shape.points.map(({ x, z }) => stairPoint(link, x, z)),
         lower.elevation + 0.3 * (step.bounds.min.y - drop),
@@ -575,22 +583,24 @@ function addStair(link, byRoom) {
         link.roof ? { ...TREAD, materialRole: 'paving' } : TREAD
       );
     });
-  volumeIds.push(
-    volume(
-      lower,
-      `${id}:landing`,
-      rect(2.42, -0.91, link.roof ? 4.9 : 4.0, 0.91).map(([x, z]) => stairPoint(link, x, z)),
-      stairTop - 0.12,
-      stairTop,
-      TREAD
-    )
+  // A flight continuing into a mapped hatch has to start on its own
+  // board's landing. Give that floor the level wedge, not a duplicate.
+  if (link.landingAbove) volumeIds.pop();
+  const landingId = volume(
+    link.landingAbove ? upper : lower,
+    `${id}:landing`,
+    rect(2.42, -0.91, link.roof ? 4.9 : 4.0, 0.91).map(([x, z]) => stairPoint(link, x, z)),
+    stairTop - 0.12,
+    stairTop,
+    TREAD
   );
+  if (!link.landingAbove) volumeIds.push(landingId);
   const column = Array.from({ length: 12 }, (_, i) =>
     stairPoint(link, 0.25 * Math.cos((i * Math.PI) / 6), 0.25 * Math.sin((i * Math.PI) / 6))
   );
   volume(lower, `${id}:column`, column, lower.elevation, stairTop, TIMBER);
   if (link.id === 'cellar-stair' || link.guarded) {
-    const well = upperRoom.holes.find((points) => contains(points, link.point));
+    const well = upperRoom.holes.find((points) => contains(points, exit.point));
     if (!well && !link.roof) throw new Error(`The ${link.id} stair is missing its upper well`);
     for (const guard of template.lowerGuards)
       volumeIds.push(addStairGuard(lower, link, `${id}:lower-guard:${guard.id}`, guard));
@@ -871,7 +881,7 @@ export function attachCastleTurrets(scene, owner, roofState, sites, castle) {
           kind: 'door',
           doorProfile: ALDER_TURRET_DOOR,
           open: false,
-          locked: false,
+          locked: site.guarded === true && door.kind === 'ward',
           feature: { mapId: outside.id, volumeIds: [cut] },
           ends: [
             { mapId: outside.id, positionFeet: campaignToMapFeet(outside, end(door.approach)) },
@@ -889,7 +899,7 @@ export function attachCastleTurrets(scene, owner, roofState, sites, castle) {
       -walks.reduce((sum, { dz }) => sum + dz, 0),
       walks.reduce((sum, { dx }) => sum + dx, 0)
     );
-    const gateYaw = Math.cos(yaw) * (Math.PI / 2);
+    const gateYaw = site.gateYaw ?? Math.cos(yaw) * (Math.PI / 2);
     const roofYaw = site.roofYaw ?? (rooms.length > 2 ? gateYaw : yaw) + Math.PI / 2;
     for (let index = 1; index < rooms.length; index++)
       scene.connections.push(
@@ -1452,9 +1462,9 @@ export async function stageCastleRooms(scene, gameManager, ownerId, castle = 'al
     if (!(await cache.getModel(key)))
       throw new Error(`The Great Hall door original is missing: ${key}`);
   const ward = scene.maps.find(({ id }) => id === `${ownerId}:${castle}-exterior`);
-  for (const map of scene.maps.filter(
-    (map) =>
-      map.locationId === owner.locationId || (map.castleRoom && map.locationId === ward?.locationId)
+  const members = castleReviewMaps(scene, owner, ward);
+  for (const map of members.filter(
+    (map) => map.locationId === owner.locationId || map.castleRoom
   )) {
     const { terrain } = map;
     const scenery = await prepareBiomePlacements(
@@ -1472,13 +1482,16 @@ export async function stageCastleRooms(scene, gameManager, ownerId, castle = 'al
     Object.assign(terrain, {
       placeables: scenery.placements,
       sightBounds: scenery.sightBounds,
-      coverBounds: scenery.coverBounds,
-      sceneryVisibility: {
+    });
+    if (scenery.coverBounds.length) terrain.coverBounds = scenery.coverBounds;
+    else delete terrain.coverBounds;
+    if (scenery.visibilityModels.length)
+      terrain.sceneryVisibility = {
         version: 2,
         models: scenery.visibilityModels,
         sightOwners: scenery.visibilityOwners,
-      },
-    });
+      };
+    else delete terrain.sceneryVisibility;
   }
   return owner;
 }
@@ -1513,35 +1526,43 @@ export async function prepareAlderNativeCastleReview(input, context, gameManager
   return qualifyCastleRoutes(scene, context, owner);
 }
 
+function castleReviewMaps(scene, owner, ward) {
+  const locations = new Set([owner.locationId, ward?.locationId]);
+  for (const passage of scene.logicalPassages ?? []) {
+    if (!passage.castleStair || passage.ends[1].mapId !== ward?.id) continue;
+    const lower = scene.maps.find((map) => map.id === passage.ends[0].mapId);
+    locations.add(lower.locationId);
+  }
+  return scene.maps.filter((map) => locations.has(map.locationId));
+}
+
 export function qualifyCastleRoutes(scene, context, owner) {
   // One disposable all-open checkpoint exercises adjacent swings together and
   // reuses the same solid geometry for all flights. Never unlock the saved scene.
   const ward = scene.maps.find(({ id }) => id === scene.view.mapId);
-  const maps = new Set(
-    scene.maps
-      .filter(({ locationId }) => locationId === owner.locationId || locationId === ward.locationId)
-      .map(({ id }) => id)
-  );
+  const maps = new Set(castleReviewMaps(scene, owner, ward).map(({ id }) => id));
   const belongs = (entry) => entry.ends.some(({ mapId }) => maps.has(mapId));
   const open = (entry) =>
-    entry.kind === 'door' && belongs(entry) ? { ...entry, open: true, locked: false } : entry;
+    (entry.kind === 'door' || entry.castleStair) && belongs(entry)
+      ? { ...entry, open: true, locked: false }
+      : entry;
   const connections = scene.connections.map(open);
   const logicalPassages = (scene.logicalPassages ?? []).map(open);
   const world = CampaignWorld.fromScene({ ...scene, connections, logicalPassages }, context);
   qualifyPhysicalConnections(world, connections.filter(belongs));
   for (const passage of logicalPassages.filter(belongs)) {
-    const door = passage.kind === 'door';
+    const window = passage.kind === 'window';
     for (const [index, end] of passage.ends.entries()) {
       const map = world.getMapSnapshot(end.mapId);
       try {
-        const start = door
-          ? logicalPassageEndpoint(map, end).world
-          : mapFeetToLocalWorld(map, alderCasementFlightPoint(passage, index));
+        const start = window
+          ? mapFeetToLocalWorld(map, alderCasementFlightPoint(passage, index))
+          : logicalPassageEndpoint(map, end).world;
         world.planLogicalPassage(
           passage.id,
           map.id,
           start,
-          door ? {} : { travelMode: 'fly', creatureSize: passage.window.maxCreatureSize }
+          window ? { travelMode: 'fly', creatureSize: passage.window.maxCreatureSize } : {}
         );
       } catch (error) {
         if (!(error instanceof ConnectionUnavailableError)) throw error;

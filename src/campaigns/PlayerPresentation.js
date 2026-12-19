@@ -11,11 +11,13 @@ import {
 import { alderMappedDoorPanel, physicalDoorCells } from './CampaignDoors.js';
 import { hearthfoldHallDoorView } from './HearthfoldHallDoor.js';
 import {
+  castleHatchPanel,
   hearthfoldCastleHatch,
   isHearthfoldCastleHatch,
   rotateHatchHinge,
 } from './HearthfoldCellarHatch.js';
 import { hearthfoldPortcullisGroups, publicHearthfoldPortcullis } from './HearthfoldGatehouse.js';
+import { scopeMinsterAssets } from './HearthfoldMinsterSight.js';
 import { campaignFeetBounds, campaignToMapFeet, mapFeetToCampaign } from './CampaignCoordinates.js';
 import { interiorStairTravelCost, MAX_STAIR_RELIEF_COORDINATES } from './InteriorStairGeometry.js';
 import {
@@ -93,7 +95,7 @@ function publicCavernVolumes(world, map, volumes, exterior) {
 export function playerRenderAssets(
   world,
   observerMapId,
-  { visibleMapIds = new Set([observerMapId]) } = {}
+  { visibleMapIds = new Set([observerMapId]), area = null } = {}
 ) {
   const locationId = world.getLocationId(observerMapId);
   const maps = world
@@ -411,6 +413,22 @@ export function playerRenderAssets(
     });
   }
   for (const hatch of world.getInteriorHatches?.() || []) {
+    if (hatch.mapped && ids.has(hatch.mapId)) {
+      const map = world.getMapSnapshot(hatch.mapId);
+      doorPanels.push({
+        id: hatch.id,
+        mapIds: [map.id],
+        cells: [
+          fields(world.toCampaignSolid(map.id, castleHatchPanel(hatch)), ['min', 'max', 'planes']),
+        ],
+        hatch: {
+          bounds: campaignFeetBounds(map, hatch.bounds),
+          open: hatch.open,
+          ...(hatch.roof ? { roof: true } : {}),
+          hingeSide: rotateHatchHinge(hatch.hingeSide, map.quarterTurns),
+        },
+      });
+    }
     if (hatch.nativeCastle || hatch.open || !ids.has(hatch.mapId)) continue;
     doorPanels.push({
       id: hatch.id,
@@ -429,110 +447,108 @@ export function playerRenderAssets(
           xFeet: entry.ends[0].xFeet,
           zFeet: entry.ends[0].zFeet,
         }));
+    const visibleEnds = passage.ends.filter((end) => ids.has(end.mapId));
+    if (!visibleEnds.length) return [];
     let floorDistanceFeet;
     let elevations;
     if (passage.version === 3) {
       elevations = passage.ends.map((end) =>
-        logicalPassageElevationFeet(world.getMap(end.mapId), end)
+        logicalPassageElevationFeet(world.getMapSnapshot(end.mapId), end)
       );
       floorDistanceFeet = logicalVerticalDistanceFeet(elevations[0], elevations[1]);
     }
-    return passage.ends
-      .filter((end) => ids.has(end.mapId))
-      .map(({ mapId, side, offsetFeet, wallFeet, heightFeet, xFeet, zFeet }) => {
-        if (passage.version === 3) {
-          const index = passage.ends.findIndex((entry) => entry.mapId === mapId);
-          const direction = logicalVerticalDirection(elevations[index], elevations[1 - index]);
-          const opening =
-            direction === 'down' ? world.getPlannedShaftOpening?.(passage.id, mapId) : null;
-          const ropeVolumeId =
-            passage.kind === 'rope' ? world.getPlannedRopeVolumeId?.(passage.id, mapId) : null;
-          const ropeVolume =
-            ropeVolumeId &&
-            maps
-              .find(({ id }) => id === mapId)
-              ?.terrain.geometry?.volumes.find(
-                (volume) => volume.id === ropeVolumeId && volume.operation === 'add'
-              );
-          const flight = world.getPlannedStairLayout?.(passage.id);
-          const top = flight?.lowerMapId === mapId ? flight.lowerPath.at(-2) : null;
-          const lowerEntry =
-            flight?.lowerMapId === mapId
-              ? logicalStairLowerEntry(world.getMap(mapId), flight, 0)
-              : null;
-          const floor = top
-            ? logicalPassageElevationFeet(world.getMap(mapId), passage.ends[index]) -
-              world.getMap(mapId).originFeet.y
-            : null;
-          let stairRelief;
-          if (flight?.upperMapId === mapId && opening) {
-            const map = world.getMap(mapId);
-            const built = createInteriorStairReliefGeometry({
-              world,
-              map,
-              flight,
-              opening,
-              upperHeight:
-                heightFeet !== undefined
-                  ? (heightFeet * map.grid.tileWorldSize) / (5 * map.terrain.worldElevationUnit)
-                  : map.terrain.heights[zFeet / 5][xFeet / 5],
-              three,
-            });
-            if (built) {
-              try {
-                const positions = built.getAttribute('position').array;
-                if (positions.length > MAX_STAIR_RELIEF_COORDINATES)
-                  throw new Error('The stairwell view is too complex to publish safely');
-                if (positions.length)
-                  stairRelief = {
-                    positions: Array.from(positions),
-                    colors: Array.from(built.getAttribute('color').array),
-                    materials: Array.from(built.getAttribute('constructionMaterial').array),
-                  };
-              } finally {
-                built.dispose();
-              }
+    return visibleEnds.map(({ mapId, side, offsetFeet, wallFeet, heightFeet, xFeet, zFeet }) => {
+      if (passage.version === 3) {
+        const map = world.getMapSnapshot(mapId);
+        const index = passage.ends.findIndex((entry) => entry.mapId === mapId);
+        const direction = logicalVerticalDirection(elevations[index], elevations[1 - index]);
+        const opening =
+          direction === 'down' ? world.getPlannedShaftOpening?.(passage.id, mapId) : null;
+        const ropeVolumeId =
+          passage.kind === 'rope' ? world.getPlannedRopeVolumeId?.(passage.id, mapId) : null;
+        const ropeVolume =
+          ropeVolumeId &&
+          maps
+            .find(({ id }) => id === mapId)
+            ?.terrain.geometry?.volumes.find(
+              (volume) => volume.id === ropeVolumeId && volume.operation === 'add'
+            );
+        const flight = world.getPlannedStairLayout?.(passage.id);
+        const top = flight?.lowerMapId === mapId ? flight.lowerPath.at(-2) : null;
+        const lowerEntry =
+          flight?.lowerMapId === mapId ? logicalStairLowerEntry(map, flight, 0) : null;
+        const floor = elevations[index] - map.originFeet.y;
+        let stairRelief;
+        if (flight?.upperMapId === mapId && opening && (!flight.castleFlight || passage.open)) {
+          const built = createInteriorStairReliefGeometry({
+            world,
+            map,
+            flight,
+            opening,
+            upperHeight:
+              heightFeet !== undefined
+                ? (heightFeet * map.grid.tileWorldSize) / (5 * map.terrain.worldElevationUnit)
+                : map.terrain.heights[zFeet / 5][xFeet / 5],
+            three,
+          });
+          if (built) {
+            try {
+              const positions = built.getAttribute('position').array;
+              if (positions.length > MAX_STAIR_RELIEF_COORDINATES)
+                throw new Error('The stairwell view is too complex to publish safely');
+              if (positions.length)
+                stairRelief = {
+                  positions: Array.from(positions),
+                  colors: Array.from(built.getAttribute('color').array),
+                  materials: Array.from(built.getAttribute('constructionMaterial').array),
+                };
+            } finally {
+              built.dispose();
             }
           }
-          return {
-            id: passage.id,
-            mapId,
-            kind: passage.kind,
-            xFeet: lowerEntry ? lowerEntry.gridX * 5 : xFeet,
-            zFeet: lowerEntry ? lowerEntry.gridY * 5 : zFeet,
-            ...(heightFeet !== undefined ? { heightFeet } : {}),
-            floorDistanceFeet,
-            ...(direction ? { direction } : {}),
-            ...(opening ? { openingId: opening.id } : {}),
-            ...(ropeVolume ? { ropeVolumeId: ropeVolume.id } : {}),
-            ...(flight ? { travelCostFeet: interiorStairTravelCost(flight) } : {}),
-            ...(lowerEntry
-              ? { stairEntry: { x: flight.lowerPath[0].x, z: flight.lowerPath[0].z } }
-              : {}),
-            ...(top ? { stairTop: { x: top.x, y: top.y + floor, z: top.z } } : {}),
-            ...(stairRelief ? { stairRelief } : {}),
-            ...(passage.kind === 'trap-door' ? { open: passage.open } : {}),
-          };
         }
-        const window =
-          passage.version === 6 && passage.kind === 'window'
-            ? mappedWindowView(world, passage, mapId)
-            : null;
-        const door = logicalBuildingDoorView(world, passage, mapId);
         return {
           id: passage.id,
           mapId,
-          side,
-          ...(offsetFeet === undefined ? {} : { offsetFeet }),
-          ...(wallFeet === undefined ? {} : { wallFeet }),
-          ...(heightFeet === undefined ? {} : { heightFeet }),
-          ...(passage.kind === 'door' || door
-            ? { kind: 'door', open: passage.kind === 'outside' || passage.open === true }
+          kind: passage.kind,
+          xFeet: lowerEntry ? lowerEntry.gridX * 5 : xFeet,
+          zFeet: lowerEntry ? lowerEntry.gridY * 5 : zFeet,
+          floorDistanceFeet,
+          ...(flight?.castleFlight ? { landingFeet: { ...passage.ends[index].landingFeet } } : {}),
+          ...(direction ? { direction } : {}),
+          ...(heightFeet !== undefined ? { heightFeet } : {}),
+          ...(ropeVolume ? { ropeVolumeId: ropeVolume.id } : {}),
+          ...(opening && (opening.throughTerrain || heightFeet !== undefined)
+            ? { openingId: opening.id }
             : {}),
-          ...(door ? { door } : {}),
-          ...(window ? { kind: 'window', window } : {}),
+          ...(flight ? { travelCostFeet: interiorStairTravelCost(flight) } : {}),
+          ...(lowerEntry && !flight.castleFlight
+            ? { stairEntry: { x: flight.lowerPath[0].x, z: flight.lowerPath[0].z } }
+            : {}),
+          ...(top ? { stairTop: { x: top.x, y: top.y + floor, z: top.z } } : {}),
+          ...(stairRelief ? { stairRelief } : {}),
+          ...(passage.kind === 'trap-door' ? { open: passage.open } : {}),
         };
-      });
+      }
+      const window =
+        passage.version === 6 && passage.kind === 'window'
+          ? mappedWindowView(world, passage, mapId)
+          : null;
+      const door = logicalBuildingDoorView(world, passage, mapId);
+      return {
+        id: passage.id,
+        mapId,
+        side,
+        ...(offsetFeet === undefined ? {} : { offsetFeet }),
+        ...(wallFeet === undefined ? {} : { wallFeet }),
+        ...(heightFeet === undefined ? {} : { heightFeet }),
+        ...(passage.kind === 'door' || door
+          ? { kind: 'door', open: passage.kind === 'outside' || passage.open === true }
+          : {}),
+        ...(door ? { door } : {}),
+        ...(window ? { kind: 'window', window } : {}),
+      };
+    });
   });
   for (const connection of world.getConnections(observerMapId)) {
     const approach = compactStairApproach(world, connection, observerMapId);
@@ -597,7 +613,7 @@ export function playerRenderAssets(
       ])
     )
   );
-  return {
+  const assets = {
     location: world.listLocations().find((entry) => entry.id === locationId),
     maps,
     connections,
@@ -605,4 +621,5 @@ export function playerRenderAssets(
     ...(outdoorWalkAccesses.length ? { outdoorWalkAccesses } : {}),
     ...(logicalPassages.length ? { logicalPassages } : {}),
   };
+  return area ? scopeMinsterAssets(world, assets, area) : assets;
 }

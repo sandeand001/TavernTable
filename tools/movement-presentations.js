@@ -116,11 +116,13 @@ async function visibleMovementPresentations({
   const [
     { default: CampaignWorld },
     { physicalSightObstacles },
+    { minsterPlayerSight },
     { samePlacement, coalesceMovementPresentations, combatTargetMatchesScene },
     { scopeVisualMissiles },
   ] = await Promise.all([
     import(pathToFileURL(path.join(root, 'src', 'campaigns', 'CampaignWorld.js')).href),
     import(pathToFileURL(path.join(root, 'src', 'campaigns', 'CreatureVisibility.js')).href),
+    import(pathToFileURL(path.join(root, 'src', 'campaigns', 'HearthfoldMinsterSight.js')).href),
     import(
       pathToFileURL(path.join(root, 'src', 'scene', 'token-adapter', 'SavedPlacements.js')).href
     ),
@@ -140,6 +142,18 @@ async function visibleMovementPresentations({
   };
   const maps = new Set(view.maps.map(({ id }) => id));
   const actors = new Map(view.publicScene.actors.map((actor) => [actor.id, actor]));
+  const area = minsterPlayerSight(world, observer);
+  const seesPoint = (actor, point) =>
+    maps.has(point.mapId) &&
+    point.gridX < world.getMapSnapshot(point.mapId).grid.cols &&
+    point.gridY < world.getMapSnapshot(point.mapId).grid.rows &&
+    (!area || actor.id === observer.id || area.seesWorld(point.pose.world)) &&
+    (actor.owned ||
+      world.hasLineOfSight(
+        origin,
+        world.toCampaignPosition(point.mapId, point.pose.world),
+        geometry
+      ));
   const visible = new Map();
   for (const entry of updates) {
     if (
@@ -165,18 +179,7 @@ async function visibleMovementPresentations({
     if (
       !actor ||
       !samePlacement(update.motion.route.at(-1), actor) ||
-      ![update.motion.from, ...update.motion.route].every(
-        (point) =>
-          maps.has(point.mapId) &&
-          point.gridX < world.getMapSnapshot(point.mapId).grid.cols &&
-          point.gridY < world.getMapSnapshot(point.mapId).grid.rows &&
-          (actor.owned ||
-            world.hasLineOfSight(
-              origin,
-              world.toCampaignPosition(point.mapId, point.pose.world),
-              geometry
-            ))
-      )
+      ![update.motion.from, ...update.motion.route].every((point) => seesPoint(actor, point))
     )
       continue;
     const presented = copy(update);
@@ -200,17 +203,8 @@ async function visibleMovementPresentations({
       (entry.resolution && !actors.has(entry.resolution.targetId)) ||
       !combatTargetMatchesScene(scene, entry) ||
       !samePlacement(entry.placement, actor) ||
-      ![...(entry.from ? [entry.from] : []), entry.placement].every(
-        (point) =>
-          maps.has(point.mapId) &&
-          point.gridX < world.getMapSnapshot(point.mapId).grid.cols &&
-          point.gridY < world.getMapSnapshot(point.mapId).grid.rows &&
-          (actor.owned ||
-            world.hasLineOfSight(
-              origin,
-              world.toCampaignPosition(point.mapId, point.pose.world),
-              geometry
-            ))
+      ![...(entry.from ? [entry.from] : []), entry.placement].every((point) =>
+        seesPoint(actor, point)
       )
     )
       continue;

@@ -83,8 +83,15 @@ class PublishedMaps {
     return this.worlds.get(JSON.stringify([scene?.ruleset, this.assetSourceKey(scene)])) || null;
   }
 
-  async presentation(world, mapId, assetKey, visibleMapIds = new Set([mapId]), sourceKey = '') {
-    const key = JSON.stringify([sourceKey, mapId, [...visibleMapIds].sort()]);
+  async presentation(
+    world,
+    mapId,
+    assetKey,
+    visibleMapIds = new Set([mapId]),
+    sourceKey = '',
+    area = null
+  ) {
+    const key = JSON.stringify([sourceKey, mapId, [...visibleMapIds].sort(), area?.key]);
     let graphic = this.graphics.get(key);
     if (graphic)
       return {
@@ -98,7 +105,7 @@ class PublishedMaps {
         pathToFileURL(path.join(this.root, 'src', 'campaigns', 'PlayerPublicProtocol.js')).href
       ),
     ]);
-    const assets = sealPlayerAssets(playerRenderAssets(world, mapId, { visibleMapIds }));
+    const assets = sealPlayerAssets(playerRenderAssets(world, mapId, { visibleMapIds, area }));
     const text = JSON.stringify(assets);
     const publicKey = createHash('sha256').update(text).digest('hex');
     const bytes = Buffer.byteLength(text);
@@ -620,8 +627,14 @@ class PublishedMaps {
           status: 403,
           code: 'placement-unavailable',
         });
+      const { minsterArrivalSight } = await import(
+        pathToFileURL(path.join(this.root, 'src', 'campaigns', 'HearthfoldMinsterSight.js')).href
+      );
+      const area = minsterArrivalSight(world, placementGrant);
       return {
-        maps: world.listLocationMaps(selected.id),
+        maps: area
+          ? [{ id: selected.id, name: selected.name }]
+          : world.listLocationMaps(selected.id),
         observers: visibility.observers.map((token) => ({
           id: token.id,
           name: token.name,
@@ -645,7 +658,8 @@ class PublishedMaps {
             selected.id,
             assetKey,
             new Set([selected.id]),
-            sourceKey
+            sourceKey,
+            area
           ),
         },
       };
@@ -686,12 +700,14 @@ class PublishedMaps {
       throw Object.assign(new Error('This area is not in the active character location'), {
         status: 403,
       });
+    const scopedTerrain = visibility.area && presentationVersion !== 1;
     const presentation = await this.presentation(
       world,
       visibility.observer.mapId,
-      assetKey,
+      scopedTerrain ? null : assetKey,
       visibility.visibleMapIds,
-      sourceKey
+      sourceKey,
+      visibility.area
     );
     const key = createHash('sha256')
       .update(
@@ -713,9 +729,18 @@ class PublishedMaps {
           pathToFileURL(path.join(this.root, 'src', 'scene', 'terrain', 'PlayerTerrainView.js'))
             .href
         );
+        // Older clients receive a mesh instead of rendering the public board.
+        // Build it from exactly the same restricted solids and door panels.
+        let terrainWorld = world;
+        if (scopedTerrain) {
+          const { default: PublicPlayerLocation } = await import(
+            pathToFileURL(path.join(this.root, 'src', 'campaigns', 'PublicPlayerLocation.js')).href
+          );
+          terrainWorld = new PublicPlayerLocation(presentation.assets);
+        }
         const geometry = buildPlayerTerrainView({
-          world,
-          map: selected,
+          world: terrainWorld,
+          map: scopedTerrain ? terrainWorld.getMap(selected.id) : selected,
           observer: visibility.observer,
           visibleMapIds: visibility.visibleMapIds,
           obstacles: visibility.sightGeometry.obstacles,
@@ -733,6 +758,7 @@ class PublishedMaps {
         this.cache.set(key, terrain);
       }
     }
+    if (scopedTerrain && presentation.assetKey === assetKey) presentation.assets = null;
     const sizeEffects = (scene.combat?.effects || []).filter(
       (effect) =>
         effect.sizeChange &&
@@ -805,13 +831,15 @@ class PublishedMaps {
         world,
         { mapId: visibility.observer.mapId, world: visibility.observer.pose.world },
         visibility.sightGeometry
-      ).map((connection) => ({
-        id: connection.id,
-        name: connection.name,
-        open: connection.open === true,
-        locked: connection.locked === true,
-        ...(connection.control ? { control: connection.control } : {}),
-      })),
+      )
+        .filter((connection) => !visibility.area || visibility.area.seesLink(connection))
+        .map((connection) => ({
+          id: connection.id,
+          name: connection.name,
+          open: connection.open === true,
+          locked: connection.locked === true,
+          ...(connection.control ? { control: connection.control } : {}),
+        })),
       location: world
         .listLocations()
         .find((location) => location.id === world.getLocationId(visibility.observer.mapId)),

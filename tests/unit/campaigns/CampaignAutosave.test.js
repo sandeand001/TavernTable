@@ -85,6 +85,18 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+test.each(['freeMovementAllowance', 'status'])(
+  'a %s lookup before shared movement does not register a local combat edit',
+  async (lookup) => {
+    const { combat, actor, autosave, begin } = await fixture({ shared: true });
+    const before = combat.snapshot();
+    combat[lookup](actor);
+    begin();
+    expect(autosave.dirty).toBe(false);
+    expect(combat.snapshot()).toEqual(before);
+  }
+);
+
 test('a saved external player step reconciles at an idle checkpoint and cannot be overwritten by the next DM autosave', async () => {
   const { autosave, gm, store, campaign, library, actor } = await fixture();
   const before = await store.readCharacters(campaign.id);

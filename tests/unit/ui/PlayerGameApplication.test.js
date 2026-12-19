@@ -209,6 +209,9 @@ test('a compact committed command starts own motion without waiting for full pro
     await accepted.presentation;
     expect(presented).toBe(true);
     expect(play).toHaveBeenCalledTimes(1);
+    // A traversal offer waits for the sprite, not just the live acknowledgement.
+    expect(Object.keys(accepted)).not.toContain('presentation');
+    await expect(accepted.presentation).resolves.toEqual({ completed: true });
     expect(app.state.sceneRevision).toBe(state.sceneRevision + 1);
     expect(app.state.publicScene.actors[0]).toMatchObject({
       id: actor.id,

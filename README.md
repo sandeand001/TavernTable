@@ -204,8 +204,9 @@ Restart the local host after changing server code or bundled resource manifests.
   creation options are no longer inline.
   Cards initially show only names. Select a name to reveal sheet, focus,
   assignment and placement controls; collapsed cards remain draggable.
-  **Remove from map** on a placed card saves only the placement removal, keeping
-  the character and its sheet. The old Placement Mode section is retired.
+  **Remove from map** keeps the character and its sheet. If the token is the
+  only record of the creature type, the DM roster saves it before removal.
+  If that save fails, the token stays on the map.
   Create a character with a name, searchable token appearance and PC/NPC type.
   The available appearances include Mannequin, Knight, Mutant, Female Archer,
   Armored Knight, Zombie, female and male Elves and Orcs, Imp, and Puglin,
@@ -410,9 +411,9 @@ old marker viewer, fake NPC records or client-local gameplay.
   Each free move uses the existing free-play allowance, not a spent combat budget.
 - Players reach DM arrival grants from their assigned roster. Actorless
   previews show only authorized terrain and create no observer, sprite or
-  budget. Unknown unplaced records require a canonical **Next sprite** choice.
-  These choices are UI-local, not a new saved preference. Placement/retrieval
-  obey host capabilities and combat restrictions.
+  budget. Placement uses the character's saved creature type. If it is missing,
+  the DM must choose one on the character card. Placement and retrieval obey
+  host capabilities and combat restrictions.
 - Clean saved idle DM views can reconcile accepted canonical updates at a safe
   checkpoint. Dirty/pending work pauses with an explicit conflict. It is not
   silently rebased or saved over accepted player actions. Explicit discard
@@ -2145,19 +2146,22 @@ Opening an unlinked creature's sheet creates a saved character. Edit its name,
 single class/level, abilities, HP, proficiencies and notes; committed field
 changes save automatically. In the sheet's gear menu, **Saved character** loads an
 existing record onto the current creature. **New** starts another record without
-deleting the old one. A map token's appearance is independent of its saved
-character; their linked name is shared.
+deleting the old one. Linking a sheet shares its name without changing the
+current token's appearance.
 
-The **Tokens** menu has a **Saved Characters** roster directly below the creature
-palette. The DM can search all campaign characters, create or import an unplaced
-record, and open its sheet without making a new sprite. Players still see only
-their assigned records; opening a sheet never changes their active observer.
+In **Characters**, the DM can search all campaign characters, create or import
+an unplaced record, and open its sheet without making a new token. Players see
+only their assigned records; opening a sheet never changes their active observer.
 
-- **Place**, then click a supported floor, or drag **Place** onto the board.
+- Expand the card and choose **Place**, then click a supported floor, or drag
+  the card onto the board.
   Occupied or blocked cells are rejected, not replaced. Retrieval reuses the saved
-  character ID, HP, equipment, spells and sheet layouts. Removing its sprite keeps
-  the character in the roster.
-- Already-placed characters offer **Open sheet** and **Focus sprite**, reusing the
+  character ID, HP, equipment, spells and sheet layouts.
+- If an unplaced character has no saved model, choose **Creature type** on
+  its DM card to enable **Place** and dragging. This saves the model on the
+  existing sheet without placing a token or changing the portrait. An
+  unavailable protected model still requires access to that model.
+- Already-placed characters offer **Open sheet** and **Focus**, reusing the
   existing actor rather than copying or teleporting it.
 - Unplaced sheets edit saved character data, not world movement, targeting,
   standing, rolls, rests or combat actions. Place the character to use those controls.

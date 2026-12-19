@@ -969,6 +969,42 @@ test('character groups collapse, creation uses a dialog, and map removal keeps t
   expect(scrolling.bladeScrolls).toBe(true);
 });
 
+test('the DM can place a character again when only the removed token had a creature type', async ({
+  page,
+}) => {
+  await openCampaign(page, 'Returning scout');
+  const id = await page.evaluate(async () => {
+    const gm = window.gameManager;
+    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+    const library = gm.characterServices.library;
+    const id = await library.create('Scout', { tokenAppearance: '' });
+    await library.flush();
+    await placeSavedCharacter(gm, id, 12, 12, { appearance: 'knight' });
+    return id;
+  });
+  const card = page.locator(`[data-roster-character="${id}"]`);
+  const remove = card.getByRole('button', { name: 'Remove from map', exact: true });
+  const place = card.getByRole('button', { name: 'Place', exact: true });
+  await card.locator(':scope > summary').click();
+  await remove.click();
+  await expect(place).toBeEnabled();
+  await expect(card).toHaveAttribute('draggable', 'true');
+  await place.click();
+  await expect(place).toHaveAttribute('aria-pressed', 'true');
+  const point = await floorPoint(page, 13, 12);
+  await page.mouse.click(point.x, point.y);
+  await expect(remove).toBeEnabled();
+  const saved = await page.evaluate((id) => {
+    const library = window.gameManager.characterServices.library;
+    const { creatures } = JSON.parse(library.savedScene);
+    return { model: library.get(id).tokenAppearance, creatures };
+  }, id);
+  expect(saved.model).toBe('knight');
+  expect(saved.creatures).toEqual([
+    expect.objectContaining({ characterId: id, type: 'knight', gridX: 13, gridY: 12 }),
+  ]);
+});
+
 test('assigned player cards place through the host without showing unassigned characters or creation controls', async ({
   page,
   browser,

@@ -2,7 +2,7 @@ import { TerrainVolumeMeshBuilder } from '../terrain/TerrainVolumeMeshBuilder.js
 import { getMapTerrainAppearance } from '../terrain/TerrainMaterialFactory.js';
 import { createInteriorCutaway, mapTerrainTransform } from '../terrain/InteriorCutaway.js';
 import { lineOpenStairwell } from '../terrain/InteriorStairPreview.js';
-import { isSpireRoom } from '../../config/assets/HearthfoldCastleMaps.js';
+import { isMinsterRoom, isSpireRoom } from '../../config/assets/HearthfoldCastleMaps.js';
 import {
   clipCell,
   clipCellToBounds,
@@ -52,6 +52,18 @@ import {
 
 const CONTEXT_RADIUS_FEET = 10;
 const EPSILON = 1e-6;
+
+function castleStairWell(upper, cuts, stair, hatch) {
+  if (hatch) return cuts.find(({ id }) => id === hatch.feature.volumeIds[0]);
+  if (!isMinsterRoom(upper.id)) return cuts.find(({ id }) => id.endsWith(':well:0'));
+  // Two distinct flights can link the same pair of underground boards.
+  // The final tread is inside its well; the approach stands outside it.
+  const { x, z } = campaignToMapFeet(upper, stair.pathFeet.at(-1));
+  return cuts.find(
+    ({ id, bounds: { min, max } }) =>
+      id.includes(':well:') && x >= min.x && x <= max.x && z >= min.z && z <= max.z
+  );
+}
 
 function castleWellStairQuery(upper, lower, reference, stair, well, fullFlight) {
   const toLower = (point) => campaignToMapFeet(lower, mapFeetToCampaign(upper, point));
@@ -431,6 +443,17 @@ export default class MapProjectionTerrain {
             const panel = alderMappedDoorPanel(this.world.getMapSnapshot(mapId), passage);
             return panel ? [{ ...panel, local: true }] : [];
           });
+    if (typeof this.world.getDoorRenderGroups !== 'function')
+      for (const hatch of this.world.getInteriorHatches?.(options) ?? []) {
+        if (hatch.mapped && hatch.mapId === mapId)
+          mapped.push({
+            id: hatch.id,
+            map: this.world.getMapSnapshot(mapId),
+            hatch,
+            local: true,
+            cells: [],
+          });
+      }
     const visible = [...groups, ...nativeGates, ...mapped].filter(
       ({ local, hallDoor, hatch, turretDoor }) =>
         local || (!localOnly && ((!hallDoor && !hatch && !turretDoor) || observer))
@@ -750,30 +773,28 @@ export default class MapProjectionTerrain {
       }
       if (ids.size && map.originFeet.y < cutaway.map.originFeet.y - EPSILON) {
         if (active.castleRoom) {
-          const incoming = connections.find(
+          const incoming = connections.filter(
             ({ kind, ends }) =>
               kind === 'stairs' && ends[0].mapId === map.id && ends[1].mapId === active.id
           );
-          if (!incoming) continue;
-          const hatch = hatches.find(({ id }) => id === `${incoming.id}:hatch`);
-          if (hatch && !hatch.open) continue;
-          const well = this.world
+          if (!incoming.length) continue;
+          const cuts = this.world
             .getMapGeometry(active.id)
             .save()
-            .volumes.find(
-              ({ id, operation }) =>
-                operation === 'subtract' &&
-                (hatch ? id === hatch.feature.volumeIds[0] : id.endsWith(':well:0'))
-            );
-          if (well) {
-            const fullFlight = !hatch && isSpireRoom(active.id);
+            .volumes.filter(({ operation }) => operation === 'subtract');
+          for (const stair of incoming) {
+            const hatch = hatches.find(({ id }) => id === `${stair.id}:hatch`);
+            if (hatch && !hatch.open) continue;
+            const well = castleStairWell(active, cuts, stair, hatch);
+            if (!well) continue;
+            const fullFlight = !hatch && (isSpireRoom(active.id) || isMinsterRoom(active.id));
             const mesh = this._addInteriorMesh(
               map,
-              castleWellStairQuery(active, map, reference, incoming, well, fullFlight),
-              `${map.id}:stairs`
+              castleWellStairQuery(active, map, reference, stair, well, fullFlight),
+              incoming.length === 1 ? `${map.id}:stairs` : stair.id
             );
             if (mesh && fullFlight)
-              lineOpenStairwell(mesh, well, active, incoming.ends[1].positionFeet.y, this.three);
+              lineOpenStairwell(mesh, well, active, stair.ends[1].positionFeet.y, this.three);
           }
           continue;
         }

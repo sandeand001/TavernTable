@@ -15,6 +15,9 @@ import {
   baileySlateAssets,
 } from './HearthfoldBaileyAssets.js';
 import { SPIRE_LANCET, spireKit } from './HearthfoldSpireAssets.js';
+import { minsterKit } from './HearthfoldMinsterAssets.js';
+import { minsterDefenceKit } from './HearthfoldMinsterDefenceAssets.js';
+import { minsterWatchKit } from './HearthfoldMinsterWatchAssets.js';
 import {
   HEARTHFOLD_INTERIORS_ASSETS,
   HEARTHFOLD_INTERIORS_KIT,
@@ -2599,10 +2602,16 @@ export const HEARTHFOLD_CAVE_TILES = Object.freeze([
 export const HEARTHFOLD_GENERATION_BIOMES = Object.freeze(Object.keys(HEARTHFOLD_BIOME_WEIGHTS));
 
 export const HEARTHFOLD_SPIRE = spireKit(sceneryAssets);
+export const HEARTHFOLD_MINSTER = minsterKit(sceneryAssets);
+export const HEARTHFOLD_MINSTER_DEFENCES = minsterDefenceKit(sceneryAssets);
+export const HEARTHFOLD_MINSTER_WATCH = minsterWatchKit(sceneryAssets);
 
 export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
   ...sceneryAssets,
   ...HEARTHFOLD_SPIRE.models,
+  ...HEARTHFOLD_MINSTER.models,
+  ...HEARTHFOLD_MINSTER_DEFENCES.models,
+  ...HEARTHFOLD_MINSTER_WATCH.models,
   ...HEARTHFOLD_BAILEY_ASSETS,
   ...baileySlateAssets(sceneryAssets),
   ...baileyRangeAssets(sceneryAssets.find(({ id }) => id === HEARTHFOLD_HERBALIST_KIT.wall)),

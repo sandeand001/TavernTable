@@ -32,7 +32,8 @@ import {
   logicalDoorwayOccupied,
   physicalDoorCells,
 } from './CampaignDoors.js';
-import { isHearthfoldCastleHatch } from './HearthfoldCellarHatch.js';
+import { castleHatchPanel, isHearthfoldCastleHatch } from './HearthfoldCellarHatch.js';
+import { castleShaftOpeningId, castleStairLayout } from './HearthfoldMappedStair.js';
 import { hearthfoldPortcullis, hearthfoldPortcullisGroups } from './HearthfoldGatehouse.js';
 import { outdoorWallAccesses, planOutdoorWallAccess } from './OutdoorWallAccess.js';
 import { nativeGatehouseRoofs } from './HearthfoldGatehouseRoof.js';
@@ -530,6 +531,13 @@ export default class CampaignWorld {
       .flatMap((roof) => roof.hatches)
       .find((hatch) => hatch.id === passageId && hatch.mapId === mapId);
     if (native) return copy(native.opening);
+    const shaft = this._scene.logicalPassages?.find(
+      (entry) => entry.id === passageId && entry.castleStair
+    );
+    if (shaft)
+      return shaft.ends[1].mapId === mapId
+        ? (geometry ?? this._geometry(mapId)).getVolume(castleShaftOpeningId(shaft))
+        : null;
     for (const layout of this._scene.interiorLayouts || []) {
       if (!layout.connectorFixtureVersion === 4) continue;
       const mapping = layout.connections.find((entry) => entry.passageId === passageId);
@@ -555,6 +563,10 @@ export default class CampaignWorld {
   getPlannedStairNavigationPoints(mapId) {
     const map = this._map(mapId);
     const points = [];
+    for (const passage of this._scene.logicalPassages ?? []) {
+      if (!passage.castleStair || passage.ends[0].mapId !== mapId) continue;
+      points.push(...this.getPlannedStairLayout(passage.id).lowerPath.slice(0, -1));
+    }
     for (const layout of this._scene.interiorLayouts || []) {
       if (layout.connectorFixtureVersion !== 4) continue;
       const areaId = layout.areas.find((entry) => entry.mapId === mapId)?.areaId;
@@ -585,6 +597,15 @@ export default class CampaignWorld {
     const native = hatches.find((hatch) => hatch.id === passageId);
     if (native) return copy(native.flight);
     if (hatches.some((hatch) => hatch.legacyPassageId === passageId)) return null;
+    const shaft = this._scene.logicalPassages?.find(
+      (entry) => entry.id === passageId && entry.castleStair
+    );
+    if (shaft)
+      return castleStairLayout(
+        shaft,
+        this._map(shaft.ends[0].mapId),
+        this._map(shaft.ends[1].mapId)
+      );
     for (const layout of this._scene.interiorLayouts || []) {
       if (layout.connectorFixtureVersion !== 4) continue;
       const mapping = layout.connections.find((entry) => entry.passageId === passageId);
@@ -613,6 +634,7 @@ export default class CampaignWorld {
       this._hatchIndexScene = this._scene;
       this._hasPhysicalHatches =
         (this._scene.connections || []).some(isHearthfoldCastleHatch) ||
+        (this._scene.logicalPassages || []).some((entry) => entry.castleStair) ||
         (this._scene.interiorLayouts || []).some(
           (layout) =>
             layout.connectorFixtureVersion === 4 &&
@@ -881,6 +903,8 @@ export default class CampaignWorld {
       mapId: referenceMapId,
       geometry: mapId === referenceMapId ? activeGeometry : null,
     })) {
+      if (hatch.mapped)
+        obstacles.push(this._campaignSolid(this._map(hatch.mapId), castleHatchPanel(hatch)));
       if (hatch.nativeCastle || hatch.open) continue;
       if (hatch.projection && hatch.lowerMapId === referenceMapId) {
         const map = this._map(referenceMapId);
@@ -1021,12 +1045,22 @@ export default class CampaignWorld {
         ],
       };
     }
-    if (source.grid.plannedInterior !== true || source.terrain.geometry?.version !== 4) return best;
+    const fitted = hatches.filter((hatch) => hatch.mapped && hatch.mapId === mapId && hatch.open);
+    const planned = source.grid.plannedInterior === true && source.terrain.geometry?.version === 4;
+    if (!planned && !fitted.length) return best;
     const sourceGeometry = activeGeometry ?? this._geometry(mapId);
     const local = campaignToMapFeet(source, point);
     const radius = 0.5;
-    for (const layout of this._scene.interiorLayouts || []) {
-      if (!layout.connectorFixtureVersion === 4) continue;
+    // Project through the well, not through its approach square. Only this
+    // opening joins the two coordinate frames for falls and landing support.
+    const drops = fitted.map((hatch) => ({
+      hole: this.getPlannedShaftOpening(hatch.id, mapId, { geometry: sourceGeometry }),
+      targetId: hatch.lowerMapId,
+      dx: hatch.lower.xFeet - hatch.upper.xFeet,
+      dz: hatch.lower.zFeet - hatch.upper.zFeet,
+      stair: hatch.id,
+    }));
+    for (const layout of (planned && this._scene.interiorLayouts) || []) {
       const sourceArea = layout.areas.find((entry) => entry.mapId === mapId)?.areaId;
       if (!sourceArea) continue;
       for (const connection of layout.plan.connections) {
@@ -1058,57 +1092,123 @@ export default class CampaignWorld {
         const hole = sourceGeometry.getVolume(
           `${sourceArea}:${flight ? 'stairs' : 'shaft'}:opening:${connection.id}`
         );
-        if (
-          !hole?.throughTerrain ||
-          local.x < hole.bounds.min.x + radius + 1e-6 ||
-          local.x > hole.bounds.max.x - radius - 1e-6 ||
-          local.z < hole.bounds.min.z + radius + 1e-6 ||
-          local.z > hole.bounds.max.z - radius - 1e-6
-        )
-          continue;
         const targetId = layout.areas.find((entry) => entry.areaId === second.areaId)?.mapId;
         if (!targetId || seen.has(targetId)) continue;
-        const target = this._map(targetId);
         const sourceFloor = logicalPassageElevationFeet(source, first);
-        const targetFloor = logicalPassageElevationFeet(target, second);
+        const targetFloor = logicalPassageElevationFeet(this._map(targetId), second);
         if (targetFloor >= sourceFloor - 1e-6) continue;
         const lowerExit = flight?.lowerPath.at(-1);
         const upperExit = flight?.upperPath.at(-1);
-        const targetPoint = mapFeetToCampaign(target, {
-          x: flight ? local.x + lowerExit.x - upperExit.x : second.xFeet + local.x - first.xFeet,
-          y: point.y - target.originFeet.y,
-          z: flight ? local.z + lowerExit.z - upperExit.z : second.zFeet + local.z - first.zFeet,
+        drops.push({
+          hole,
+          targetId,
+          dx: flight ? lowerExit.x - upperExit.x : second.xFeet - first.xFeet,
+          dz: flight ? lowerExit.z - upperExit.z : second.zFeet - first.zFeet,
+          ramp:
+            flight && connection.kind === 'ramp'
+              ? `${second.areaId}:stairs:${connection.id}:ramp`
+              : null,
         });
-        const support = this._findSupportBelow(targetPoint, targetId, null, seen);
-        if (!support || support.positionFeet.y > point.y + 1e-6) continue;
-        if (best && support.positionFeet.y <= best.positionFeet.y + 1e-6) continue;
-        const bottom = support.positionFeet.y;
-        const rampSupport =
-          flight &&
-          connection.kind === 'ramp' &&
-          support.mapId === targetId &&
-          support.surfaceId === `${second.areaId}:stairs:${connection.id}:ramp`;
-        if (
-          !this._shaftColumnClear(mapId, point, bottom, point.y, { geometry: activeGeometry }) ||
-          !this._shaftColumnClear(targetId, targetPoint, bottom, point.y, { onRamp: rampSupport })
-        )
-          continue;
-        const column = (id, position) => ({
-          mapId: id,
-          x: position.x,
-          z: position.z,
-          bottomFeet: support.positionFeet.y,
-          topFeet: point.y,
-        });
-        best = {
-          ...support,
-          sourcePositionFeet: { x: point.x, y: support.positionFeet.y, z: point.z },
-          shaftColumns: [
-            column(mapId, point),
-            ...(support.shaftColumns || [column(targetId, targetPoint)]),
-          ],
-        };
       }
+    }
+    for (const { hole, targetId, dx, dz, ramp, stair } of drops) {
+      if (
+        !hole?.throughTerrain ||
+        seen.has(targetId) ||
+        local.x < hole.bounds.min.x + radius + 1e-6 ||
+        local.x > hole.bounds.max.x - radius - 1e-6 ||
+        local.z < hole.bounds.min.z + radius + 1e-6 ||
+        local.z > hole.bounds.max.z - radius - 1e-6
+      )
+        continue;
+      const target = this._map(targetId);
+      const targetPoint = mapFeetToCampaign(target, {
+        x: local.x + dx,
+        y: point.y - target.originFeet.y,
+        z: local.z + dz,
+      });
+      const support = this._findSupportBelow(targetPoint, targetId, null, seen);
+      if (!support || support.positionFeet.y > point.y + 1e-6) continue;
+      if (best && support.positionFeet.y <= best.positionFeet.y + 1e-6) continue;
+      const targetLocal = campaignToMapFeet(target, targetPoint);
+      const bottom = support.positionFeet.y;
+      const stepped =
+        support.mapId === targetId &&
+        ((ramp && support.surfaceId === ramp) ||
+          (stair &&
+            (support.surfaceId?.startsWith(`${stair}:step-`) ||
+              support.surfaceId === `${stair}:landing`)));
+      const clearColumn = (geometry, x, z, originY, onSlope = false) => {
+        const bounds = {
+          min: { x: x - radius, y: bottom - originY + 1e-6, z: z - radius },
+          max: { x: x + radius, y: point.y - originY + 5, z: z + radius },
+        };
+        return onSlope
+          ? geometry.isGroundSpaceClear(bounds, bottom - originY + MAX_STEP_HEIGHT_FEET)
+          : geometry.isSpaceClear(bounds);
+      };
+      const clearSharedColumn = (id, position, geometry = null, onSlope = false) => {
+        const body = {
+          min: { x: position.x - radius, y: bottom + 1e-6, z: position.z - radius },
+          max: { x: position.x + radius, y: point.y + 5, z: position.z + radius },
+        };
+        for (const map of this._scene.maps) {
+          if (!this.sharesLocation(map.id, id)) continue;
+          const localPosition = campaignToMapFeet(map, position);
+          const minX = Math.floor((localPosition.x - radius) / 5);
+          const maxX = Math.floor((localPosition.x + radius - 1e-6) / 5);
+          const minZ = Math.floor((localPosition.z - radius) / 5);
+          const maxZ = Math.floor((localPosition.z + radius - 1e-6) / 5);
+          if (
+            map.terrain.placeables.some(
+              (entry) =>
+                blocksCreatureMovement(entry) &&
+                entry.gridX >= minX &&
+                entry.gridX <= maxX &&
+                entry.gridY >= minZ &&
+                entry.gridY <= maxZ
+            )
+          )
+            return false;
+        }
+        const obstacles = this.getObstacles({
+          mapId: id,
+          geometry,
+          ...(onSlope ? { excludeMapId: id } : {}),
+        });
+        if (onSlope)
+          for (const bounds of this._map(id).terrain.coverBounds || [])
+            obstacles.push(this.toCampaignBounds(id, bounds));
+        return !obstacles.some((solid) => boundsIntersectSolid(body, solid, 1e-6));
+      };
+      if (
+        !clearColumn(sourceGeometry, local.x, local.z, source.originFeet.y) ||
+        !clearColumn(
+          this._geometry(targetId),
+          targetLocal.x,
+          targetLocal.z,
+          target.originFeet.y,
+          stepped
+        ) ||
+        !clearSharedColumn(mapId, point, activeGeometry) ||
+        !clearSharedColumn(targetId, targetPoint, null, stepped)
+      )
+        continue;
+      const column = (id, position) => ({
+        mapId: id,
+        x: position.x,
+        z: position.z,
+        bottomFeet: support.positionFeet.y,
+        topFeet: point.y,
+      });
+      best = {
+        ...support,
+        sourcePositionFeet: { x: point.x, y: support.positionFeet.y, z: point.z },
+        shaftColumns: [
+          column(mapId, point),
+          ...(support.shaftColumns || [column(targetId, targetPoint)]),
+        ],
+      };
     }
     return best;
   }

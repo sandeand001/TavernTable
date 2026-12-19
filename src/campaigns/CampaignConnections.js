@@ -125,7 +125,12 @@ export function validateConnections(connections, maps) {
           ...Object.values(ALDER_KEEP_DOORS),
         ].includes(connection.doorProfile) ||
           connection.kind !== 'door' ||
-          sameMap !== (connection.doorProfile === ALDER_GATE) ||
+          (connection.doorProfile === ALDER_GATE
+            ? !sameMap
+            : sameMap &&
+              !(
+                owner.castleRoom && Object.values(ALDER_KEEP_DOORS).includes(connection.doorProfile)
+              )) ||
           (connection.doorProfile !== ALDER_GATE &&
             (connection.doorProfile === ALDER_TURRET_DOOR
               ? !connection.ends.some(({ mapId }) => byId.get(mapId).castleRoom)
@@ -281,16 +286,14 @@ export function connectionFlightEntry(world, connection, mapId, localWorld, opti
   const current = world.toCampaignPosition(mapId, localWorld);
   if (connection.kind === 'stairs')
     return world.toMapPosition(mapId, { ...position, y: current.y });
+  const featureMap = world.getMapSnapshot(connection.feature.mapId);
   let closest = null;
   for (const bounds of connectionFeatureBounds(world, connection, options)) {
     if (bounds.max.y - bounds.min.y < body.height - EPSILON) continue;
-    const wide =
-      connectionOpeningAxis(world.getMap(connection.feature.mapId), connection, bounds) === 'x'
-        ? 'z'
-        : 'x';
+    const wide = connectionOpeningAxis(featureMap, connection, bounds) === 'x' ? 'z' : 'x';
     if (bounds.max[wide] - bounds.min[wide] < body.width - EPSILON) continue;
     const center = connectionWideCoordinate(
-      world.getMap(connection.feature.mapId),
+      featureMap,
       connection,
       bounds,
       current,
@@ -311,12 +314,9 @@ export function connectionFlightEntry(world, connection, mapId, localWorld, opti
   }
   if (!closest) unavailable('This opening has insufficient clearance for flight');
   const widthAxis =
-    connectionOpeningAxis(world.getMap(connection.feature.mapId), connection, closest.bounds) ===
-    'x'
-      ? 'z'
-      : 'x';
+    connectionOpeningAxis(featureMap, connection, closest.bounds) === 'x' ? 'z' : 'x';
   position[widthAxis] = connectionWideCoordinate(
-    world.getMap(connection.feature.mapId),
+    featureMap,
     connection,
     closest.bounds,
     current,
@@ -396,7 +396,11 @@ export function planConnection(world, connection, mapId, localWorld, options = {
   const featureBounds = connectionFeatureBounds(world, connection, options);
   if (connection.kind === 'window' && (options.action || 'cross') === 'cross') {
     const bounds = featureBounds[0];
-    const axis = connectionOpeningAxis(world.getMap(connection.feature.mapId), connection, bounds);
+    const axis = connectionOpeningAxis(
+      world.getMapSnapshot(connection.feature.mapId),
+      connection,
+      bounds
+    );
     const wide = axis === 'x' ? 'z' : 'x';
     if (
       !windowCreatureFitsSize(options.creatureSize, connection.mappedWindow?.maxCreatureSize) ||
@@ -577,7 +581,12 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     if (obstacles.some(intersects))
       unavailable('A wall, closed opening or low ceiling blocks this connection');
     if (occupants.some(intersects)) unavailable('Another creature blocks this connection');
-    cost += distance(previous, current);
+    // The run of an inclined ladder is not a separate horizontal walk.
+    // Charge twice the length along the rails, and normal cost on the decks.
+    cost +=
+      ladder && !flying && Math.abs(previous.y - current.y) > EPSILON
+        ? 2 * Math.hypot(current.x - previous.x, current.y - previous.y, current.z - previous.z)
+        : distance(previous, current);
   }
   const targetMapId = physicalLadder?.targetMapId ?? connection.ends[1 - index].mapId;
   const targetWorld =
@@ -620,6 +629,8 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     costFeet: Math.max(0, Math.ceil(cost / 5 - EPSILON) * 5),
     ...(flying ? { travelMode: 'fly', targetPose: { kind: 'flight', world: targetWorld } } : {}),
     facingDelta:
-      ((world.getMap(targetMapId).quarterTurns - world.getMap(mapId).quarterTurns) * Math.PI) / 2,
+      ((world.getMapSnapshot(targetMapId).quarterTurns - world.getMapSnapshot(mapId).quarterTurns) *
+        Math.PI) /
+      2,
   };
 }

@@ -684,7 +684,7 @@ export default class CampaignTraversalPopup {
       door?.control?.kind === 'portcullis' ||
       (!player && hearthfoldPortcullis(gm.campaignWorld, door));
     if (player && gate && !this.controlOnly) return;
-    const roofHatch = door.id.endsWith('-roof:hatch');
+    const hatch = door.id.endsWith('-roof:hatch') || this._connection()?.kind === 'trap-door';
     const actions = [
       [
         door.open ? 'close' : 'open',
@@ -692,7 +692,7 @@ export default class CampaignTraversalPopup {
           ? door.open
             ? 'Lower gate'
             : 'Raise gate'
-          : roofHatch
+          : hatch
             ? door.open
               ? 'Close hatch'
               : 'Open hatch'

@@ -12,6 +12,7 @@ import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
 import { ALDER_GRATE_FIT } from '../config/assets/HearthfoldAlderTurretAssets.js';
 import { isCastleExterior } from '../config/assets/HearthfoldCastleMaps.js';
+import { validPublicCastleLanding } from './HearthfoldMappedStair.js';
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import {
@@ -142,8 +143,9 @@ function validStairRelief(relief, passage, map) {
   );
   if (!opening) return false;
   const scale = map.grid.tileWorldSize / 5;
-  const floor =
-    passage.heightFeet !== undefined
+  const floor = passage.landingFeet
+    ? passage.landingFeet.y * scale
+    : passage.heightFeet !== undefined
       ? passage.heightFeet * scale
       : map.terrain.heights[passage.zFeet / 5][passage.xFeet / 5] * map.terrain.worldElevationUnit;
   const epsilon = 1e-4;
@@ -722,6 +724,8 @@ export function validatePlayerAssets(assets) {
       continue;
     }
     if (vertical) {
+      const landing = passage.landingFeet;
+      const stairs = ['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind);
       if (
         !only(passage, [
           'id',
@@ -739,6 +743,7 @@ export function validatePlayerAssets(assets) {
           'stairTop',
           'stairRelief',
           'heightFeet',
+          'landingFeet',
         ]) ||
         !id(passage.id) ||
         passageIds.has(passage.id) ||
@@ -757,6 +762,13 @@ export function validatePlayerAssets(assets) {
           (!Number.isFinite(passage.heightFeet) || Math.abs(passage.heightFeet) > 1000000)) ||
         passage.xFeet >= map.grid.cols * 5 ||
         passage.zFeet >= map.grid.rows * 5 ||
+        (landing !== undefined &&
+          (passage.kind !== 'trap-door' ||
+            !(map.castleRoom || isCastleExterior(map.id)) ||
+            !point(landing) ||
+            Math.floor(landing.x / 5) * 5 !== passage.xFeet ||
+            Math.floor(landing.z / 5) * 5 !== passage.zFeet ||
+            !validPublicCastleLanding(passage, map))) ||
         !Number.isSafeInteger(passage.floorDistanceFeet) ||
         passage.floorDistanceFeet < 5 ||
         passage.floorDistanceFeet % 5 !== 0 ||
@@ -775,12 +787,12 @@ export function validatePlayerAssets(assets) {
                 volume.bounds.max.z <= passage.zFeet + 5
             ))) ||
         (passage.travelCostFeet !== undefined &&
-          (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind) ||
+          (!stairs ||
             !Number.isSafeInteger(passage.travelCostFeet) ||
             passage.travelCostFeet < 5 ||
             passage.travelCostFeet % 5 !== 0)) ||
         (passage.stairEntry !== undefined &&
-          (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind) ||
+          (!stairs ||
             passage.direction !== 'up' ||
             !only(passage.stairEntry, ['x', 'z']) ||
             !['x', 'z'].every((axis) => Number.isFinite(passage.stairEntry[axis])) ||
@@ -789,7 +801,7 @@ export function validatePlayerAssets(assets) {
             passage.stairEntry.x >= passage.xFeet + 5 ||
             passage.stairEntry.z >= passage.zFeet + 5)) ||
         (passage.stairTop !== undefined &&
-          (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind) ||
+          (!stairs ||
             passage.direction !== 'up' ||
             !point(passage.stairTop) ||
             passage.stairTop.x < 0 ||
@@ -797,7 +809,7 @@ export function validatePlayerAssets(assets) {
             passage.stairTop.x >= map.grid.cols * 5 ||
             passage.stairTop.z >= map.grid.rows * 5)) ||
         (passage.stairRelief !== undefined &&
-          (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind) ||
+          (!stairs ||
             passage.direction !== 'down' ||
             !validStairRelief(passage.stairRelief, passage, map))) ||
         (passage.openingId !== undefined &&

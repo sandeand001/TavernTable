@@ -249,40 +249,46 @@ describe('Instanced model transforms', () => {
     }
   });
 
-  test('native building floors retain measured scenery visibility without logical passages', async () => {
-    const { gameManager, model } = preparationFixture();
-    gameManager.is3DModeActive = () => true;
-    gameManager.getTerrainHeight = () => 0;
-    gameManager.campaignMapId = 'native-floor';
-    gameManager.campaignWorld = {
-      getLogicalPassages: () => [],
-      getMap: () => ({ building: { ownerMapId: 'outside', structureId: 'workshop', floor: 0 } }),
-    };
-    const pool = new PlaceableMeshPool({ gameManager });
-    try {
-      await pool.addPlaceable(
-        {
-          type: 'structure',
-          modelKey: 'hearthfold-cottage-table',
-          renderProfile: 'model',
-          gridX: 2,
-          gridY: 2,
-          persistedScale: { x: 1, y: 1, z: 1 },
-        },
-        { strict: true }
-      );
-      expect(pool.snapshotVisibilityModels()).toEqual([
-        expect.objectContaining({
-          modelKey: 'hearthfold-cottage-table',
-          bounds: expect.any(Object),
-        }),
-      ]);
-    } finally {
-      pool.dispose();
-      model.geometry.dispose();
-      model.material.dispose();
+  test.each([
+    ['building', { building: { ownerMapId: 'outside', structureId: 'workshop', floor: 0 } }],
+    ['castle', { castleRoom: true }],
+  ])(
+    'native %s floors retain measured scenery visibility without logical passages',
+    async (_, map) => {
+      const { gameManager, model } = preparationFixture();
+      gameManager.is3DModeActive = () => true;
+      gameManager.getTerrainHeight = () => 0;
+      gameManager.campaignMapId = 'native-floor';
+      gameManager.campaignWorld = {
+        getLogicalPassages: () => [],
+        getMap: () => map,
+      };
+      const pool = new PlaceableMeshPool({ gameManager });
+      try {
+        await pool.addPlaceable(
+          {
+            type: 'structure',
+            modelKey: 'hearthfold-cottage-table',
+            renderProfile: 'model',
+            gridX: 2,
+            gridY: 2,
+            persistedScale: { x: 1, y: 1, z: 1 },
+          },
+          { strict: true }
+        );
+        expect(pool.snapshotVisibilityModels()).toEqual([
+          expect.objectContaining({
+            modelKey: 'hearthfold-cottage-table',
+            bounds: expect.any(Object),
+          }),
+        ]);
+      } finally {
+        pool.dispose();
+        model.geometry.dispose();
+        model.material.dispose();
+      }
     }
-  });
+  );
 
   test('fitted village panes put the actual glazing in the opening and do not cast an opaque window shadow', async () => {
     const geometry = new BoxGeometry(0.8, 1, 0.008).translate(0, 0.735, -0.157);

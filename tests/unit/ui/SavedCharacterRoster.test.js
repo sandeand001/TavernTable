@@ -173,7 +173,66 @@ test('Remove from map removes only the placement and saves without deleting the 
   expect(records.get('npc')).toMatchObject({ hp: { current: 7 }, tokenAppearance: 'knight' });
   expect(
     roster.list.querySelector('[data-roster-character="npc"] [data-roster-action="place"]')
-  ).not.toBeNull();
+  ).toHaveProperty('disabled', false);
+});
+
+test('removing a token preserves its model when the sheet has no appearance, even after reopening', async () => {
+  records.get('hero').tokenAppearance = '';
+  gm.placedTokens.push({ id: 'scout', characterSheetId: 'hero', type: 'knight' });
+  const before = library.get('hero');
+  roster.render();
+  roster.list.querySelector('[data-roster-character="hero"] [data-roster-action="remove"]').click();
+  await settle();
+  expect(gm.placedTokens.some((token) => token.id === 'scout')).toBe(false);
+  roster.destroy();
+  roster = new SavedCharacterRoster({
+    gameManager: gm,
+    services: { library },
+    onOpenPlaced,
+  }).attach(document.body);
+  const card = roster.list.querySelector('[data-roster-character="hero"]');
+  const place = card.querySelector('[data-roster-action="place"]');
+  expect(place.disabled).toBe(false);
+  expect(card.draggable).toBe(true);
+  place.click();
+  await settle();
+  expect(gm.tokenManager.selectSavedCharacter).toHaveBeenCalledWith('hero', 'knight');
+  expect(library.get('hero')).toEqual({ ...before, tokenAppearance: 'knight' });
+});
+
+test('a failed appearance save does not discard the only token with the model', async () => {
+  records.get('npc').tokenAppearance = '';
+  library.edit.mockRejectedValueOnce(new Error('Save rejected'));
+  roster.render();
+  roster.list.querySelector('[data-roster-character="npc"] [data-roster-action="remove"]').click();
+  await settle();
+  expect(gm.inputCoordinator.removeToken).not.toHaveBeenCalled();
+  expect(roster.status.textContent).toContain('Save rejected');
+});
+
+test('an unplaced sheet without a model can be repaired without replacing a protected appearance', async () => {
+  records.get('hero').tokenAppearance = '';
+  records.get('npc').tokenAppearance = 'quaternius-imp';
+  gm.placedTokens = [];
+  roster.render();
+  const hero = roster.list.querySelector('[data-roster-character="hero"]');
+  const npc = roster.list.querySelector('[data-roster-character="npc"]');
+  expect(hero.draggable).toBe(false);
+  expect(npc.draggable).toBe(false);
+  expect(npc.querySelector('[data-roster-appearance]')).toBeNull();
+  const choice = hero.querySelector('[data-roster-appearance]');
+  expect(choice).not.toBeNull();
+  expect(choice.value).toBe('');
+  expect(choice.querySelector('[value="quaternius-imp"]')).toBeNull();
+  choice.value = 'knight';
+  choice.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(library.edit).toHaveBeenCalledWith('hero', { tokenAppearance: 'knight' });
+  expect(hero.querySelector('[data-roster-action="place"]').disabled).toBe(false);
+  expect(hero.draggable).toBe(true);
+  expect(hero.querySelector('[data-roster-appearance]')).toBeNull();
+  expect(library.create).not.toHaveBeenCalled();
+  expect(gm.placedTokens).toHaveLength(0);
 });
 
 test('a failed appearance save leaves the only known sprite on the map', async () => {

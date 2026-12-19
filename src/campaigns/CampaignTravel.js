@@ -244,7 +244,7 @@ function actionLabel(connection, token, mapId, action) {
 
 function supportedGroundApproach(gm, point) {
   const mapId = gm.campaignMapId;
-  const unit = gm.campaignWorld.getMap(mapId).grid.tileWorldSize / 5;
+  const unit = gm.campaignWorld.getMapSnapshot(mapId).grid.tileWorldSize / 5;
   const support = gm.campaignWorld.findLocalSupport(
     mapId,
     { ...point, y: point.y + MAX_STEP_HEIGHT_FEET * unit },
@@ -304,15 +304,18 @@ function logicalPassageOption(gm, token, passage, action) {
       : passage.stairProfile === COMPACT_STAIR_PROFILE
         ? 'stairs'
         : 'logical-passage',
-    targetName: destination ? gm.campaignWorld.getMap(destination.mapId).name : 'another area',
+    targetName: destination
+      ? gm.campaignWorld.getMapSnapshot(destination.mapId).name
+      : 'another area',
     actionLabel: label,
     ...(manualMovementCost ? { manualMovementCost: true } : {}),
   };
   if (!token) {
     const view = viewWithoutCreature(gm, option, destination, action);
     if (!view.allowed) return view;
-    const map = gm.campaignWorld.getMap(destination.mapId);
-    if (portal) return { ...view, targetWorld: logicalPassageEndpoint(map, destination).world };
+    const map = gm.campaignWorld.getMapSnapshot(destination.mapId);
+    if (portal || destination.landingFeet)
+      return { ...view, targetWorld: logicalPassageEndpoint(map, destination).world };
     if (passage.kind === 'door')
       return {
         ...view,
@@ -369,7 +372,7 @@ function logicalPassageOption(gm, token, passage, action) {
     }
     if (action !== 'cross') denied('This passage supports only crossing');
     if (passage.stairProfile === COMPACT_STAIR_PROFILE || passage.openingFeet) {
-      const map = gm.campaignWorld.getMap(mapId);
+      const map = gm.campaignWorld.getMapSnapshot(mapId);
       const point = mapFeetToLocalWorld(map, passage.pointFeet);
       const distanceFeet =
         (Math.max(...['x', 'y', 'z'].map((axis) => Math.abs(token.world[axis] - point[axis]))) *
@@ -390,7 +393,7 @@ function logicalPassageOption(gm, token, passage, action) {
       };
     }
     if (
-      ['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) &&
+      (source.landingFeet || ['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind)) &&
       !token.flightActive &&
       movementMetricFor(gm, token) === 'physical'
     ) {
@@ -399,7 +402,7 @@ function logicalPassageOption(gm, token, passage, action) {
       const plan = prepareConnectionTravel(gm, token, passage.id, { action });
       return { ...option, allowed: true, costFeet: plan.costFeet, actionLabel: 'Walk stairs' };
     }
-    const map = gm.campaignWorld.getMap(mapId);
+    const map = gm.campaignWorld.getMapSnapshot(mapId);
     const body = window ? windowCreatureDimensions(token.creatureSize) : null;
     if (
       window &&
@@ -719,26 +722,23 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
   const source = connection.ends.find((end) => end.mapId === gm.campaignMapId);
   if (!source) throw new Error('The connection is not on the viewed map');
   const destination = connection.ends.find((end) => end !== source);
+  const target = gm.campaignWorld.getMapSnapshot(destination.mapId);
   const option = {
     name: connection.name,
     kind: connection.kind,
-    targetName: gm.campaignWorld.getMap(destination.mapId).name,
+    targetName: target.name,
     actionLabel: actionLabel(connection, token, source.mapId, action),
   };
   if (!token) {
     const view = viewWithoutCreature(gm, option, destination, action);
     if (!view.allowed) return view;
     const doorway = physicalDoorwayAlignment(gm.campaignWorld, connection, source, destination);
-    return doorway
-      ? {
-          ...view,
-          doorway: doorwayView(doorway),
-          targetWorld: mapFeetToLocalWorld(
-            gm.campaignWorld.getMap(destination.mapId),
-            destination.positionFeet
-          ),
-        }
-      : view;
+    if (!doorway && !['stairs', 'ladder'].includes(connection.kind)) return view;
+    return {
+      ...view,
+      ...(doorway ? { doorway: doorwayView(doorway) } : {}),
+      targetWorld: mapFeetToLocalWorld(target, destination.positionFeet),
+    };
   }
   try {
     assertConnectionActor(gm, token, false, id);
@@ -782,7 +782,12 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
         geometry: gm.terrainEngine.geometry,
         creatureSize: token.creatureSize || 'medium',
       }) >
-        5 + 1e-6 ||
+        (connection.kind === 'ladder' &&
+        !token.flightActive &&
+        movementMetricFor(gm, token) === 'physical'
+          ? 0.05
+          : 5) +
+          1e-6 ||
         Math.abs(approachPoint.y - token.world.y) > 1e-6)
     ) {
       return {
@@ -816,7 +821,7 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
       costFeet,
       allowed: true,
       actionLabel: plan.actionLabel || option.actionLabel,
-      targetName: gm.campaignWorld.getMap(plan.targetMapId).name,
+      targetName: gm.campaignWorld.getMapSnapshot(plan.targetMapId).name,
       ...(plan.fall ? { fallDistanceFeet: plan.fall.distanceFeet } : {}),
     };
   } catch (error) {

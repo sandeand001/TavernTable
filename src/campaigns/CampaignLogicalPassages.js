@@ -36,9 +36,11 @@ import {
   castleSolidPrefix,
   isBaileyStairRoom,
   isCastleExterior,
+  validMinsterEntrance,
   validSpireEntrance,
 } from '../config/assets/HearthfoldCastleMaps.js';
 import { HEARTHFOLD_HALL_DOOR_PROFILE } from './HearthfoldHallDoor.js';
+import { validCastleStair } from './HearthfoldMappedStair.js';
 
 const identifier = (value) =>
   typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
@@ -496,6 +498,8 @@ export function validateLogicalPassages(passages, maps, connections = []) {
   }
   for (const passage of passages) {
     const vertical = passage?.version === 3;
+    const castleStair =
+      vertical && passage?.kind === 'trap-door' && passage.castleStair !== undefined;
     const portal = passage?.version === 4;
     const buildingDoor = passage?.version === 5;
     const buildingWindow = passage?.version === 6;
@@ -517,6 +521,7 @@ export function validateLogicalPassages(passages, maps, connections = []) {
                   'open',
                   'locked',
                   ...(buildingDoor ? ['building'] : []),
+                  ...(castleStair ? ['castleStair'] : []),
                   ...(passage.version === 2 ? ['doorProfile'] : []),
                 ]
               : ['version', 'id', 'kind', 'ends', ...(buildingDoor ? ['building'] : [])]
@@ -548,7 +553,12 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         const map = byId.get(end.mapId);
         if (vertical || portal)
           return (
-            !only(end, ['mapId', 'xFeet', 'zFeet', ...(vertical ? ['heightFeet'] : [])]) ||
+            !only(end, [
+              'mapId',
+              'xFeet',
+              'zFeet',
+              ...(castleStair ? ['landingFeet'] : vertical ? ['heightFeet'] : []),
+            ]) ||
             !(vertical && end.heightFeet !== undefined
               ? Number.isFinite(end.xFeet)
               : Number.isSafeInteger(end.xFeet)) ||
@@ -612,9 +622,11 @@ export function validateLogicalPassages(passages, maps, connections = []) {
           passage.kind !== 'door' ||
           !(
             /:(alder|bailey):hall$/.test(passage.ends[1].mapId) ||
+            validMinsterEntrance(passage.ends[0], passage.ends[1], true) ||
             validSpireEntrance(passage.ends[0], passage.ends[1], true)
           ) ||
           !passage.ends.every(({ apertureId }) => apertureId))) ||
+      (castleStair && !validCastleStair(passage, byId)) ||
       (vertical &&
         byId.get(passage.ends[0].mapId).originFeet.y ===
           byId.get(passage.ends[1].mapId).originFeet.y)
@@ -625,19 +637,24 @@ export function validateLogicalPassages(passages, maps, connections = []) {
       const landing = isBaileyStairRoom(outside.mapId) && byId.get(outside.mapId).castleRoom;
       const bailey = outside.mapId.endsWith(':bailey-exterior') || landing;
       const spire = outside.mapId.endsWith(':spire-exterior') || room.mapId.includes(':spire:');
+      const minster =
+        outside.mapId.endsWith(':minster-exterior') || room.mapId.includes(':minster:');
+      const grand = passage.doorProfile === HEARTHFOLD_HALL_DOOR_PROFILE;
       if (
         (!isCastleExterior(outside.mapId) && !landing) ||
         !byId.get(room.mapId).castleRoom ||
         (bailey && !room.mapId.includes(':bailey:')) ||
         (landing && passage.doorProfile !== undefined) ||
-        (spire
-          ? !validSpireEntrance(outside, room, passage.doorProfile === HEARTHFOLD_HALL_DOOR_PROFILE)
-          : !(
-              (outside.side === 'south' && room.side === 'north') ||
-              (outside.side === 'west' && room.side === 'east') ||
-              (bailey && outside.side === 'east' && room.side === 'west') ||
-              (landing && outside.side === 'north' && room.side === 'south')
-            )) ||
+        (minster
+          ? !validMinsterEntrance(outside, room, grand)
+          : spire
+            ? !validSpireEntrance(outside, room, grand)
+            : !(
+                (outside.side === 'south' && room.side === 'north') ||
+                (outside.side === 'west' && room.side === 'east') ||
+                (bailey && outside.side === 'east' && room.side === 'west') ||
+                (landing && outside.side === 'north' && room.side === 'south')
+              )) ||
         !identifier(outside.apertureId) ||
         !outside.apertureId.startsWith(
           landing ? `${outside.mapId}:threshold:` : castleSolidPrefix(outside.mapId)
@@ -651,7 +668,9 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         if (
           !identifier(end.apertureId) ||
           aperture?.operation !== 'subtract' ||
-          (aperture.shape && aperture.shape.kind !== 'polyhedron')
+          (aperture.shape &&
+            aperture.shape.kind !== 'polyhedron' &&
+            !(minster && room.mapId.endsWith(':minster:hub') && aperture.shape.kind === 'prism'))
         )
           invalid();
         const { approachFeet, pointFeet, widthFeet, heightFeet } = alderMappedDoorView(
@@ -663,8 +682,9 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         const along = normal === 'z' ? 'x' : 'z';
         if (
           !Number.isFinite(pointFeet[normal]) ||
-          pointFeet[normal] < aperture.bounds.min[normal] ||
-          pointFeet[normal] > aperture.bounds.max[normal] ||
+          end.wallFeet < aperture.bounds.min[normal] ||
+          end.wallFeet > aperture.bounds.max[normal] ||
+          (minster && !near(end.wallFeet, pointFeet[normal])) ||
           pointFeet[along] < end.offsetFeet - 1e-5 ||
           pointFeet[along] > end.offsetFeet + 5 + 1e-5 ||
           widthFeet < 2.5 ||

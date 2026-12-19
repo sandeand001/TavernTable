@@ -42,6 +42,12 @@ const { PublishedMaps } = require('../../tools/published-maps.js');
 
 const { prepareDungeonInteriorScene } = require('../../src/campaigns/InteriorDungeonAssembly.js');
 
+const { buildMinsterUnderground } = require('../../src/campaigns/HearthfoldMinsterUnderground.js');
+
+const { ensureCampaignLocations } = require('../../src/campaigns/CampaignLocations.js');
+
+const { campaignToLocalWorld } = require('../../src/campaigns/CampaignCoordinates.js');
+
 const { playerGameplayState } = require('../../src/campaigns/ServerGameplay.js');
 
 const { applySceneryVisibilityMask } = require('../../src/scene/terrain/SceneryVisibilityMask.js');
@@ -180,6 +186,112 @@ test('host projection reuses static map assets across actor-only scene changes a
   assert.notEqual(changed.publicScene.assetKey, actorChanged.publicScene.assetKey);
   assert.notEqual(changed.publicScene.assets, null);
   assert.equal(published.graphics.size, 2);
+});
+
+test('two viewers on one Minster floor receive separate rooms and placement previews', async (t) => {
+  const f = await fixture(t);
+  const { library } = f;
+  const scene = decodeScene(f.state.scene, { ruleset: '2014', library });
+  ensureCampaignLocations(scene);
+  scene.connections = [];
+  const ward = scene.maps.pop();
+  buildMinsterUnderground(scene, ward, require('../../assets/data/native-castles/v1/manor.json'));
+  const [craft, cistern] = scene.maps;
+  scene.view.mapId = craft.id;
+  const stand = (token, x, z) => {
+    const world = campaignToLocalWorld(craft, { x: x / 0.3, z: z / 0.3, y: craft.originFeet.y });
+    Object.assign(token, {
+      mapId: craft.id,
+      gridX: Math.floor(world.x / craft.grid.tileWorldSize),
+      gridY: Math.floor(world.z / craft.grid.tileWorldSize),
+      pose: { kind: 'ground', world },
+    });
+  };
+  const [scout, priest] = scene.creatures;
+  stand(scout, 28, 26.5);
+  stand(priest, -42, -37);
+  const published = new PublishedMaps(path.resolve(__dirname, '..', '..'));
+  const view = (actor, options) =>
+    published.view({
+      scene,
+      library,
+      ownedIds: actor ? [actor.characterId] : [],
+      observerTokenId: actor?.id ?? null,
+      presentationVersion: 1,
+      ...options,
+    });
+  const tombs = (assets) =>
+    assets.maps[0].terrain.placeables.filter((p) => p.modelKey.includes('sarcophagus')).length;
+  const first = (await view(scout)).publicScene;
+  const second = (await view(priest, { assetKey: first.assetKey })).publicScene;
+  assert.notEqual(second.assetKey, first.assetKey);
+  assert.equal(tombs(first.assets), 0);
+  assert.equal(tombs(second.assets), 6);
+  assert.deepEqual(first.assets.doorPanels, []);
+  assert.deepEqual(
+    second.assets.doorPanels.map((p) => p.id),
+    [`${craft.id}:door:A`]
+  );
+  const back = await view(scout, { assetKey: second.assetKey, presentationVersion: null });
+  assert.equal(back.publicScene.assetKey, first.assetKey);
+  const mesh = Buffer.from(back.view.terrain.positions, 'base64');
+  const positions = new Float32Array(mesh.buffer, mesh.byteOffset, mesh.byteLength / 4);
+  assert.ok(positions.length > 0);
+  assert.ok(positions.every((n, i) => i % 3 !== 0 || Math.abs(n - scout.pose.world.x) < 10));
+  const cell = await view(null, {
+    placementGrant: { mapId: craft.id, gridX: priest.gridX, gridY: priest.gridY },
+  });
+  assert.equal(cell.view.presentation.assetKey, second.assetKey);
+  const arrival = await view(null, { placementGrant: { mapId: cistern.id, area: true } });
+  const { assets } = arrival.view.presentation;
+  assert.deepEqual(
+    assets.maps.map((m) => m.id),
+    [cistern.id]
+  );
+  assert.deepEqual(
+    assets.logicalPassages.map((p) => p.id),
+    [`${cistern.id}:stair:S1`]
+  );
+  stand(scout, 23, 23);
+  const turn = (await view(scout)).publicScene;
+  assert.notEqual(turn.assetKey, first.assetKey);
+  stand(scout, 23.5, 17);
+  const sameGallery = (await view(scout, { assetKey: turn.assetKey })).publicScene;
+  assert.equal(sameGallery.assetKey, turn.assetKey);
+  assert.equal(sameGallery.assets, null);
+
+  // A visible actor must not replay a route from an unrevealed room,
+  // even if the gallery is straight enough to pass a sight ray.
+  stand(scout, 28, 26.5);
+  stand(priest, 40, 26.5);
+  const from = sceneActorPlacement(scene, priest);
+  stand(priest, 35, 26.5);
+  const to = sceneActorPlacement(scene, priest);
+  const watch = await view(scout);
+  assert.equal(watch.publicScene.actors.length, 2);
+  const moves = (start) =>
+    visibleMovementPresentations({
+      root: published.root,
+      scene,
+      library,
+      view: watch,
+      state: f.state,
+      updates: [
+        {
+          commandId: 'arrive_from_gallery',
+          tokenId: priest.id,
+          kind: 'move',
+          sceneRevision: f.state.sceneRevision,
+          charactersRevision: f.state.revision,
+          motion: { kind: 'walk', completed: true, from: start, route: [to] },
+        },
+      ],
+    });
+  stand(priest, 36, 26.5);
+  const near = sceneActorPlacement(scene, priest);
+  stand(priest, 35, 26.5);
+  assert.equal((await moves(near)).length, 1);
+  assert.deepEqual(await moves(from), []);
 });
 
 test('cloud portal projection keeps the destination and its occupants private', async (t) => {

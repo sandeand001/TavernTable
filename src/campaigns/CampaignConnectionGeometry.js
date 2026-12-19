@@ -10,6 +10,7 @@ import { TARGET_CREATURE_SIZES } from '../config/targeting/SpellProfiles.js';
 import { creatureBodyDimensions as windowCreatureDimensions } from '../entities/creatures/TokenMovement.js';
 import { facingAngleFromDirection } from '../entities/creatures/TokenMovement.js';
 import { isHearthfoldCastleHatch } from './HearthfoldCellarHatch.js';
+import { minsterEntrance } from '../config/assets/HearthfoldCastleMaps.js';
 
 export class ConnectionUnavailableError extends Error {}
 
@@ -46,6 +47,12 @@ export function logicalPassageInwardDirection(side) {
 }
 
 export function logicalDoorwayAlignment(passage, source, destination, from, to) {
+  const door = minsterEntrance(source.mapId, source);
+  if (door?.dx && door.dz) {
+    const sign = from.castleRoom ? 1 : -1;
+    const direction = { x: sign * door.dx, z: sign * door.dz };
+    return doorwayAlignment(direction, direction, exitsBuilding(passage, from, to));
+  }
   const inside = logicalPassageInwardDirection(source.side);
   return doorwayAlignment(
     { x: -inside.x, z: -inside.z },

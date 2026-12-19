@@ -388,7 +388,9 @@ export function compactSpiralTemplate(
     };
   };
   const lowerGuards = [];
-  const first = angles[1][0];
+  // On a shallow half-turn the near tip of the rail would project across
+  // the first tread. Start it over the first post instead of in the approach.
+  const first = sweep < 0.2 && !sharedLanding ? (angles[1][0] + angles[1][1]) / 2 : angles[1][0];
   const last = angles[count - 2][1];
   const segments = Math.ceil((last - first) / (Math.PI / 12));
   const railPoints = Array.from({ length: segments + 1 }, (_, index) => {

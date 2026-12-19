@@ -258,6 +258,15 @@ export async function generateSpireNativeCastleReview(gm) {
   );
 }
 
+export async function generateMinsterNativeCastleReview(gm) {
+  const { prepareMinsterNativeCastleReview } = await import('./HearthfoldMinster.js');
+  return generateHearthfoldPilot(
+    gm,
+    prepareMinsterNativeCastleReview,
+    'Minster Ward native castle review'
+  );
+}
+
 export async function generateHearthfoldBuildingShowcase(gm) {
   return generateHearthfoldPilot(gm, prepareHearthfoldBuildingShowcase, 'building showcase');
 }

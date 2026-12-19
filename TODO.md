@@ -1485,11 +1485,11 @@ props, not just the four initial shelf finishes.
         source packets total about 25.5 MB. Fourteen focused source/geometry
         regressions, lint, architectural layering and typed contracts pass.
         **Linked-room prototype - Technically verified, layout not accepted**:
-        Alder Court has 19 linked room maps plus its courtyard. Enclosed rooms
-        use real doors; intentionally open joins share a board. Host room
+        The first Alder Court had 19 linked room maps plus its courtyard.
+        Enclosed rooms used real doors; open joins shared a board. Host room
         rendering, physical stairs without an overlay, sprite travel and
-        save/reopen are reusable evidence, not design approval. Preserve both
-        review saves and keep the other five conversions paused.
+        save/reopen were reusable evidence, not design approval. Both review
+        saves were preserved and the other five conversions paused at that stage.
         **Interior reassessment - In progress**: the first sprite walkthrough
         found a backwards throne, an underfurnished great hall and direct
         doors from the hall into the archive and a bedroom-like space labelled
@@ -1537,7 +1537,7 @@ props, not just the four initial shelf finishes.
         invited-player door and stair travel. A closed door keeps the next
         room private; opening and entering preserves the movement outline.
         The earlier linked-room build and all six v1 source packets remain
-        intact. The other five conversions are not enabled.
+        intact. Only Alder was enabled at this checkpoint.
         The wall finish revision uses the existing camera cutaway on the room
         outline, including glazing, piers and attached hangings. Side windows
         and banners occupy clear bays; tapestries sit below the high windows,
@@ -1556,7 +1556,7 @@ props, not just the four initial shelf finishes.
         fixtures still read, and that stairs and doors remain recognizable in
         tighter rooms. Rendering changes must not affect collision, sight,
         or access to hidden rooms, floors and actors.
-        **Native exterior working review**: retain the source curtain,
+        **Alder Court - Native exterior accepted**: retain the source curtain,
         native gate and silhouette; use a real intake postern alongside the
         library door, and put the hall exterior bays above the private-wing
         roof. Four distinct outside thresholds map to real enlarged-room
@@ -1574,6 +1574,46 @@ props, not just the four initial shelf finishes.
         placement updates are batched during map changes. The original source
         packets and accepted campaign remain unchanged. No public generator or
         deployment is authorized.
+        **Three-Gate Bailey - Accepted**: the Cart and Well gates lead to
+        the paired Hall doors. Supply, household and watch stairs serve
+        separate routes, including the provision cellar and two custody
+        levels. The delivery and issue doors share a stock floor. Staff
+        lodging has one common room and a private four-bed room. Verified
+        the west guard-post stair door, curtain and gate decks, invited Hall
+        travel, faster exterior returns and saved reopening.
+        **Honour Spire - Accepted**: the 70-map residence has a raised Hall,
+        separate serving and clearing routes, a garden, guest gallery and
+        six conical towers. Verified the uniform moss-free grand stair,
+        two-way chapel/Vestry door selection, guest access and relocking,
+        continuous patrol and cold reopening with the 29 starting locks.
+        **Minster Ward - Implemented; playable acceptance pending**:
+        the approved 22-sheet study fits 46 surface uses, 93 occupied zones,
+        25 towers and three continuous dungeon floors into 122 maps across
+        three locations. The 4,118 placements include 984 scheduled pieces,
+        230 lights and 26 tabletop goods. The 32-seat Hall serves directly
+        from the hot kitchen; bulk preparation stays across the garden.
+        Start outside Market Gate with only the Manor grille down. Keep all
+        72 door locks, including the four guest bedrooms and the weaver's.
+        One tower unlock gives access to all four patrol circuits. The craft
+        hatch gives keyless access to D -> S1 -> S4 -> S3 -> S2 -> D.
+        Control the other four branches below ground. All three floors are
+        dry, with continuous stone paving across the four former water sites.
+        Room names and the overview use local floor numbers and room purposes
+        instead of construction heights. The Scout retains the Knight model
+        when removed from the map and can be placed again after reopening.
+        The DM sees the full level; invited
+        players see their current chamber or passage and short open exits.
+        Closed doors hide the far side. Verified 1,383 guest positions,
+        5,532 nearby floor samples, a 24-stop craft-to-civic round trip
+        and an invited descent of the Manor stair.
+        Verified 826 crossing directions, 85 exterior and 347 furnished
+        interior targets, all 18 galleries and twelve saved area changes.
+        Hosted checks cover private occupancy, eight independent gates,
+        patrol and exit framing, the market and dungeon circuit, stair
+        reload, Hall service, crypt and invited belfry ladder travel.
+        Review the separate market-day campaign before accepting Minster.
+        **Crownbridge Citadel and Mountain Stair Eyrie - Pending**:
+        return to a measured design study for each before implementation.
   - [ ] **Hearthfold-native architectural variation** - Consolidate the remaining
         settlement/castle design and approved-kit variation goals here. Create
         distinct layouts, silhouettes, rooflines, wall treatments, entrances,
@@ -4361,6 +4401,9 @@ tracked below; this is not a claim of production readiness.
       Player Characters and NPCs; group NPCs as Friendly, Neutral or Hostile.
       Only the DM creates characters, choosing a name, searchable available
       token appearance and PC/NPC type. Persist that appearance before placement.
+      When only the token has a model, save it before DM removal. For an
+      unplaced sheet missing a model, the DM can save a creature type on the
+      existing card without creating a second character.
       The DM can assign PCs or NPCs to multiple players at creation or later;
       players receive only their assigned records. DM dragging may move/transfer
       an existing token; players may place only unplaced assigned characters in

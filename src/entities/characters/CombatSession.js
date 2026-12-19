@@ -608,7 +608,8 @@ export default class CombatSession {
 
   status(token, travelMode = getTokenMovementBudgetMode(token), characterSnapshot = null) {
     const character = this._characterFor(token, characterSnapshot);
-    const state = this._state(token);
+    // Inspecting a new actor must not add a combat record to the next checkpoint.
+    const state = this.states.get(token) ?? createInitialCombatState();
     const speed = movementSpeed(character, travelMode);
     const total = Math.max(0, speed * (1 + state.dashes) + state.movementBonus);
     const isTurn = this.active && this.activeToken === token;
@@ -1636,7 +1637,7 @@ export default class CombatSession {
     if (this.active || this.library.rules.movementImpaired(character)) return 0;
     return remainingMovementFeet(
       movementSpeed(character, travelMode),
-      this._state(token).movementSpent
+      this.states.get(token)?.movementSpent ?? 0
     );
   }
 

@@ -127,7 +127,11 @@ export function interiorStairwellOpenings(gm) {
     return [];
   const entries = [];
   for (const passage of world.getLogicalPassages(mapId)) {
-    if (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind)) continue;
+    if (
+      (passage.castleStair ? !passage.open : passage.kind !== 'trap-door') &&
+      !['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind)
+    )
+      continue;
     const flight = world.getPlannedStairLayout(passage.id);
     if (!flight || flight.upperMapId !== mapId) continue;
     const opening = world.getPlannedShaftOpening(passage.id, mapId, {
@@ -236,7 +240,8 @@ export function createInteriorStairReliefGeometry({
     y: lower.originFeet.y - map.originFeet.y,
     z: upperExit.z - lowerExit.z,
   };
-  const floor = (upperHeight * upperElevationUnit * 5) / map.grid.tileWorldSize;
+  const floor =
+    flight.upper.landingFeet?.y ?? (upperHeight * upperElevationUnit * 5) / map.grid.tileWorldSize;
   const lowerHeight = lower.terrain.heights[flight.lower.zFeet / 5][flight.lower.xFeet / 5];
   const lowerFloor =
     (lowerHeight * lower.terrain.worldElevationUnit * 5) / lower.grid.tileWorldSize;
@@ -260,7 +265,7 @@ export function createInteriorStairReliefGeometry({
       z: Math.max(...corners.map((p) => p.z)),
     },
   };
-  const prefix = `${flight.lowerAreaId}:stairs:${flight.connectionId}:`;
+  const prefix = `${flight.castleFlight ?? `${flight.lowerAreaId}:stairs:${flight.connectionId}`}:`;
   const cavern = CAVERN_BIOME_KEYS.includes(map.terrain.biome);
   const appearance = cavern ? null : getConstructionAppearance(map.terrain.biome);
   const color = cavern ? cavernRockColor(map.terrain.biome) : appearance.wallColor;
@@ -278,10 +283,12 @@ export function createInteriorStairReliefGeometry({
     .volumes.filter(
       (volume) =>
         volume.operation === 'add' &&
-        volume.source === 'generated' &&
+        (flight.castleFlight || volume.source === 'generated') &&
         volume.id.startsWith(prefix) &&
         (!visibleSteps ||
           visibleSteps.has(volume.id.split(':').at(-1)) ||
+          (flight.castleFlight &&
+            (volume.id.endsWith(':landing') || volume.id.includes(':step-'))) ||
           volume.id.endsWith(':column'))
     )
     .map(

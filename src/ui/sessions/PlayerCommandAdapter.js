@@ -145,7 +145,7 @@ export default class PlayerCommandAdapter {
         return {
           allowed: false,
           code: 'appearance-required',
-          reason: 'Choose a canonical Next sprite before placement.',
+          reason: 'Ask the DM to save a creature type for this character before placement.',
         };
       return { allowed: true, code: 'allowed' };
     }

@@ -167,14 +167,17 @@ export class PlaceableMeshPool {
   snapshotVisibilityModels() {
     const models = new Map();
     const gm = this.gameManager;
-    if (
-      !this._captureVisibility &&
-      !gm?.campaignWorld?.getMap?.(gm.campaignMapId)?.building &&
-      !gm?.campaignWorld
-        ?.getLogicalPassages?.(gm.campaignMapId)
-        .some(({ kind }) => kind !== 'portal')
-    )
-      return [];
+    if (!this._captureVisibility) {
+      const world = gm?.campaignWorld;
+      const map = world?.getMapSnapshot?.(gm.campaignMapId) ?? world?.getMap?.(gm.campaignMapId);
+      // A connected floor can have only physical stairs, with no mapped doors.
+      if (
+        !map?.building &&
+        !map?.castleRoom &&
+        !world?.getLogicalPassages?.(gm.campaignMapId).some(({ kind }) => kind !== 'portal')
+      )
+        return [];
+    }
     for (const [key, metadata] of this._metadata) {
       const group = this._groups.get(key);
       if (!group || group.profile !== 'model') continue;

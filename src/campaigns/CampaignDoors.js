@@ -208,6 +208,12 @@ export function nearbyDoors(world, observer, options = {}) {
           canReachLeaf(map, cell)
         );
       if (passage.kind === 'trap-door') {
+        if (end.landingFeet) {
+          const hatch = world
+            .getInteriorHatches?.({ mapId: map.id })
+            .find((entry) => entry.id === passage.id);
+          if (hatch) return canReachLeaf(map, hatch);
+        }
         const hatch = world
           .getInteriorHatches()
           .find((hatch) => hatch.id === passage.id && hatch.projection);

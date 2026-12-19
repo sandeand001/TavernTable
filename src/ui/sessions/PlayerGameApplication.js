@@ -30,6 +30,12 @@ const samePresentedPlacement = (left, right) =>
   Number.isFinite(right?.facingAngle) &&
   Math.abs(left.facingAngle - right.facingAngle) < 1e-6;
 
+// Traversal can wait for the sprite without blocking other commands or
+// serializing the local animation promise into the host's receipt.
+function attachPresentation(receipt, presentation) {
+  Object.defineProperty(receipt, 'presentation', { value: presentation, configurable: true });
+}
+
 function assertObserverSelection(state, cachedAssets) {
   validatePlayerState(state, { cachedAssets });
   if (state.publicScene?.version !== 1 || state.scene !== null)
@@ -598,11 +604,7 @@ export default class PlayerGameApplication {
       ? { applied: true, reason: 'already-rendered' }
       : await this.showState(receipt.state, this.selectionVersion, { movement, doorway });
     if (!result.applied) return result;
-    if (result.presentation)
-      Object.defineProperty(receipt, 'presentation', {
-        value: result.presentation,
-        configurable: true,
-      });
+    if (result.presentation) attachPresentation(receipt, result.presentation);
     if (receipt.receipt.attackVisuals) {
       if (animate) {
         await result.presentation;
@@ -629,7 +631,7 @@ export default class PlayerGameApplication {
             ? this._presentReceiptRoll(receipt, command)
             : result.movementPresentation
         );
-        Object.defineProperty(receipt, 'presentation', { value: followup, configurable: true });
+        attachPresentation(receipt, followup);
         this.presentationTasks.add(followup);
         followup
           .catch((error) => {
@@ -817,6 +819,7 @@ export default class PlayerGameApplication {
       commandId: command.commandId,
       ...motion,
     });
+    attachPresentation(acknowledgement, presenting);
     this.presentationTasks.add(presenting);
     presenting
       .catch((error) => {

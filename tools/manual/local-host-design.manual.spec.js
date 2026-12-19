@@ -21,6 +21,7 @@ const {
   setBrowserTestTimeout,
   stopFixtureHost,
   test,
+  waitForPlayerApplication,
   waitForPlayerCheckpoint,
 } = require('../../tests/helpers/localHostBrowserFixtures.js');
 
@@ -7141,12 +7142,17 @@ async function checkCourtyardExit(client, exitYaw = -Math.PI / 2) {
 async function exerciseNativeGate(page, gateId) {
   const gates = await page.evaluate(async () => {
     const gm = window.gameManager;
-    const { ALDER_GATE, ALDER_GATE_MODEL } =
+    const { ALDER_GATE, ALDER_GATE_MODEL, alderGateFrame } =
       await import('/src/campaigns/HearthfoldAlderFittings.js');
     return gm.campaignWorld
       .getConnections(gm.campaignMapId)
       .filter(({ doorProfile }) => doorProfile === ALDER_GATE)
-      .map(({ id }) => ({ id, model: `ConstructionAsset:${id}:${ALDER_GATE_MODEL}` }));
+      .map((door) => ({
+        id: door.id,
+        open: door.open,
+        angle: alderGateFrame(door).angleRadians,
+        model: `ConstructionAsset:${door.id}:${ALDER_GATE_MODEL}`,
+      }));
   });
   const gate = gateId ? gates.find(({ id }) => id === gateId) : gates[0];
   await page.waitForFunction((gates) => {
@@ -7156,11 +7162,17 @@ async function exerciseNativeGate(page, gateId) {
         !!scene.getObjectByName(model) && !!scene.getObjectByName(`LogicalDoorControlHit:${id}`)
     );
   }, gates);
-  const leverPoint = await page.evaluate(({ id }) => {
+  const leverPoint = await page.evaluate(({ id, angle }) => {
     const gm = window.gameManager;
     const manager = gm.threeSceneManager;
     const target = manager.scene.getObjectByName(`LogicalDoorControlHit:${id}`).position.clone();
-    manager.camera.position.set(target.x + 0.6, target.y + 2.5, target.z + 4);
+    // Stand on the protected approach. A longer ray starts inside the
+    // neighbouring building on the Orchard side of the ward.
+    manager.camera.position.set(
+      target.x + 2 * Math.sin(angle),
+      target.y + 1,
+      target.z + 2 * Math.cos(angle)
+    );
     manager.camera.lookAt(target);
     manager.camera.updateMatrixWorld(true);
     manager.scene.updateMatrixWorld(true);
@@ -7173,38 +7185,46 @@ async function exerciseNativeGate(page, gateId) {
       throw new Error('The gate lever is not selectable');
     return { x, y };
   }, gate);
-  const waitForGates = (lowered) =>
+  const waitForGates = (open) =>
     page.waitForFunction(
-      async ({ gates, lowered }) => {
+      async (gates) => {
         const { ALDER_GRATE_FIT } =
           await import('/src/config/assets/HearthfoldAlderTurretAssets.js');
         const gm = window.gameManager;
         const unit = gm.spatial.tileWorldSize / 5 / 0.3;
-        return gates.every(({ id, model }) => {
-          const { sill, rise, beam, roof } = id.endsWith(':spire-exterior:honour:portcullis')
-            ? { sill: 0.012, rise: 4.038, beam: 4.422, roof: 9.2 }
-            : ALDER_GRATE_FIT;
-          const grate = gm.threeSceneManager.scene.getObjectByName(model);
-          const box = new gm.threeSceneManager.three.Box3().setFromObject(grate);
-          const lift = id === lowered ? 0 : rise;
-          return (
-            Math.abs(box.min.y / unit - sill - lift) < 0.015 &&
-            Math.abs(box.max.y / unit - beam - lift) < 0.015 &&
-            box.max.y < roof * unit
-          );
-        });
+        const doors = gm.campaignWorld.getConnections(gm.campaignMapId);
+        return (
+          !gm.campaignViewBusy &&
+          gates.every(({ id, model, open }) => {
+            const { sill, rise, beam, roof } = /:(spire|minster)-exterior:/.test(id)
+              ? { sill: 0.012, rise: 4.038, beam: 4.422, roof: 9.2 }
+              : ALDER_GRATE_FIT;
+            const grate = gm.threeSceneManager.scene.getObjectByName(model);
+            if (!grate || doors.find((d) => d.id === id)?.open !== open) return false;
+            const box = new gm.threeSceneManager.three.Box3().setFromObject(grate);
+            const lift = open ? rise : 0;
+            return (
+              Math.abs(box.min.y / unit - sill - lift) < 0.015 &&
+              Math.abs(box.max.y / unit - beam - lift) < 0.015 &&
+              box.max.y < roof * unit
+            );
+          })
+        );
       },
-      { gates, lowered }
+      gates.map((g) => (g.id === gate.id ? { ...g, open } : g))
     );
   const gateControl = page.getByRole('dialog', { name: 'Traversal options' });
+  const control = (raise) =>
+    gateControl.getByRole('button', { name: raise ? 'Raise gate' : 'Lower gate', exact: true });
   await page.mouse.click(leverPoint.x, leverPoint.y);
-  await gateControl.getByRole('button', { name: 'Lower gate', exact: true }).click();
-  await waitForGates(gate.id);
-  const raise = gateControl.getByRole('button', { name: 'Raise gate', exact: true });
-  if (!(await raise.isVisible())) await page.mouse.click(leverPoint.x, leverPoint.y);
-  await raise.click();
-  await waitForGates(null);
+  for (const open of [!gate.open, gate.open]) {
+    await control(open).click();
+    await waitForGates(open);
+    // Saving hides the popup and replaces its controls after the grille moves.
+    await expect(control(!open)).toBeEnabled({ timeout: 30000 });
+  }
   await page.keyboard.press('Escape');
+  await expect(gateControl).toBeHidden();
 }
 
 test('Alder native ward reaches the wall walks and gate deck through playable turrets', async ({
@@ -8506,7 +8526,7 @@ async function walkCastleRoute({ tokenId, steps }) {
         new Error(
           `${current().name}: cannot walk from ${JSON.stringify(start)} to ${JSON.stringify(point)}; stopped at ${JSON.stringify(token.world)}`
         );
-      if (leg === 5) throw blocked();
+      if (leg === 10) throw blocked();
       const move = await gm.token3DAdapter.requestMoveToSurface(token, {
         point,
         normal: { x: 0, y: 1, z: 0 },
@@ -8553,20 +8573,23 @@ async function walkCastleRoute({ tokenId, steps }) {
       await walk(mapFeetToLocalWorld(map, { ...feet, y: support.heightFeet }));
       continue;
     }
-    const suffix = step.approach ?? step;
+    const suffix = step.approach ?? step.cross ?? step;
     const link = [...world.getConnections(map.id), ...world.getLogicalPassages(map.id)].find((c) =>
       c.id.endsWith(`:${suffix}`)
     );
     if (!link) throw new Error(`No ${suffix} from ${map.name}`);
-    const end = link.ends.find((e) => e.mapId === map.id);
-    const destination = link.ends.find((e) => e.mapId !== map.id);
+    const local = link.ends.every((e) => e.mapId === map.id);
+    const end = local ? link.ends[step.side] : link.ends.find((e) => e.mapId === map.id);
+    if (!end) throw new Error(`Choose a source side for ${suffix}`);
+    const destination = link.ends.find((e) => e !== end);
     await walk(
       end.positionFeet
         ? mapFeetToLocalWorld(map, end.positionFeet)
         : logicalPassageEndpoint(map, end).world
     );
     if (step.approach) continue;
-    if (link.kind === 'door' && !link.open) {
+    if (link.castleStair && link.locked) throw new Error(`Unexpected locked stair at ${suffix}`);
+    if ((link.kind === 'door' || link.castleStair) && !link.open) {
       if (link.doorProfile === 'hearthfold-castle-barred-cell-door') box(link.id);
       await open(link);
     }
@@ -8584,8 +8607,20 @@ async function walkCastleRoute({ tokenId, steps }) {
         throw new Error('The hatch rim moved with the lid');
     }
     await travelCampaignConnection(gm, actor(), link.id);
+    if (link.castleStair && actor().mapId === map.id) {
+      // A normal turn can end just below the open lid.
+      if (actor().world.y <= 0) throw new Error(`Did not climb ${suffix}`);
+      await travelCampaignConnection(gm, actor(), link.id);
+    }
     if (gm.campaignMapId !== destination.mapId || actor().mapId !== destination.mapId)
-      throw new Error(`Lost the sprite at ${step}`);
+      throw new Error(`Lost the sprite at ${suffix}`);
+    if (local) {
+      const target = mapFeetToLocalWorld(map, destination.positionFeet);
+      if (Math.hypot(target.x - actor().world.x, target.z - actor().world.z) > 1e-5)
+        throw new Error(`Did not cross ${suffix}`);
+    }
+    if (link.castleStair && destination === link.ends[0])
+      await walk(mapFeetToLocalWorld(current(), destination.landingFeet));
     if (hatch && destination.mapId === hatch.mapId) {
       const lid = box(hatch.id);
       if (lid.max.y - lid.min.y < map.grid.tileWorldSize)
@@ -8607,8 +8642,12 @@ async function withCastleReview(page, castle, visit) {
     !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
     'The private Hearthfold preview key is not configured'
   );
-  setBrowserTestTimeout(720000);
-  const spire = castle === 'Honour Spire';
+  const [generator, gateCount] = {
+    'Honour Spire': ['generateSpireNativeCastleReview', 1],
+    'Three-Gate Bailey': ['generateBaileyNativeCastleReview', 2],
+    'Minster Ward': ['generateMinsterNativeCastleReview', 8],
+  }[castle];
+  setBrowserTestTimeout(castle === 'Minster Ward' ? 1200000 : 720000);
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-castle-'));
   const campaign = `${castle} walkthrough`;
   const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
@@ -8625,24 +8664,22 @@ async function withCastleReview(page, castle, visit) {
     return url;
   };
   try {
-    await signIn();
+    const url = await signIn();
     await picker.getByLabel('Campaign name', { exact: true }).fill(campaign);
     await picker.getByLabel('Campaign ruleset').selectOption('2014');
     await picker.getByRole('button', { name: 'Create & open campaign' }).click();
     await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-    const gates = await page.evaluate(async (spire) => {
+    const gates = await page.evaluate(async (generator) => {
       const gm = window.gameManager;
-      const { generateBaileyNativeCastleReview, generateSpireNativeCastleReview } =
-        await import('/src/campaigns/CampaignBiomeGeneration.js');
+      const generators = await import('/src/campaigns/CampaignBiomeGeneration.js');
       const { ALDER_GATE } = await import('/src/campaigns/HearthfoldAlderFittings.js');
-      const generate = spire ? generateSpireNativeCastleReview : generateBaileyNativeCastleReview;
-      await generate(gm);
+      await generators[generator](gm);
       return gm.campaignWorld
         .getConnections(gm.campaignMapId)
         .filter((o) => o.doorProfile === ALDER_GATE)
         .map((o) => o.id);
-    }, spire);
-    expect(gates).toHaveLength(spire ? 1 : 2);
+    }, generator);
+    expect(gates).toHaveLength(gateCount);
     const controls = page.locator('.campaign-map-controls');
     await controls.locator('summary').click();
     await controls.getByLabel('Movement measurement').selectOption('physical');
@@ -8668,36 +8705,45 @@ async function withCastleReview(page, castle, visit) {
       await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
       return url;
     };
-    await visit({ gates, restart });
+    await visit({ gates, restart, url });
   } finally {
     await stopFixtureHost(host?.childProcess);
     await fs.rm(directory, { recursive: true, force: true });
   }
 }
 
-async function startCastleWalk(page) {
-  const scout = await page.evaluate(async () => {
+async function startCastleWalk(page, start) {
+  const scout = await page.evaluate(async (start) => {
     const gm = window.gameManager;
     const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
     const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
     const library = gm.characterServices.library;
     const spire = gm.campaignMapId.endsWith(':spire-exterior');
-    const characterId = await library.create(spire ? 'Spire Scout' : 'Bailey Scout');
+    const minster = gm.campaignMapId.endsWith(':minster-exterior');
+    const characterId = await library.create(
+      minster ? 'Minster Scout' : spire ? 'Spire Scout' : 'Bailey Scout',
+      { tokenAppearance: 'knight' }
+    );
     await library.flush();
-    const { mapFeetToLocalWorld } = await import('/src/campaigns/CampaignCoordinates.js');
+    const { mapFeetToLocalWorld, campaignToMapFeet } =
+      await import('/src/campaigns/CampaignCoordinates.js');
     const ward = gm.campaignWorld.getMapSnapshot(gm.campaignMapId);
-    const [col, row] = spire ? [22, 3] : [31, 6];
-    const x = col * 5 + 2.5,
-      z = row * 5 + 2.5;
+    const [east, north] = start ?? [65, -28];
+    const { x, z } = minster
+      ? campaignToMapFeet(ward, { x: east / 0.3, y: 0, z: north / 0.3 })
+      : spire
+        ? { x: 112.5, z: 17.5 }
+        : { x: 157.5, z: 32.5 };
+    const col = Math.floor(x / 5),
+      row = Math.floor(z / 5);
     const road = gm.terrainEngine.geometry.findSupport(x, z, { belowFeet: 1, clearanceFeet: 5 });
     const point = mapFeetToLocalWorld(ward, { x, y: road.heightFeet, z });
     const { token } = await placeSavedCharacter(gm, characterId, col, row, {
-      appearance: 'knight',
       surface: { kind: 'floor', mapId: ward.id, point },
     });
     await changeCampaignView(gm, { focusTokenId: token.id });
     return { tokenId: token.id, characterId, ward: gm.campaignMapId };
-  });
+  }, start);
   const walk = (title, steps) =>
     test.step(title, () => page.evaluate(walkCastleRoute, { tokenId: scout.tokenId, steps }));
   return { scout, walk };
@@ -8749,7 +8795,7 @@ async function castleCheckpoint(tokenId) {
   };
 }
 
-async function inviteCastleScout(page, browser, url, scout, visit) {
+async function inviteCastleScout(page, browser, url, scout, visit, area = scout.ward) {
   const invitation = await page.evaluate(async (characterId) => {
     const gm = window.gameManager;
     const { store } = gm.characterServices.library;
@@ -8765,8 +8811,13 @@ async function inviteCastleScout(page, browser, url, scout, visit) {
     const guest = await playerContext.newPage();
     await openPlayerPage(guest, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
     expect(
-      await guest.evaluate(() => window.gameManager.campaignWorld.listMaps().map((m) => m.id))
-    ).toEqual([scout.ward]);
+      await guest.evaluate(() =>
+        window.gameManager.campaignWorld
+          .listMaps()
+          .map((m) => m.id)
+          .sort()
+      )
+    ).toEqual([].concat(area).sort());
     await visit(guest);
     await expectNoSceneErrors(guest);
   } finally {
@@ -8991,7 +9042,7 @@ test('Three-Gate Bailey connects the working yard by curtain walk and Cart Gate 
   });
 });
 
-async function checkSpireExit(page, scout, yaw) {
+async function checkCastleExit(page, scout, yaw) {
   const arrival = await page.evaluate((id) => {
     const gm = window.gameManager;
     const { world, facingAngle, mapId } = gm.placedTokens.find((t) => t.id === id);
@@ -9081,10 +9132,639 @@ async function exerciseSpireGarden(page, guest, scout, entrance) {
       )
       .toEqual({ map: target, position, moving: false });
   }
-  await checkSpireExit(guest, scout, 0);
+  await checkCastleExit(guest, scout, 0);
   await control('Close & lock door', true);
   await denied();
 }
+
+async function clickCastleLeaf(page, id) {
+  const hit = await page.evaluate(async (id) => {
+    const gm = window.gameManager;
+    const { camera, three, scene, canvas } = gm.threeSceneManager;
+    await gm.placeableMeshPool.whenSettled();
+    scene.updateMatrixWorld(true);
+    const leaf = scene.getObjectByName(`MapDoors:${id}`);
+    if (!leaf?.visible || !leaf.material.map || scene.getObjectByName(`LogicalHatch:${id}`))
+      throw new Error(`Missing or obscured native leaf ${id}`);
+    const bounds = new three.Box3().setFromObject(leaf);
+    const target = bounds.getCenter(new three.Vector3());
+    const size = bounds.getSize(new three.Vector3());
+    camera.position
+      .copy(target)
+      .add(size.y < 0.5 ? new three.Vector3(0.25, 3, 0.1) : new three.Vector3(1.2, 0.9, -1.6));
+    camera.lookAt(target);
+    camera.updateMatrixWorld(true);
+    const rect = canvas.getBoundingClientRect();
+    const p = target.project(camera);
+    const x = rect.left + ((1 + p.x) * rect.width) / 2,
+      y = rect.top + ((1 - p.y) * rect.height) / 2;
+    return { id: gm.pickingService.pickConnectionSync(x, y)?.connection.id, x, y };
+  }, id);
+  expect(hit.id).toBe(id);
+  await page.mouse.click(hit.x, hit.y);
+}
+
+async function walkCastlePlayer(page, guest, scout, point) {
+  await guest.evaluate(
+    async ({ tokenId, point }) => {
+      const gm = window.gameManager,
+        token = gm.placedTokens.find((t) => t.id === tokenId);
+      const support = gm.campaignWorld.findLocalSupport(gm.campaignMapId, point, {
+        geometry: gm.terrainEngine.geometry,
+        clearanceFeet: 5,
+      });
+      const target = gm.spatial.worldToGrid(point.x, point.z);
+      target.wallSurface = { point, kind: 'floor', surfaceId: support.id };
+      const receipt = await gm.playerInput.requestMove(token, target);
+      await receipt.presentation;
+    },
+    { tokenId: scout.tokenId, point }
+  );
+  await waitForPlayerCheckpoint(guest, page);
+}
+
+function castlePosition(point, digits = 10) {
+  return Object.fromEntries(
+    Object.entries(point).map(([axis, value]) => [axis, expect.closeTo(value, digits)])
+  );
+}
+
+test('Minster Ward keeps a guest bedroom private across unlock, entry, return and relock', async ({
+  page,
+  browser,
+}) => {
+  await withCastleReview(page, 'Minster Ward', async ({ url }) => {
+    const { scout, walk } = await startCastleWalk(page, [-18, 17]);
+    await walk('Public reception to the sitting gallery', [
+      'guest-entry-25',
+      'guest:stair:MU22',
+      [-8.3, 23.88, 3],
+      { approach: 'guest3:door:inn3-east3', side: 0 },
+    ]);
+    const bedroom = await page.evaluate(async (scout) => {
+      const gm = window.gameManager;
+      const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+      const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
+      const { mapFeetToLocalWorld } = await import('/src/campaigns/CampaignCoordinates.js');
+      const map = gm.campaignWorld.getMapSnapshot(gm.campaignMapId);
+      const door = gm.campaignWorld
+        .getConnections(map.id)
+        .find((d) => d.id.endsWith(':inn3-east3'));
+      const library = gm.characterServices.library;
+      const guest = await library.create('Private lodger');
+      await library.flush();
+      const point = mapFeetToLocalWorld(map, { x: 50.25, y: 0, z: 32 });
+      const { token } = await placeSavedCharacter(gm, guest, 10, 6, {
+        appearance: 'knight',
+        surface: { kind: 'floor', mapId: map.id, point },
+      });
+      await changeCampaignView(gm, { focusTokenId: scout.tokenId });
+      await gm.sceneAutosave.flush();
+      return {
+        id: door.id,
+        map: map.id,
+        lodger: token.id,
+        ends: door.ends.map((e) => mapFeetToLocalWorld(map, e.positionFeet)),
+      };
+    }, scout);
+    await inviteCastleScout(
+      page,
+      browser,
+      url,
+      scout,
+      async (guest) => {
+        const popup = guest.getByRole('dialog', { name: 'Traversal options' });
+        const view = async (client) =>
+          client.evaluate(
+            ({ scout, bedroom }) => {
+              const gm = window.gameManager;
+              const actor = gm.placedTokens.find((t) => t.id === scout.tokenId);
+              const door = gm.campaignWorld
+                .getConnections(bedroom.map)
+                .find((d) => d.id === bedroom.id);
+              return {
+                map: actor.mapId,
+                position: actor.world,
+                facing: actor.facingAngle,
+                open: door.open,
+                locked: door.locked,
+                moving: gm.token3DAdapter.isMovementInProgress(actor),
+                seesLodger: gm.placedTokens.some((t) => t.id === bedroom.lodger),
+              };
+            },
+            { scout, bedroom }
+          );
+        const sync = async (index, open, locked) => {
+          await expect
+            .poll(() => view(guest), { timeout: 45000 })
+            .toMatchObject({
+              map: bedroom.map,
+              position: castlePosition(bedroom.ends[index], 5),
+              open,
+              locked,
+              moving: false,
+              seesLodger: open,
+            });
+          const { facing, position } = await view(guest);
+          await expect
+            .poll(() => view(page), { timeout: 45000 })
+            .toMatchObject({ facing, position, open, locked, moving: false, seesLodger: true });
+        };
+        const dm = async (action) => {
+          await page.bringToFront();
+          await clickCastleLeaf(page, bedroom.id);
+          const panel = page.getByRole('dialog', { name: 'Traversal options' });
+          await panel.getByRole('button', { name: action, exact: true }).click();
+          await page.waitForFunction(() => !window.gameManager.campaignViewBusy);
+          await page.keyboard.press('Escape');
+          await guest.bringToFront();
+        };
+        await sync(0, false, true);
+        await clickCastleLeaf(guest, bedroom.id);
+        const open = popup.getByRole('button', { name: 'Open door', exact: true });
+        await expect(open).toBeDisabled();
+        await expect(open).toHaveAttribute('title', /Ask the DM/);
+        await expect(popup.getByRole('button', { name: 'Unlock door' })).toHaveCount(0);
+        await dm('Unlock door');
+        await sync(0, false, false);
+        await expect(open).toBeEnabled();
+        await open.click();
+        await waitForPlayerCheckpoint(guest, page);
+        await sync(0, true, false);
+        await guest.keyboard.press('Escape');
+        // Local partitions have no map transition. Walk through the actual opening.
+        for (const index of [1, 0]) {
+          await walkCastlePlayer(page, guest, scout, bedroom.ends[index]);
+          await sync(index, true, false);
+        }
+        await dm('Close & lock door');
+        await sync(0, false, true);
+        await clickCastleLeaf(guest, bedroom.id);
+        await expect(open).toBeDisabled();
+        await expect(open).toHaveAttribute('title', /Ask the DM/);
+      },
+      bedroom.map
+    );
+    await expectNoSceneErrors(page);
+  });
+});
+
+test('Minster Ward guards the Market flank and connects the Foundry wall to the central watch', async ({
+  page,
+}) => {
+  await withCastleReview(page, 'Minster Ward', async () => {
+    const { scout, walk } = await startCastleWalk(page);
+    await walk('Market entrance to the north patrol', [
+      [56, -28],
+      [52, -28],
+      'turret-m-north-0:door:ward',
+      'turret-m-north-0:stair:turret-m-north-1',
+      'turret-m-north-1:door:north',
+      'turret-e-1:door:south',
+      'turret-e-1:door:west',
+    ]);
+    await walk('Over Foundry and into the four-way watch', [
+      'turret-2-east-1:door:east',
+      'turret-2-east-1:stair:turret-2-east-2',
+      'turret-2-east-2:door:gate',
+      'turret-2-west-2:door:gate',
+      'turret-2-west-1:stair:turret-2-west-2',
+      'turret-2-west-1:door:west',
+      'hub4-entry-1',
+      'hub:stair:MU1',
+    ]);
+    const locked = await page.evaluate(() => {
+      const world = window.gameManager.campaignWorld;
+      return {
+        watch: world.getLogicalPassages().find((p) => p.id.endsWith(':hub-entry-0')).locked,
+        guards: world.getConnections().filter((c) => c.id.endsWith(':door:ward') && c.locked)
+          .length,
+      };
+    });
+    expect(locked).toEqual({ watch: true, guards: 23 });
+    await walk('Unlock the separate street exit', ['hub-entry-0']);
+    await checkCastleExit(page, scout, -Math.PI / 4);
+    await expectNoSceneErrors(page);
+  });
+});
+
+test('Minster Ward runs eight independent grilles and restores market day', async ({ page }) => {
+  await withCastleReview(page, 'Minster Ward', async ({ gates }) => {
+    for (const id of gates) await test.step(id, () => exerciseNativeGate(page, id));
+    await expectNoSceneErrors(page);
+  });
+});
+
+test('Minster Ward links Market Gate to the keyless circuit on all three levels', async ({
+  page,
+}) => {
+  await withCastleReview(page, 'Minster Ward', async () => {
+    const { scout, walk } = await startCastleWalk(page);
+    const room = scout.ward.replace(/-exterior$/, '');
+    await walk('Market street and hall frontage', [
+      [56, -28],
+      [28, -28],
+      [11, -28],
+      { approach: 'market-entry-15' },
+    ]);
+    const popup = page.getByRole('dialog', { name: 'Traversal options' });
+    await clickCastleLeaf(page, `${room}:market:door:market-entry-15`);
+    await popup.getByRole('button', { name: 'Open door', exact: true }).click();
+    await expect(popup.getByRole('button', { name: 'Close door', exact: true })).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await walk('Into the public stalls', ['market-entry-15']);
+    await clickLogicalBuildingDoor(page, `${room}:market:window:84`, false);
+    await expect(popup).toContainText(/window/i);
+    await page.keyboard.press('Escape');
+    await walk('Out the second door', ['market-entry-16']);
+    await checkCastleExit(page, scout, 0);
+    await walk('Foundry gate to the hatch in the craft yard', [
+      [16, -18.75],
+      [28, -18.75],
+      [28, 0],
+      [28, 27],
+      [33, 27],
+      { approach: 'b1:stair:D' },
+    ]);
+    const locks = () =>
+      page.evaluate(() => {
+        const world = window.gameManager.campaignWorld;
+        return [...world.getConnections(), ...world.getLogicalPassages()]
+          .filter((c) => c.locked)
+          .map((c) => c.id)
+          .sort();
+      });
+    const before = await locks();
+    expect(before).toHaveLength(72);
+    const lid = `${room}:b1:stair:D`;
+    await clickCastleLeaf(page, lid);
+    await popup.getByRole('button', { name: 'Open hatch' }).click();
+    await page.waitForFunction(
+      (id) =>
+        !!window.gameManager.threeSceneManager.scene.getObjectByName(`InteriorStairPreview:${id}`),
+      lid
+    );
+    await page.keyboard.press('Escape');
+    await walk('B1 ring: craft to civic', [
+      'b1:stair:D',
+      [28, 26.5, -4],
+      [23, 23, -4],
+      [24, 12, -4],
+      [28, 0, -4],
+      [30.5, -16, -4],
+    ]);
+    await walk('B2 east depot to B3', [
+      'b2:stair:S1',
+      [33.5, -14, -8],
+      [33.5, -8, -8],
+      'b3:stair:S4',
+    ]);
+    await walk('Through the sluice vault and buried hall', [
+      [24, -10, -12],
+      [12, -12, -12],
+      [-8, -10, -12],
+      [-20, -4, -12],
+      [-10, 1, -12],
+      [-3, 7, -12],
+      [0, 11, -12],
+      'b3:stair:S3',
+    ]);
+    await walk('Dry western ledge and the manor stair', [
+      [-5, 12, -8],
+      [-12, 6.5, -8],
+      [-24, 6.5, -8],
+      [-29.5, 6.5, -8],
+      [-29.5, 13.5, -8],
+      [-31, 22, -8],
+      'b2:stair:S2',
+    ]);
+    await walk('Finish the ring and return to day', [
+      [-25.5, 28, -4],
+      [-22, 26, -4],
+      [-9, 25, -4],
+      [0, 28, -4],
+      [12, 26, -4],
+      [28, 26.5, -4],
+      'b1:stair:D',
+    ]);
+    expect(await page.evaluate(() => window.gameManager.campaignMapId)).toBe(scout.ward);
+    expect(await locks()).toEqual(before);
+    await expectNoSceneErrors(page);
+  });
+});
+
+async function clickCastleStep(page, id) {
+  const hit = await page.evaluate((id) => {
+    const gm = window.gameManager;
+    const { scene, camera, canvas, three } = gm.threeSceneManager;
+    const foot = scene.getObjectByName(`LogicalStairFootHit:${id}`);
+    const points = foot.geometry.getAttribute('position');
+    const target = new three.Vector3();
+    for (let i = points.count - 3; i < points.count; i++)
+      target.add(new three.Vector3().fromBufferAttribute(points, i));
+    target.divideScalar(3);
+    camera.position.copy(target).add(new three.Vector3(0, 1.5, -0.08));
+    camera.lookAt(target);
+    camera.updateMatrixWorld(true);
+    scene.updateMatrixWorld(true);
+    const rect = canvas.getBoundingClientRect(),
+      p = target.project(camera);
+    const x = rect.left + ((1 + p.x) * rect.width) / 2,
+      y = rect.top + ((1 - p.y) * rect.height) / 2;
+    return { id: gm.pickingService.pickConnectionSync(x, y)?.connection.id, x, y };
+  }, id);
+  expect(hit.id).toBe(id);
+  await page.mouse.click(hit.x, hit.y);
+}
+
+test('Minster Ward lets an invited Scout work the craft hatch from both landings and resume on a tread', async ({
+  page,
+  browser,
+}) => {
+  await withCastleReview(page, 'Minster Ward', async ({ url }) => {
+    const { scout, walk } = await startCastleWalk(page, [33, 27]);
+    await walk('Step onto the craft landing', [{ approach: 'b1:stair:D' }]);
+    const { id, below, lower, upper, crypt, passage } = await page.evaluate(async () => {
+      const gm = window.gameManager;
+      const { mapFeetToLocalWorld, campaignToLocalWorld } =
+        await import('/src/campaigns/CampaignCoordinates.js');
+      const { id, ends } = gm.campaignWorld.getLogicalPassages().find((p) => p.castleStair === 'D');
+      const [lower, upper] = ends.map((e) =>
+        mapFeetToLocalWorld(gm.campaignWorld.getMapSnapshot(e.mapId), e.landingFeet)
+      );
+      const board = gm.campaignWorld.getMapSnapshot(ends[0].mapId);
+      const site = (x, z) =>
+        campaignToLocalWorld(board, { x: x / 0.3, y: board.originFeet.y, z: z / 0.3 });
+      return {
+        id,
+        below: board.id,
+        lower,
+        upper,
+        crypt: site(-42, -37),
+        passage: [site(28, 26.5), site(25, 25), site(23, 23), site(23.5, 17)],
+      };
+    });
+    await inviteCastleScout(page, browser, url, scout, async (guest) => {
+      const dialog = guest.getByRole('dialog', { name: 'Traversal options' });
+      const position = (client) =>
+        client.evaluate(
+          ({ id, tokenId }) => {
+            const gm = window.gameManager;
+            const actor = gm.placedTokens.find((t) => t.id === tokenId);
+            const p = gm.campaignWorld
+              .getLogicalPassages(gm.campaignMapId)
+              .find((p) => p.id === id);
+            return {
+              area: actor.mapId,
+              world: actor.world,
+              open: p.open,
+              facing: actor.facingAngle,
+            };
+          },
+          { id, tokenId: scout.tokenId }
+        );
+      const synced = async (area, open) => {
+        await waitForPlayerCheckpoint(guest, page);
+        const state = await position(guest);
+        expect(state).toMatchObject({ area, open });
+        // Local and campaign feet round-trip through different floor origins.
+        await expect
+          .poll(() => position(page), { timeout: 45000 })
+          .toEqual({ ...state, world: castlePosition(state.world) });
+        expect(
+          await guest.evaluate(() => window.gameManager.campaignWorld.listMaps().map((m) => m.id))
+        ).toEqual([area]);
+        return state.world;
+      };
+      const operate = async (area, open) => {
+        await dialog
+          .getByRole('button', { name: open ? 'Open hatch' : 'Close hatch', exact: true })
+          .click();
+        await guest.waitForFunction(
+          ({ id, open }) => {
+            const gm = window.gameManager;
+            return (
+              gm.campaignWorld.getLogicalPassages(gm.campaignMapId).find((p) => p.id === id)
+                ?.open === open
+            );
+          },
+          { id, open }
+        );
+        await synced(area, open);
+        await guest.keyboard.press('Escape');
+      };
+      const cross = async (area) => {
+        await dialog.getByRole('button', { name: /^Walk stairs/ }).click();
+        return synced(area, true);
+      };
+      await clickCastleLeaf(guest, id);
+      await operate(scout.ward, true);
+      await guest.waitForFunction(
+        (id) =>
+          !!window.gameManager.threeSceneManager.scene.getObjectByName(
+            `InteriorStairPreview:${id}`
+          ),
+        id
+      );
+      await clickLogicalStair(guest, id, true);
+      const first = await cross(below);
+      expect(first.y).toBeGreaterThan(lower.y);
+      await walkCastlePlayer(page, guest, scout, lower);
+      expect(await synced(below, true)).toEqual(castlePosition(lower));
+      const visibleBelow = (client) =>
+        client.evaluate(
+          ({ below, lower, crypt }) => {
+            const world = window.gameManager.campaignWorld;
+            const { terrain } = world.getMapSnapshot(below);
+            const geometry = world.getMapGeometry(below);
+            const floor = (point) =>
+              !!world.findLocalSupport(below, point, { geometry, clearanceFeet: 5 });
+            return {
+              craft: floor(lower),
+              crypt: floor(crypt),
+              tombs: terrain.placeables.filter((p) => p.modelKey.includes('sarcophagus')).length,
+              doors: world.getConnections(below).filter((c) => c.kind === 'door').length,
+              stairs: world.getLogicalPassages(below).map((p) => p.id),
+            };
+          },
+          { below, lower, crypt }
+        );
+      expect(await visibleBelow(page)).toMatchObject({
+        craft: true,
+        crypt: true,
+        tombs: 6,
+        doors: 4,
+      });
+      const craft = { craft: true, crypt: false, tombs: 0, doors: 0, stairs: [id] };
+      expect(await visibleBelow(guest)).toEqual(craft);
+      for (const point of passage) await walkCastlePlayer(page, guest, scout, point);
+      expect(await visibleBelow(guest)).toEqual({ ...craft, craft: false, stairs: [] });
+      for (const point of [...passage.slice(0, -1).reverse(), lower])
+        await walkCastlePlayer(page, guest, scout, point);
+      expect(await synced(below, true)).toEqual(castlePosition(lower));
+      expect(await visibleBelow(guest)).toEqual(craft);
+      for (const open of [false, true]) {
+        await clickCastleStep(guest, id);
+        await operate(below, open);
+      }
+      await clickCastleStep(guest, id);
+      const stop = await cross(below);
+      expect(stop.y).toBeGreaterThan(first.y);
+      await expectNoSceneErrors(guest);
+      await guest.reload();
+      await waitForPlayerApplication(guest);
+      expect(await synced(below, true)).toEqual(castlePosition(stop));
+      await clickCastleStep(guest, id);
+      expect(await cross(scout.ward)).toEqual(castlePosition(upper));
+      await clickLogicalStair(guest, id, true);
+      await operate(scout.ward, false);
+    });
+    await expectNoSceneErrors(page);
+  });
+});
+
+async function clickAlarmRung(page, id, level) {
+  const hit = await page.evaluate(async (level) => {
+    const gm = window.gameManager;
+    const { scene, camera, canvas, three } = gm.threeSceneManager;
+    await gm.placeableMeshPool.whenSettled();
+    scene.updateMatrixWorld(true);
+    const part = scene.getObjectByName(`Placeables:hearthfold-minster-alarm-ladder-${level}`);
+    if (!part?.visible || part.count !== 1)
+      throw new Error(`Missing alarm ladder on level ${level}`);
+    const bounds = new three.Box3().setFromObject(part);
+    const center = bounds.getCenter(new three.Vector3());
+    // The invited player sees both floors here. Stay below the upper deck.
+    camera.position.copy(center).add(new three.Vector3(0.75, 0.85, -1.95));
+    camera.lookAt(center);
+    camera.updateMatrixWorld(true);
+    // Aim between the rails, at a rung clear of the Scout on each landing.
+    const rung = new three.Vector3().lerpVectors(bounds.min, bounds.max, 0.58);
+    rung.x = center.x;
+    const p = rung.project(camera);
+    const rect = canvas.getBoundingClientRect();
+    const x = rect.left + ((1 + p.x) * rect.width) / 2;
+    const y = rect.top + ((1 - p.y) * rect.height) / 2;
+    return { x, y, id: gm.pickingService.pickConnectionSync(x, y)?.connection.id };
+  }, level);
+  expect(hit.id).toBe(id);
+  await page.mouse.click(hit.x, hit.y);
+}
+
+test('Minster Ward connects the Great Hall service doors, crypt, belfry and original alarm ladder', async ({
+  page,
+  browser,
+}) => {
+  await withCastleReview(page, 'Minster Ward', async ({ url }) => {
+    const { walk, scout } = await startCastleWalk(page, [-36, 22.5]);
+    await walk('Formal entrance', ['hall-entry-20']);
+    const clusters = await page.evaluate(async () => {
+      const gm = window.gameManager;
+      await gm.placeableMeshPool.whenSettled();
+      const count = (key) =>
+        gm.threeSceneManager.scene.getObjectByName(`Placeables:hearthfold-${key}`)?.count;
+      return [
+        count('civic-table-feast-long-01'),
+        count('cottage-chair'),
+        count('civic-chandelier-iron-ring-01'),
+      ];
+    });
+    expect(clusters).toEqual([4, 32, 4]);
+    await walk('Serve from the range and clear through the buttery', [
+      'hot:door:hot-hall',
+      'hot:door:return-hall',
+      'hall-entry-20',
+    ]);
+    await walk('Orchard gate to the Minster', [
+      [-36, 22.5],
+      [-18, 22.5],
+      [-18, 5.3],
+      [-28, 5.3],
+      [-28, -5.4],
+      [-22, -5.4],
+      [-22, -31],
+      [-36, -31],
+      [-36, -40],
+      'nave-entry-1',
+    ]);
+    await walk('Down to the locked crypt and back', ['b1:stair:A', 'b1:stair:A']);
+    await walk('Climb the alarm ladder', [
+      'bell:door:bell-nave',
+      'bell:stair:MU5',
+      [-73.52, -62.28, 4],
+      'bell4:ladder:MU6',
+    ]);
+    expect(
+      await page.evaluate(() => {
+        const scene = window.gameManager.threeSceneManager.scene;
+        return ['minster-alarm-ladder-1', 'civic-bell-alarm-frame-01'].map(
+          (key) => scene.getObjectByName(`Placeables:hearthfold-${key}`)?.count
+        );
+      })
+    ).toEqual([1, 1]);
+    await walk('Descend, back clear of the rails and stand beside the ladder', [
+      'bell4:ladder:MU6',
+      [-73.52, -62.28, 4],
+      [-74.25, -60.75, 4],
+    ]);
+    const { id, landings } = await page.evaluate(async () => {
+      const world = window.gameManager.campaignWorld;
+      const { mapFeetToLocalWorld } = await import('/src/campaigns/CampaignCoordinates.js');
+      const { id, ends } = world.getConnections().find((c) => c.kind === 'ladder');
+      return {
+        id,
+        landings: ends.map(({ mapId, positionFeet }) => ({
+          area: mapId,
+          world: mapFeetToLocalWorld(world.getMapSnapshot(mapId), positionFeet),
+        })),
+      };
+    });
+    await inviteCastleScout(
+      page,
+      browser,
+      url,
+      scout,
+      async (guest) => {
+        const position = (client) =>
+          client.evaluate((tokenId) => {
+            const gm = window.gameManager;
+            const token = gm.placedTokens.find((t) => t.id === tokenId);
+            return {
+              area: token?.mapId,
+              world: token?.world,
+              moving: token && gm.token3DAdapter.isMovementInProgress(token),
+            };
+          }, scout.tokenId);
+        const atLanding = async ({ area, world }) => {
+          await waitForPlayerCheckpoint(guest, page);
+          for (const client of [guest, page])
+            await expect
+              .poll(() => position(client), { timeout: 45000 })
+              .toEqual({ area, world: castlePosition(world), moving: false });
+        };
+        const panel = guest.getByRole('dialog', { name: 'Traversal options' });
+        const offer = panel.getByRole('button', { name: 'Use ladder (30 ft)', exact: true });
+        expect((await position(guest)).world).not.toEqual(castlePosition(landings[0].world));
+        for (const index of [1, 0]) {
+          await clickAlarmRung(guest, id, 1 - index);
+          await expect(offer).toBeEnabled({ timeout: 30000 });
+          // The first click must walk to the mount and offer the climb without a second click.
+          if (index === 1) await atLanding(landings[0]);
+          await offer.click();
+          await atLanding(landings[index]);
+        }
+      },
+      landings.map((p) => p.area)
+    );
+    await walk('Leave the bell tower', [
+      [-73.52, -62.28, 4],
+      'bell:stair:MU5',
+      'bell:door:bell-nave',
+      'nave-entry-1',
+    ]);
+    await expectNoSceneErrors(page);
+  });
+});
 
 async function checkGrandStairFinish() {
   const gm = window.gameManager;
@@ -9182,7 +9862,7 @@ test('Honour Spire opens the raised Hall to visitors but keeps the garden under 
       'receive:stair:landing',
       'receive:entrance',
     ]);
-    await checkSpireExit(page, scout, -Math.PI / 2);
+    await checkCastleExit(page, scout, -Math.PI / 2);
     await walk('Carry the same Scout to the locked garden door', [
       [0, -10],
       [10, -10],
@@ -9265,7 +9945,7 @@ test('Honour Spire separates guest chambers and the private household from the C
       'lower:door:garden',
       'garden:entrance',
     ]);
-    await checkSpireExit(page, scout, 0);
+    await checkCastleExit(page, scout, 0);
     await walk('Independent rear entrance to the lookout past three locked rooms', [
       [17, 18],
       [17, 29],
@@ -9305,7 +9985,7 @@ test('Honour Spire separates guest chambers and the private household from the C
       'c0:door:post',
       'c0:entrance',
     ]);
-    await checkSpireExit(page, scout, Math.PI / 2);
+    await checkCastleExit(page, scout, Math.PI / 2);
     await expectNoSceneErrors(page);
   });
 });
@@ -9358,7 +10038,7 @@ test('Honour Spire serves the Hall and clears by a separate stair, with a workin
       'dock:door:mess',
       'dock:entrance',
     ]);
-    await checkSpireExit(page, scout, Math.PI);
+    await checkCastleExit(page, scout, Math.PI);
     await expectNoSceneErrors(page);
   });
 });
