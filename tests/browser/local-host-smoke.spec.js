@@ -6553,6 +6553,10 @@ test('the real local host creates, renders and reopens a campaign', async ({ pag
       !window.gameManager.sceneAutosave.dirty &&
       !window.gameManager.sceneAutosave.writing
   );
+  await expect(page.getByLabel('Movement measurement')).toHaveValue('physical');
+  expect(
+    await page.evaluate(() => JSON.parse(window.gameManager.characterServices.library.savedScene))
+  ).toMatchObject({ version: 3, movementRules: { version: 1, walking: 'physical' } });
   await page.getByRole('tab', { name: /Map creation/ }).click();
   await page.getByLabel('New map name', { exact: true }).fill('Smoke test map');
   await page.getByRole('button', { name: 'Add map', exact: true }).click();
@@ -6576,6 +6580,7 @@ test('the real local host creates, renders and reopens a campaign', async ({ pag
     return {
       campaignId: gm.campaign.id,
       mapId: gm.campaignMapId,
+      walking: gm.campaignWorld.getMovementRules().walking,
       terrain: gm.terrainEngine.save(),
     };
   });
@@ -6601,6 +6606,7 @@ test('the real local host creates, renders and reopens a campaign', async ({ pag
       return {
         campaignId: gm.campaign.id,
         mapId: gm.campaignMapId,
+        walking: gm.campaignWorld.getMovementRules().walking,
         terrain: gm.terrainEngine.save(),
       };
     })

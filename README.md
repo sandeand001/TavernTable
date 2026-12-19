@@ -113,9 +113,12 @@ Restart the local host after changing server code or bundled resource manifests.
   Physical surface planning reuses actual
   support, obstacle clearance and the shared natural walking curves. A stair
   transition can be endpoint-only while a supported tread or validated grip can
-  permit an intermediate stop. In **Maps & focus**, choose **Physical walking
-  and flight (preview)** while out of combat and with movement settled. The choice is saved
-  with the campaign; older campaigns retain grid movement until explicitly changed.
+  permit an intermediate stop. New campaigns start in **Physical walking and
+  flight (preview)**. To change the saved campaign setting, use
+  **DM menu > Movement measurement** while out of combat and with movement
+  settled. Existing campaigns keep their current rules. On an older
+  single-board save, explicitly selecting Physical preserves the board and
+  saves it in the connected-map format without adding another area.
   DM movement and host-approved player routes use the same physical plan, and
   received curve trajectories are replayed rather than fitted again. Selection
   displays an unfilled reachable-area perimeter using actual routed distance,

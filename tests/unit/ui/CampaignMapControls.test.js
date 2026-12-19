@@ -65,34 +65,30 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-test('physical walking is an explicit saved choice that does not move existing actors', async () => {
+test('the movement selector follows the acknowledged campaign rule', async () => {
   gm.sceneAutosave = {
     ready: true,
-    flush: jest.fn().mockResolvedValue(undefined),
+    changeWalkingMetric: jest.fn(async (walking) => gm.campaignWorld.setWalkingMetric(walking)),
     changed: jest.fn(),
   };
   controls.render();
-  const actors = gm.placedTokens.map((token) => ({ id: token.id, world: { ...token.world } }));
   await controls.changeWalkingMetric('physical');
-  expect(gm.campaignWorld.getMovementRules().walking).toBe('physical');
-  expect(gm.sceneAutosave.changed).toHaveBeenCalledWith('movement measurement rules');
-  expect(gm.placedTokens.map((token) => ({ id: token.id, world: { ...token.world } }))).toEqual(
-    actors
-  );
+  expect(gm.sceneAutosave.changeWalkingMetric).toHaveBeenCalledWith('physical');
+  expect(controls.walking.value).toBe('physical');
 });
 
-test('walking rules cannot change during combat or an unfinished move', async () => {
-  gm.sceneAutosave = { ready: true, flush: jest.fn(), changed: jest.fn() };
+test('the walking selector is disabled during combat and travel', () => {
+  gm.sceneAutosave = { ready: true, changed: jest.fn() };
   gm.characterServices.combat.active = true;
-  const report = jest.spyOn(GameErrors, 'input').mockImplementation(() => {});
+  controls.render();
+  expect(controls.walking.disabled).toBe(true);
+  gm.characterServices.combat.active = false;
+  const moving = jest.spyOn(gm.token3DAdapter, 'isMovementInProgress').mockReturnValue(true);
   try {
     controls.render();
     expect(controls.walking.disabled).toBe(true);
-    await controls.changeWalkingMetric('physical');
-    expect(gm.campaignWorld.getMovementRules().walking).toBe('grid');
-    expect(controls.status.textContent).toMatch(/combat/i);
   } finally {
-    report.mockRestore();
+    moving.mockRestore();
   }
 });
 
@@ -100,13 +96,13 @@ test('a failed walking-rule save restores the previous rule instead of reporting
   const failure = new Error('Save denied');
   gm.sceneAutosave = {
     ready: true,
-    flush: jest.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(failure),
+    changeWalkingMetric: jest.fn().mockRejectedValueOnce(failure),
     changed: jest.fn(),
   };
   const report = jest.spyOn(GameErrors, 'input').mockImplementation(() => {});
   try {
     await controls.changeWalkingMetric('physical');
-    expect(gm.campaignWorld.getMovementRules().walking).toBe('grid');
+    expect(controls.walking.value).toBe('grid');
     expect(controls.status.textContent).toContain('Save denied');
     expect(report).toHaveBeenCalled();
   } finally {
