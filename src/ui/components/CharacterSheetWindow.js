@@ -103,6 +103,7 @@ export default class CharacterSheetWindow {
   }
 
   hide() {
+    this.characterContent.cancelWeaponChoice();
     this.characterContent.services?.targeting?.cancelFor(this.activeToken);
     this.characterContent.combatPopup?.close();
     this._commitNameEdit();
@@ -213,6 +214,7 @@ export default class CharacterSheetWindow {
   // ── Window State ─────────────────────────────────────────
   _setMinimized(minimized) {
     minimized = minimized && !this._popout;
+    if (minimized) this.characterContent.cancelWeaponChoice();
     this._commitNameEdit();
     this.heading.blur();
     this._endGesture();

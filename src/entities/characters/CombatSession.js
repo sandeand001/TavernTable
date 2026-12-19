@@ -232,6 +232,7 @@ export default class CombatSession {
     const restored = restoreCombat(data, tokens, this.library);
     Object.assign(this, restored, { trackerNotice: null });
     this.restoredWeaponTokens = tokens;
+    for (const token of tokens) if (this.hasToken(token)) this.syncWeaponEquipment(token);
     this._publish();
   }
 
@@ -559,27 +560,33 @@ export default class CombatSession {
     return drawn ? { ...drawn, drawn: true } : shownWeapon(character, this.library.catalog);
   }
 
-  weaponCarryAvailability(token, draw) {
+  syncWeaponEquipment(token) {
+    if (this.drawnWeapons.has(token.id) && !drawnWeapon(this, token, this._character(token))) {
+      this.drawnWeapons.delete(token.id);
+    }
+  }
+
+  weaponCarryAvailability(token, draw, itemId) {
     return weaponCarryAvailability(
       this,
       token,
       draw,
       this._character(token),
-      queuedAttacks(this, token).length
+      queuedAttacks(this, token).length,
+      itemId
     );
   }
 
-  setWeaponDrawn(token, draw) {
+  setWeaponDrawn(token, draw, itemId) {
     if (typeof draw !== 'boolean') throw new Error('Choose Draw weapon or Stow weapon');
-    const availability = this.weaponCarryAvailability(token, draw);
+    const availability = this.weaponCarryAvailability(token, draw, itemId);
     if (!availability.allowed)
-      throw Object.assign(new Error(availability.reason), { code: availability.code });
-    const weapon = this.weaponCarry(token);
+      throw Object.assign(new Error(availability.reason), { code: availability.code, status: 422 });
     this._state(token);
     if (draw)
       this.drawnWeapons.set(token.id, {
         characterId: token.characterSheetId,
-        itemId: weapon.itemId,
+        itemId: itemId ?? this.weaponCarry(token).itemId,
       });
     else this.drawnWeapons.delete(token.id);
     this._publish();
@@ -1115,7 +1122,13 @@ export default class CombatSession {
         const previousVisual = session.histories
           .get(character.id)
           ?.find((entry) => entry.type === 'use' && !entry.undone && entry.visual)?.visual;
-        let visual = combatVisualForUse(result, character, session.library.catalog, previousVisual);
+        let visual = combatVisualForUse(
+          result,
+          character,
+          session.library.catalog,
+          previousVisual,
+          drawnWeapon(session, ticket.token, character)?.style
+        );
         if (supportsPairedAttack(visual) && this.targeting?.getAttackTarget) {
           const targetId = selected?.targets?.[0]?.tokenId;
           const target = targetId ? this.targeting.getAttackTarget(targetId) : null;
@@ -1125,6 +1138,7 @@ export default class CombatSession {
             library: session.library,
             actor: ticket.token,
             target,
+            getDefenderCarry: (token, record) => session.weaponCarry(token, record),
             reactionsRemaining: target && session.active ? session._state(target).reactions : 1,
             readied: !!(target && session.active && session._state(target).readied),
             effects: session.effects,

@@ -85,8 +85,70 @@ test('real campaign sheets acknowledge creation, edits, equipment, recovery and 
   }
 }, 30000);
 
+test('the draw picker marks an unsupported default, cancels cleanly and cannot draw for a changed sheet', async () => {
+  const workspace = await createTestWorkspace({
+    fetch: fetchBundledResource,
+    indexedDB: testIndexedDB(),
+    crypto: webcrypto,
+  });
+  const campaign = await workspace.create({ name: 'Draw picker', ruleset: '2014' });
+  const services = await workspace.open(campaign.id);
+  const { library } = services;
+  const id = await library.create('First');
+  const rapier = await library.add(id, 'item:rapier', { equip: true });
+  const dagger = await library.add(id, 'item:dagger', { equip: true });
+  const token = { id: 'hero', type: 'knight', characterSheetId: id };
+  const other = { id: 'other', type: 'knight', characterSheetId: await library.create('Other') };
+  const gameManager = {
+    placedTokens: [token, other],
+    campaignContext: services,
+    token3DAdapter: { setSelectedToken: jest.fn(), getSelectedToken: () => token },
+  };
+  const sheets = new CharacterSheetWindow({ gameManager, characterServices: services }).attach();
+  const draw = () => sheets.root.querySelector('[data-weapon-draw="true"]').click();
+  const dialog = () => document.querySelector('[data-weapon-draw-choice]');
+  try {
+    await sheets.open(token);
+    const combat = gameManager.characterServices.combat;
+    draw();
+    expect(dialog().textContent).toMatch(/Automatic.*first equipped/i);
+    const select = dialog().querySelector('select');
+    expect(select.querySelector(`[value="${rapier}"]`)).toHaveProperty('disabled', true);
+    expect(select.value).toBe(dagger);
+    select.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await Promise.resolve();
+    expect(dialog()).toBeNull();
+    expect(combat.weaponCarry(token).drawn).toBe(false);
+    draw();
+    const stale = dialog().querySelector('[type="submit"]');
+    await sheets.open(other);
+    expect(dialog()).toBeNull();
+    stale.click();
+    await Promise.resolve();
+    expect(combat.weaponCarry(token).drawn).toBe(false);
+    expect(combat.weaponCarry(other)).toBeNull();
+    await sheets.open(token);
+    draw();
+    const changed = dialog().querySelector('[type="submit"]');
+    await library.equip(id, dagger, false);
+    changed.click();
+    await Promise.resolve();
+    expect(combat.weaponCarry(token)).toBeNull();
+    await library.equip(id, dagger, true);
+    await sheets.open(token);
+    draw();
+    dialog().querySelector('[type="submit"]').click();
+    await Promise.resolve();
+    expect(combat.weaponCarry(token)).toMatchObject({ itemId: dagger, drawn: true });
+  } finally {
+    sheets.destroy();
+    workspace.close();
+    document.body.replaceChildren();
+  }
+}, 30000);
+
 test.each(['2014', '2024'])(
-  'the %s equipment sheet saves a choice among equipped sprite weapons',
+  'the %s equipment sheet saves which mounted weapon to draw',
   async (ruleset) => {
     const workspace = await createTestWorkspace({
       fetch: fetchBundledResource,
@@ -97,7 +159,7 @@ test.each(['2014', '2024'])(
     const services = await workspace.open(campaign.id);
     const id = await services.library.create('Weapon bearer');
     const sword = await services.library.add(id, 'item:longsword', { equip: true });
-    const axe = await services.library.add(id, 'item:battleaxe', { equip: true });
+    const dagger = await services.library.add(id, 'item:dagger', { equip: true });
     const token = { id: 'hero', type: 'knight', name: 'Weapon bearer', characterSheetId: id };
     const gameManager = {
       placedTokens: [token],
@@ -108,14 +170,27 @@ test.each(['2014', '2024'])(
     try {
       await sheets.open(token);
       sheets.root.querySelector('[data-sheet-section="equipment"]').click();
-      const select = sheets.root.querySelector('[aria-label="Weapon shown on sprite"]');
-      expect([...select.options].map((option) => option.value)).toEqual(['', sword, axe]);
-      select.value = axe;
+      const select = sheets.root.querySelector('[aria-label="Weapon to draw"]');
+      expect([...select.options].map((option) => option.value)).toEqual(['', sword, dagger]);
+      select.value = dagger;
       select.dispatchEvent(new Event('change', { bubbles: true }));
       await services.library.flush();
-      expect(services.library.get(id).visualWeaponId).toBe(axe);
+      expect(services.library.get(id).visualWeaponId).toBe(dagger);
       const reopened = await workspace.open(campaign.id);
-      expect(reopened.library.get(id).visualWeaponId).toBe(axe);
+      expect(reopened.library.get(id).visualWeaponId).toBe(dagger);
+      sheets.root.querySelector('[data-weapon-draw="true"]').click();
+      const dialog = document.querySelector('[data-weapon-draw-choice]');
+      expect(dialog.textContent).toMatch(/Equipment default: Dagger\s+\(saved preference\)/);
+      const choose = dialog.querySelector('select');
+      expect(choose.value).toBe(dagger);
+      choose.value = sword;
+      dialog.querySelector('[type="submit"]').click();
+      await Promise.resolve();
+      expect(gameManager.characterServices.combat.weaponCarry(token)).toMatchObject({
+        itemId: sword,
+        drawn: true,
+      });
+      expect(services.library.get(id).visualWeaponId).toBe(dagger);
     } finally {
       await services.library.flush();
       sheets.destroy();

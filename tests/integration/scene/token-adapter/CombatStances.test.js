@@ -2,6 +2,7 @@ import { AnimationMixer, LoopOnce, Quaternion, Ray, Vector3 } from 'three';
 import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
 import { linkTokenCharacter } from '../../../../src/entities/creatures/TokenMovement.js';
 import { TOKEN_3D_MODELS } from '../../../../src/config/token-adapter/MannequinConfig.js';
+import { WEAPON_VISUALS } from '../../../../src/config/WeaponVisualCatalog.js';
 import snapshot from '../../../../assets/data/srd2014.json';
 import { getManualAction } from '../../../../src/config/HumanoidActionCatalog.js';
 import {
@@ -9,6 +10,7 @@ import {
   installHumanoidAssetFiles,
   stepHumanoid,
   humanoidBounds,
+  testedHumanoidTypes,
 } from '../../../helpers/humanoid-fixture.js';
 
 let restoreFiles;
@@ -38,6 +40,7 @@ async function fixture(type = 'knight') {
   const sword = library.add(id, 'item:longsword', { equip: true });
   f.gm.characterServices = { library, combat: { active: false } };
   linkTokenCharacter(f.token, library, id);
+  f.token.publicWeaponVisual = 'sword';
   await f.adapter.refreshTokenWeapon(f.token);
   return { ...f, library, id, sword };
 }
@@ -57,8 +60,10 @@ function torso(mesh) {
   return { at, front, halfWidth, relative };
 }
 
-function torsoSurfaces(skins) {
-  const torsoBone = /^mixamorig(?:Hips|Spine[12]?|Neck|(?:Left|Right)Shoulder)$/;
+function torsoSurfaces(
+  skins,
+  torsoBone = /^mixamorig(?:Hips|Spine[12]?|Neck|(?:Left|Right)Shoulder)$/
+) {
   return skins.map((mesh) => {
     const bones = mesh.skeleton.bones.map((bone) => torsoBone.test(bone.name));
     const indices = mesh.geometry.getAttribute('skinIndex');
@@ -189,6 +194,48 @@ test.each([
     }
   },
   25_000
+);
+
+test.each(testedHumanoidTypes)(
+  '%s seats the stowed dagger against the right rear of the belt',
+  async (type) => {
+    const { adapter, token, mesh, skins } = await fixture(type);
+    token.publicWeaponVisual = 'dagger';
+    token.publicWeaponDrawn = false;
+    await adapter.refreshTokenWeapon(token);
+    const weapon = mesh.getObjectByName('EquippedWeapon');
+    mesh.updateMatrixWorld(true);
+    const at = (name) => mesh.getObjectByName(`mixamorig${name}`).getWorldPosition(new Vector3());
+    const hips = at('Hips');
+    const right = at('RightUpLeg').sub(at('LeftUpLeg'));
+    const hipWidth = right.length();
+    right.normalize();
+    const up = at('Spine').sub(hips).projectOnPlane(right);
+    const waistHeight = up.length();
+    up.normalize();
+    const back = right.clone().cross(up);
+    const { handleEnd, grip } = WEAPON_VISUALS.dagger;
+    const guard = weapon.localToWorld(new Vector3(0, handleEnd - grip, 0));
+    const offset = guard.clone().sub(hips);
+    const height = offset.dot(up) / waistHeight;
+    expect(height).toBeGreaterThan(0.15);
+    expect(height).toBeLessThan(1.05);
+    const radial = offset.projectOnPlane(up).normalize();
+    expect(radial.dot(right)).toBeGreaterThan(0.55);
+    expect(radial.dot(back)).toBeGreaterThan(0.35);
+    expect(
+      crossesTorso(
+        torsoSurfaces(skins, /^mixamorig(?:Hips|Spine[12]?|(?:Left|Right)UpLeg)$/),
+        guard.clone().addScaledVector(radial, hipWidth * 0.1),
+        guard.clone().addScaledVector(radial, -hipWidth * 0.32)
+      )
+    ).toBe(true);
+    const tipDirection = new Vector3(0, 1, 0).transformDirection(weapon.matrixWorld);
+    expect(tipDirection.dot(up)).toBeLessThan(-0.88);
+    expect(tipDirection.dot(back)).toBeGreaterThan(0.12);
+    const bladeNormal = new Vector3(0, 0, 1).transformDirection(weapon.children[0].matrixWorld);
+    expect(Math.abs(bladeNormal.dot(radial))).toBeGreaterThan(0.82);
+  }
 );
 
 test('a queued blade presentation holds the hand mount until the sequence releases it', async () => {
@@ -555,6 +602,7 @@ test('a caster waits with lowered hands and casts only during the spell action',
   await f.adapter.syncCombatStances();
   expect(f.data.current).toBe('combatMeleeIdle');
   f.library.equip(f.id, f.sword, false);
+  f.token.publicWeaponVisual = null;
   f.library.edit(f.id, { classId: 'wizard' });
   await f.adapter.refreshTokenWeapon(f.token);
   await f.adapter.syncCombatStances();

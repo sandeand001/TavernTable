@@ -3,6 +3,7 @@ import {
   combatStanceForCharacter,
   equippedWeaponVisual,
   isMeleeWeaponVisual,
+  weaponVisualForEntry,
 } from '../../../config/WeaponVisualCatalog.js';
 import { copyRollSummary } from '../../../systems/dice/rollSummary.js';
 import { getManualAction } from '../../../config/HumanoidActionCatalog.js';
@@ -49,6 +50,7 @@ export function resolveMeleeAttack({
   library,
   actor,
   target,
+  getDefenderCarry,
   reactionsRemaining = 1,
   readied = false,
   effects = [],
@@ -91,6 +93,7 @@ export function resolveMeleeAttack({
     if (!definition?.strike?.defence) return result;
     const stats = library.stats(defender);
     const breakdown = stats.armorClassBreakdown;
+    const defenderCarry = breakdown.shield > 0 && getDefenderCarry?.(target, defender);
     const unable =
       library.rules.cannotTakeActions(defender) ||
       defender.conditions.some((condition) => condition === 'restrained');
@@ -102,7 +105,10 @@ export function resolveMeleeAttack({
       breakdown.shield > 0 &&
       summary.total >= stats.armorClass - breakdown.shield &&
       summary.total < stats.armorClass &&
-      combatStanceForCharacter(defender, library) === 'shield'
+      combatStanceForCharacter(defender, library, {
+        weaponDrawn: defenderCarry?.drawn,
+        itemId: defenderCarry?.itemId,
+      }) === 'shield'
     )
       evasionProfile = 'shield';
     else if (
@@ -134,12 +140,16 @@ export function resolveMeleeAttack({
   const mapId = actor.mapId ?? 'map-main';
   const attacker = library.get(actor.characterSheetId);
   const limb = definition?.strike?.limb;
-  const weapon = limb ? null : equippedWeaponVisual(attacker, library.catalog);
-  const thrown =
-    projectile === 'thrown'
-      ? attacker.equipment.find(({ id, equipped }) => id === action.itemId && equipped)
-      : null;
-  const projectileWeapon = thrown && thrownProjectileForEntry(library.catalog.get(thrown.entryId));
+  const attackItem =
+    action.itemId &&
+    attacker.equipment.find(({ id, equipped }) => id === action.itemId && equipped);
+  const entry = attackItem && library.catalog.get(attackItem.entryId);
+  const weapon = limb
+    ? null
+    : action.itemId
+      ? weaponVisualForEntry(entry)
+      : equippedWeaponVisual(attacker, library.catalog);
+  const projectileWeapon = projectile === 'thrown' && entry && thrownProjectileForEntry(entry);
   const damageType =
     projectile === 'bolt' ? spellProjectileDamage(library.catalog.get(action.spellEntryId)) : null;
   if (

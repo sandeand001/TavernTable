@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { CylinderGeometry, Mesh } from 'three';
 import PlayerGameApplication from '../../../src/ui/sessions/PlayerGameApplication.js';
 import CloudSaveFeedback from '../../../src/ui/campaigns/CloudSaveFeedback.js';
 import { createCampaignBoard } from '../../helpers/campaignBoard.js';
@@ -13,6 +14,7 @@ import { getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
 import { characterActionOptions } from '../../../src/entities/characters/combat/actions.js';
 import { installHumanoidAssetFiles } from '../../helpers/humanoid-fixture.js';
 import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
+import { HEARTHFOLD_WEAPON_ASSETS } from '../../../src/config/assets/HearthfoldWeaponAssets.js';
 
 async function waitFor(condition, message = 'Condition was not reached') {
   const deadline = Date.now() + 1000;
@@ -1733,15 +1735,101 @@ test('a queued attack presents its dice first and a finished series waits for ea
   }
 });
 
+test('missing weapon art does not revoke the scene or dismount another weapon', async () => {
+  const { app, state, gameManager } = fixture();
+  const restoreFiles = installHumanoidAssetFiles();
+  delete gameManager.__threeTestDouble;
+  const report = jest.spyOn(GameErrors, 'rendering').mockImplementation(() => {});
+  const missing = Object.assign(new Error('The protected model download failed'), { status: 401 });
+  const template = new Mesh(new CylinderGeometry(0.035, 0.035, 1));
+  let daggerAvailable = false;
+  gameManager.modelAssetCache = {
+    hasProtectedAssetKeyProvider: () => true,
+    protectedAccessVersion: 1,
+    getModelDescriptor: (asset) => HEARTHFOLD_WEAPON_ASSETS.find(({ id }) => id === asset),
+    getModel: async (id) => {
+      if (id === 'hearthfold-weapon-dagger' && !daggerAvailable) throw missing;
+      return template;
+    },
+  };
+  const [actor] = state.publicScene.actors;
+  actor.weaponLoadout = [{ slot: 'back', appearance: 'longsword', active: true, drawn: true }];
+  const connected = {
+    id: 'adjoining-guard',
+    name: 'Guard',
+    type: 'mannequin',
+    allegiance: 'neutral',
+    world: { x: 7, y: 0, z: 1 },
+    facingAngle: 0,
+    poseKind: 'ground',
+    prone: false,
+    sizeMultiplier: 1,
+    weaponLoadout: actor.weaponLoadout,
+  };
+  state.publicScene.glimpses = [
+    { positions: '', colors: '', normals: '', constructionMaterials: '', actors: [connected] },
+  ];
+  try {
+    await app.start();
+    const tokens = [gameManager.placedTokens[0], [...app.runtime.logicalActors.values()][0].token];
+    const swords = tokens.map((token) => token.__threeMesh.getObjectByName('EquippedWeapon'));
+    for (const sword of swords) expect(sword?.userData.weaponAppearance).toBe('longsword');
+    const next = copy(state);
+    const dagger = { slot: 'hip', appearance: 'dagger', active: false, drawn: false };
+    next.publicScene.actors[0].weaponLoadout.push(dagger);
+    next.publicScene.glimpses[0].actors[0].weaponLoadout.push(dagger);
+    next.sceneRevision++;
+    expect((await app.showState(next)).applied).toBe(true);
+    expect(app.accessEnded).toBeFalsy();
+    expect(gameManager.threeSceneManager.scene.visible).toBe(true);
+    for (const [index, token] of tokens.entries()) {
+      expect(report).toHaveBeenCalledWith(
+        missing,
+        expect.objectContaining({ component: 'PublicPlayerRuntime', tokenId: token.id })
+      );
+      expect(token.__threeMesh.getObjectByName('EquippedWeapon')).toBe(swords[index]);
+      expect(token.__threeMesh.getObjectByName('CarriedWeapon:hip')).toBeUndefined();
+    }
+    daggerAvailable = true;
+    next.sceneRevision++;
+    expect((await app.showState(next)).applied).toBe(true);
+    for (const token of tokens)
+      expect(
+        token.__threeMesh.getObjectByName('CarriedWeapon:hip')?.userData.weaponAppearance
+      ).toBe('dagger');
+  } finally {
+    await app.destroy();
+    template.geometry.dispose();
+    template.material.dispose();
+    report.mockRestore();
+    restoreFiles();
+  }
+});
+
 test('ending combat releases a visible weapon only after the final queued attack plays', async () => {
   const { app, state, gameManager } = fixture();
   const [actor] = state.publicScene.actors;
+  const guard = {
+    ...copy(actor),
+    id: 'visible-guard',
+    name: 'Guard',
+    owned: false,
+    characterId: null,
+    gridX: 2,
+    pose: { kind: 'ground', world: { x: 2.5, y: 0, z: 1.5 } },
+    weaponLoadout: [
+      { slot: 'back', appearance: 'longsword', active: false, drawn: false },
+      { slot: 'hip', appearance: 'dagger', active: true, drawn: true },
+    ],
+  };
+  state.publicScene.actors.push(guard);
   actor.weaponVisual = 'sword';
   actor.weaponDrawn = true;
   const next = copy(state);
   next.sceneRevision++;
   next.gameplay.turn = null;
   next.publicScene.actors[0].weaponDrawn = false;
+  next.publicScene.actors[1].weaponLoadout[1].drawn = false;
   next.publicScene.updates.push({
     commandId: 'final-queued-cut',
     tokenId: actor.id,
@@ -1770,7 +1858,7 @@ test('ending combat releases a visible weapon only after the final queued attack
     const result = await app.showState(next);
     expect(result.applied).toBe(true);
     await waitFor(() => play.mock.calls.length > 0);
-    expect(hold).toHaveBeenNthCalledWith(1, [actor.id]);
+    expect(hold).toHaveBeenNthCalledWith(1, [actor.id, guard.id]);
     expect(release).not.toHaveBeenCalled();
     expect(gameManager.placedTokens[0].publicWeaponDrawn).toBe(false);
     recover({ completed: true });

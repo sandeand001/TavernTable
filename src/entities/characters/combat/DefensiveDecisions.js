@@ -175,6 +175,7 @@ export function finalizeBladeDefence(session, token, action) {
     library: session.library,
     actor,
     target: token,
+    getDefenderCarry: (target, record) => session.weaponCarry(target, record),
     effects: session.effects,
     ignoreReactions: true,
   });

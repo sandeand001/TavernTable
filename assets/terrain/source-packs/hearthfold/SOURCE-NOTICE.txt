@@ -1,7 +1,7 @@
 Hearthfold Nature & Environment, Mines, Caves & Ruins, Harbor & Coast,
 Temple, Shrine & Graveyard, Dungeon, Modular Building, Furniture & Interiors,
 Village, Crafting Stations, Market, Camps, Siege & Travel, Interiors, Loot & Items,
-Castle & Fortress and Armor & Wearables
+Castle & Fortress, Armor & Wearables and Weapons & Shields
 Creator: Bluefrost Lowpoly
 Sources:
 https://bluefrost-lowpoly.itch.io/hearthfold-nature-pack
@@ -73,3 +73,20 @@ No raw licensed models, keys or source archives are included in the frontend.
 Existing campaigns are not regenerated and production distribution remains
 unapproved. The user accepted the separate corrected private playable review;
 publication remains a separate request.
+
+Private sprite equipment selections (Bluefrost Lowpoly, copyright 2026)
+The owned Hearthfold_Weapons_Shields_Pack_v2.0.zip contains 94 static models
+and 11 animated versions (105 GLB, 105 FBX and one Blend). Sixteen silhouettes
+are selected, using the Iron tier where applicable. Bow, crossbow and flail
+use their authored animated GLBs instead of also shipping static copies.
+No shield, icon, prop, projectile or FBX is selected. The seventeenth model,
+HF_Min_Pickaxe_01, is a mining-tool silhouette used as a war-pick visual proxy.
+Its source is the already inventoried Hearthfold_Mines_Caves_Ruins_Pack_v1.0.zip.
+Weapons archive SHA-256: 1943ff795d4b44b2dc2bcfe956a8983b8fd3b7a807defad53b1f65e27d3370a2
+Mines archive SHA-256: 5f932eb82d7c765e7f59fe7a49d4b7f25ac23c7271ffe04bff436531b7295cab
+Both included LICENSE.txt SHA-256: f772637d0338dc2c432e34668fab0fa193b30c015168a35bdb5cb5d90ef344d9
+ENCRYPTED-MODELS.json records the exact archive member, variant, stable ID,
+source and envelope fingerprints for every selection. The authenticated GLBs
+are unchanged. Only the game loader adapts presentation frames in memory.
+The creator's existing no-standalone-redistribution and no-AI/dataset terms
+apply; no public distribution, source archives or keys are authorized here.

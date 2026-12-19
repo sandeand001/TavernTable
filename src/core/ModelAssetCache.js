@@ -2,6 +2,7 @@
 import logger, { LOG_CATEGORY } from '../utils/logger/Logger.js';
 import { loadProtectedAsset } from './ProtectedAsset.js';
 import { PROTECTED_SCENERY_MODELS } from '../config/assets/BiomeSceneryAssets.js';
+import { HEARTHFOLD_WEAPON_ASSETS } from '../config/assets/HearthfoldWeaponAssets.js';
 
 import {
   postProcessModel as _postProcess,
@@ -428,6 +429,7 @@ class ModelAssetCache {
         ...(asset.unitScale !== undefined ? { preservePivot: true } : {}),
       };
     }
+    for (const descriptor of HEARTHFOLD_WEAPON_ASSETS) this._registry[descriptor.id] = descriptor;
   }
 
   // ── Registry Lookup ─────────────────────────────────────────────
@@ -697,10 +699,23 @@ class ModelAssetCache {
   async _loadProtectedGLB(three, key, descriptor) {
     if (!three) throw new Error('Protected models require Three.js');
     const gltf = await this.loadProtectedGltf(key, descriptor);
-    const root = gltf.scene || gltf.scenes?.[0];
+    let root = gltf.scene || gltf.scenes?.[0];
     if (!root) throw new Error('The protected GLB has no scene');
+    if (descriptor.sourceFrame) {
+      // An attachment is not scenery: keep the original metres, material and animation hierarchy.
+      // Normalize below an identity root so cloning/reparenting never loses the socket transform.
+      const basis = new three.Group();
+      basis.quaternion.fromArray(descriptor.sourceFrame.quaternion);
+      basis.position
+        .fromArray(descriptor.sourceFrame.pivot)
+        .applyQuaternion(basis.quaternion)
+        .negate();
+      basis.add(root);
+      root = new three.Group().add(basis);
+      root.updateMatrixWorld(true);
+    }
     if (gltf.animations?.length) root.animations = gltf.animations;
-    this.prepareLoadedModel(three, root, key, descriptor);
+    if (!descriptor.sourceFrame) this.prepareLoadedModel(three, root, key, descriptor);
     this._modelReadiness.set(root, Promise.resolve());
     return root;
   }

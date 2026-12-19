@@ -168,9 +168,15 @@ export function validatePlayerCommand(command) {
   )
     invalid();
   if (
-    ['turn.end', 'stand', 'remove', 'flight.takeoff', 'action.undo', 'attack.finish'].includes(
-      command.kind
-    ) &&
+    [
+      'turn.end',
+      'stand',
+      'remove',
+      'flight.takeoff',
+      'action.undo',
+      'attack.finish',
+      'weapon.stow',
+    ].includes(command.kind) &&
     !only(command.payload, [])
   )
     invalid();
@@ -279,8 +285,9 @@ export function validatePlayerCommand(command) {
   )
     invalid();
   if (
-    (command.kind === 'weapon.draw' || command.kind === 'weapon.stow') &&
-    (!only(command.payload, []) || Object.keys(command.payload).length !== 0)
+    command.kind === 'weapon.draw' &&
+    (!only(command.payload, ['itemId']) ||
+      (command.payload.itemId !== undefined && !identifier(command.payload.itemId)))
   )
     invalid();
   if (

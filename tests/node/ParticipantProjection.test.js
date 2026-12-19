@@ -88,11 +88,11 @@ test('shared snapshot geometry keeps sheets, image slots and hidden owned gamepl
   assert.deepEqual(f.state, original);
 });
 
-test('visible actors expose only the selected equipped weapon appearance, never private inventory', async (t) => {
+test('visible actors project both weapon slots and the selected appearance, never private inventory', async (t) => {
   const f = await fixture(t);
-  const sword = await f.library.add(f.second, 'item:longsword', { equip: true });
-  const axe = await f.library.add(f.second, 'item:battleaxe', { equip: true });
-  await f.library.edit(f.second, { visualWeaponId: axe });
+  const sword = await f.library.add(f.second, 'item:greatsword', { equip: true });
+  const dagger = await f.library.add(f.second, 'item:dagger', { equip: true });
+  await f.library.edit(f.second, { visualWeaponId: sword });
   const scene = decodeScene(f.state.scene, { ruleset: '2014', library: f.library });
   const other = scene.creatures.find(({ id }) => id === 'token-2');
   other.gridX = 1;
@@ -108,16 +108,44 @@ test('visible actors expose only the selected equipped weapon appearance, never 
     presentationVersion: 1,
   };
   const actor = (view) => view.publicScene.actors.find(({ id }) => id === 'token-2');
-  const first = actor(await published.view(options));
-  assert.equal(first.weaponVisual, 'axe');
-  assert.equal(first.characterId, null);
-  assert.ok(!JSON.stringify(first).includes(axe));
-  assert.ok(!JSON.stringify(first).includes(sword));
-  assert.ok(!JSON.stringify(first).includes('equipment'));
-  await f.library.equip(f.second, axe, false);
-  assert.equal(actor(await published.view(options)).weaponVisual, 'sword');
+  const back = { slot: 'back', appearance: 'greatsword', active: true, drawn: false };
+  const hip = { slot: 'hip', appearance: 'dagger', active: false, drawn: false };
+  const view = await published.view(options);
+  for (const token of [actor(view), view.view.tokens.find(({ id }) => id === 'token-2')]) {
+    assert.deepEqual(
+      token.weaponLoadout.toSorted((a, b) => a.slot.localeCompare(b.slot)),
+      [back, hip]
+    );
+    assert.equal(token.weaponVisual, 'greatsword');
+    assert.equal(token.weaponDrawn, false);
+    assert.equal(token.characterId, null);
+    for (const privateValue of [sword, dagger, f.second, 'item:', 'equipment', 'assets/'])
+      assert.ok(!JSON.stringify(token).includes(privateValue));
+  }
+  scene.combat.active = true;
+  scene.combat.weaponCarry = {
+    combatants: [],
+    drawn: [{ tokenId: other.id, characterId: f.second, itemId: dagger }],
+  };
+  const swapped = actor(await published.view(options));
+  assert.deepEqual(
+    swapped.weaponLoadout.toSorted((a, b) => a.slot.localeCompare(b.slot)),
+    [
+      { ...back, active: false },
+      { ...hip, active: true, drawn: true },
+    ]
+  );
+  assert.equal(swapped.weaponVisual, 'dagger');
+  assert.equal(swapped.weaponDrawn, true);
+  assert.equal(swapped.combatStance, 'melee');
+  scene.combat.active = false;
+  delete scene.combat.weaponCarry;
+  await f.library.equip(f.second, dagger, false);
+  assert.deepEqual(actor(await published.view(options)).weaponLoadout, [back]);
   await f.library.equip(f.second, sword, false);
-  assert.equal(actor(await published.view(options)).weaponVisual, undefined);
+  const empty = actor(await published.view(options));
+  assert.equal(Object.hasOwn(empty, 'weaponLoadout'), false);
+  assert.equal(empty.weaponVisual, undefined);
 });
 
 test('host projection reuses static map assets across actor-only scene changes and invalidates map edits', async (t) => {
@@ -692,6 +720,8 @@ test('a cloud hatch blocks sight across its closed panel but permits it below th
 
 test('cloud targeting offers only visible adjacent creatures across planned doorways', async (t) => {
   const f = await fixture(t);
+  const sword = await f.library.add(f.second, 'item:longsword', { equip: true });
+  const dagger = await f.library.add(f.second, 'item:dagger', { equip: true });
   const context = { ruleset: '2014', library: f.library };
   const original = decodeScene(f.state.scene, context);
   const creatures = original.creatures;
@@ -812,10 +842,20 @@ test('cloud targeting offers only visible adjacent creatures across planned door
   world.setDoorState(prepared.connections[0].passageId, { open: true });
   const open = await project();
   assert.equal(hasAttack(open), true);
+  const glimpsed = open.state.publicScene.glimpses.flatMap(({ actors }) => actors);
   assert.deepEqual(
-    open.state.publicScene.glimpses.flatMap(({ actors }) => actors.map(({ id }) => id)),
+    glimpsed.map(({ id }) => id),
     ['token-2']
   );
+  assert.deepEqual(
+    glimpsed[0].weaponLoadout.toSorted((a, b) => a.slot.localeCompare(b.slot)),
+    [
+      { slot: 'back', appearance: 'longsword', active: true, drawn: false },
+      { slot: 'hip', appearance: 'dagger', active: false, drawn: false },
+    ]
+  );
+  assert.ok(!JSON.stringify(open).includes(sword));
+  assert.ok(!JSON.stringify(open).includes(dagger));
   assert.deepEqual(
     open.state.publicScene.glimpses.flatMap(({ scenery }) =>
       (scenery || []).map(({ modelKey }) => modelKey)

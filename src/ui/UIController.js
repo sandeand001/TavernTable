@@ -1177,6 +1177,8 @@ async function startCampaignApplication() {
       store.connection.subscribePrivateInvalidation((uid) => {
         if (uid === store.uid) {
           manager.modelAssetCache.setProtectedAssetKeyProvider(null);
+          for (const token of manager.placedTokens ?? [])
+            manager.token3DAdapter?.releaseTokenWeapon?.(token);
           syncCharacterModelAvailability(manager);
         }
       });

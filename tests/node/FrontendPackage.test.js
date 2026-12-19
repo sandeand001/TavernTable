@@ -9,6 +9,7 @@ const { buildCloudFrontend, verifyCloudFrontend } = require('../../tools/cloud/b
 const { resolvePublicFile } = require('../../tools/public-files.js');
 const { encryptProtectedAsset } = require('../../tools/cloud/protected-assets.js');
 const { syntheticGlb } = require('../helpers/protectedModel.js');
+const { HEARTHFOLD_WEAPON_ASSETS } = require('../../src/config/assets/HearthfoldWeaponAssets.js');
 const {
   HEARTHFOLD_SCENERY_ASSETS,
   HEARTHFOLD_CAVE_TILES,
@@ -81,6 +82,7 @@ async function fixture(t) {
   await write('src/config/PlayerDiceCatalog.js', 'export const dice = {};\n');
   await write('src/config/assets/PurePolyAssets.js', 'export const assets = [];\n');
   await write('src/config/assets/HearthfoldAssets.js', 'export const assets = [];\n');
+  await write('src/config/assets/HearthfoldWeaponAssets.js', 'export const assets = [];\n');
   const motion = 'assets/animated-sprites/humanoid-motion.bin';
   await write(motion, await fs.readFile(disk(path.resolve(__dirname, '../..'), motion)));
   for (const relative of [
@@ -527,6 +529,29 @@ test('the real Hearthfold catalog packages its protected cottage and constructio
     assert.ok(
       result.files.some(({ source: entry }) => entry === `assets/protected/${asset}.ttasset`)
     );
+});
+
+test('sprite equipment packaging selects the real registered envelopes, not arbitrary protected files', async (t) => {
+  const f = await fixture(t);
+  const catalog = 'src/config/assets/HearthfoldWeaponAssets.js';
+  await f.write(catalog, await fs.readFile(catalog));
+  const expected = new Map();
+  for (const { path: file } of HEARTHFOLD_WEAPON_ASSETS) {
+    const bytes = await fs.readFile(file);
+    await f.write(file, bytes);
+    expected.set(file, hash(bytes));
+  }
+  await f.write(
+    'assets/protected/unselected-shield.ttasset',
+    await fs.readFile([...expected.keys()][0])
+  );
+  const result = await f.build('real-sprite-equipment');
+  const packaged = new Map(
+    result.files
+      .filter(({ source }) => source.startsWith('assets/protected/'))
+      .map(({ source, sha256 }) => [source, sha256])
+  );
+  assert.deepEqual(packaged, expected);
 });
 
 test('a referenced protected model must exist before a frontend release can be built', async (t) => {

@@ -735,20 +735,34 @@ test.each(['2014', '2024'])(
   30000
 );
 
-test('a committed dagger uses the stepping cycle on the authoritative player path', async () => {
+test('a dagger drawn instead of the default bow uses its stepping cycle and contact on the authoritative player path', async () => {
   const { campaignId, player } = await table('2024', {
     activeTurn: false,
     npcPosition: { gridX: 2, gridY: 1 },
-    equipment: ['item:dagger'],
-    weaponDrawn: true,
+    equipment: ['item:longbow', 'item:dagger'],
   });
-  const state = (
+  let state = (
     await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
   ).body.result;
   const character = JSON.parse(
     state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
   );
   const dagger = character.equipment.find((item) => item.entryId === 'item:dagger');
+  const drawn = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: state.sceneRevision,
+      charactersRevision: state.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'weapon.draw',
+      payload: { itemId: dagger.id },
+    },
+  ]);
+  expect(drawn.status).toBe(200);
+  state = drawn.body.result.state;
   const result = await settleFallCommand(player, campaignId, {
     version: 1,
     commandId: randomUUID(),
@@ -768,6 +782,8 @@ test('a committed dagger uses the stepping cycle on the authoritative player pat
     actionId: 'combat-blade-cycle-a',
     animationKey: 'combatBladeCycleStep',
   });
+  const { contact, defence } = result.body.result.receipt.visual;
+  expect(contact ?? defence).toMatchObject({ weapon: 'dagger' });
 }, 30000);
 
 test.each([
@@ -790,7 +806,7 @@ test.each([
       npcUpdates: { acBonus: -10 },
       characterUpdates: spell ? { classId: 'wizard', level: 5 } : {},
       equipment: spell ? [] : [entryId],
-      weaponDrawn: mode === 'thrown',
+      weaponDrawn: mode === 'thrown' || mode === 'ranged',
       spells: spell ? [entryId] : [],
     });
     const state = (
@@ -798,9 +814,12 @@ test.each([
     ).body.result;
     if (mode === 'ranged') {
       const archer = state.publicScene.actors.find(({ id }) => id === 'token-1');
-      expect(archer.weaponVisual).toBe('bow');
-      expect(archer).not.toHaveProperty('weaponDrawn');
-      expect(state.gameplay.ownedTokens[0]).not.toHaveProperty('weaponCarry');
+      expect(archer).toMatchObject({
+        weaponVisual: 'bow',
+        weaponDrawn: true,
+        weaponLoadout: [{ slot: 'back', appearance: 'longbow', active: true, drawn: true }],
+      });
+      expect(state.gameplay.ownedTokens[0].weaponCarry.drawn).toBe(true);
     }
     const sheet = JSON.parse(
       state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
@@ -844,7 +863,7 @@ test.each([
 
 test('the host authorizes only the drawn weapon and shares its placement without item ids', async () => {
   const { campaignId, player, npcCharacterId, characterId } = await table('2014', {
-    equipment: ['item:longsword', 'item:longsword'],
+    equipment: ['item:longsword', 'item:dagger'],
     activeTurn: false,
     npcPosition: { gridX: 2, gridY: 1 },
   });
@@ -896,13 +915,36 @@ test('the host authorizes only the drawn weapon and shares its placement without
     characterId: null,
     weaponVisual: 'sword',
     weaponDrawn: true,
+    weaponLoadout: expect.arrayContaining([
+      { slot: 'back', appearance: 'longsword', active: true, drawn: true },
+      { slot: 'hip', appearance: 'dagger', active: false, drawn: false },
+    ]),
   });
   expect(JSON.stringify(seen)).not.toContain(first.id);
+  expect(JSON.stringify(seen)).not.toContain(second.id);
   const stow = await send('weapon.stow', {});
   expect(stow.status).toBe(200);
   state = stow.body.result.state;
   expect(own().weaponCarry).toEqual({ itemId: first.id, drawn: false });
   expect((await read(player, 'token-1')).publicScene.actors[0].weaponDrawn).toBe(false);
+  expect((await send('weapon.draw', { itemId: 'not-in-this-inventory' })).body.code).toBe(
+    'no-carried-weapon'
+  );
+  expect((await send('weapon.stow', { itemId: second.id })).status).toBe(400);
+  const choice = await send('weapon.draw', { itemId: second.id });
+  expect(choice.status).toBe(200);
+  state = choice.body.result.state;
+  expect(own().weaponCarry).toEqual({ itemId: second.id, drawn: true });
+  expect((await send('weapon.draw', { itemId: first.id })).body.code).toBe('already-drawn');
+  const observed = (await read(peer, 'token-2')).publicScene.actors.find(
+    ({ id }) => id === 'token-1'
+  );
+  expect(observed.weaponLoadout).toEqual([
+    { slot: 'back', appearance: 'longsword', active: false, drawn: false },
+    { slot: 'hip', appearance: 'dagger', active: true, drawn: true },
+  ]);
+  expect(observed.weaponVisual).toBe('dagger');
+  expect(JSON.stringify(observed)).not.toContain(second.id);
 });
 
 test('a player releases their completed attack rolls in order and can roll only confirmed hit damage', async () => {

@@ -61,6 +61,16 @@ License permits game and app use and modification, but prohibits standalone
 asset redistribution and AI training or datasets. Attribution is optional.
 Production distribution remains subject to review of the original terms.
 
+Hearthfold sprite equipment
+Weapons & Shields v2.0 and the mining pick from Mines, Caves & Ruins v1.0:
+Copyright (c) 2026 Bluefrost Lowpoly, https://bluefrost-lowpoly.itch.io/
+Selected originals are encrypted for the private game pilot. Model orientation
+and grip are adapted in memory. The Hearthfold Asset License allows use and
+modification in games; it does not permit standalone redistribution, sharing
+as an asset pack/template/library, or AI training/dataset use. No source ZIP,
+plaintext model, texture export or key is included. This is not a production
+distribution approval.
+
 Tropical vegetation: owner-reported free use, November 14, 2026
 The nine current palm, banana, monstera and fern variants use the separate
 MZRa_Pack_M02P.fbx family and its textures. The project owner reports that

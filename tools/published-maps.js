@@ -833,6 +833,7 @@ class PublishedMaps {
           creatureSize: token.creatureSize,
           ...(token.weaponVisual ? { weaponVisual: token.weaponVisual } : {}),
           ...(token.weaponDrawn === undefined ? {} : { weaponDrawn: token.weaponDrawn }),
+          ...(Object.hasOwn(token, 'weaponLoadout') ? { weaponLoadout: token.weaponLoadout } : {}),
           combatStance: token.combatStance,
           ...(token.sizeMultiplier !== undefined ? { sizeMultiplier: token.sizeMultiplier } : {}),
           movement: token.movement,

@@ -2030,10 +2030,7 @@ export async function executePlayerCommand(
         'actor-forbidden',
         403
       );
-    const draw = command.kind === 'weapon.draw';
-    const availability = runtime.combat.weaponCarryAvailability(actor, draw);
-    if (!availability.allowed) throw gameplayError(availability.reason, availability.code);
-    runtime.combat.setWeaponDrawn(actor, draw);
+    runtime.combat.setWeaponDrawn(actor, command.kind === 'weapon.draw', command.payload.itemId);
     const next = { ...scene, combat: runtime.combat.snapshot() };
     encodeScene(next, { ruleset: library.ruleset, library });
     return { scene: next, receipt: { type: command.kind, tokenId: actor.id } };

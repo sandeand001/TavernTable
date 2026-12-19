@@ -2,6 +2,10 @@ import { DEFAULT_CHARACTER_ID } from '../../../../src/config/CharacterCatalog.js
 import * as three from 'three';
 import { getManualAction, MANUAL_ACTIONS } from '../../../../src/config/HumanoidActionCatalog.js';
 import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
+import CombatSession from '../../../../src/entities/characters/CombatSession.js';
+import { playAttackVisuals } from '../../../../src/scene/token-adapter/AttackCombination.js';
+import { weaponVisualForEntry } from '../../../../src/config/WeaponVisualCatalog.js';
+import { HEARTHFOLD_WEAPON_ASSETS } from '../../../../src/config/assets/HearthfoldWeaponAssets.js';
 import { linkTokenCharacter } from '../../../../src/entities/creatures/TokenMovement.js';
 import snapshot from '../../../../assets/data/srd2014.json';
 import {
@@ -33,6 +37,87 @@ async function fixture(type, height) {
   fixtures.push(f);
   return f;
 }
+
+function bindEquipment(f, library, id) {
+  const combat = new CombatSession({ library });
+  f.gm.characterServices = { library, combat };
+  linkTokenCharacter(f.token, library, id);
+  // These lifecycle tests exercise mounting independently of access to the purchased art.
+  const model = new three.Group();
+  model.add(new three.Mesh(new three.CylinderGeometry(0.035, 0.035, 1)));
+  f.gm.modelAssetCache = {
+    hasProtectedAssetKeyProvider: () => true,
+    protectedAccessVersion: 1,
+    getModelDescriptor: (asset) => HEARTHFOLD_WEAPON_ASSETS.find(({ id }) => id === asset),
+    getModel: jest.fn(async () => model.clone(true)),
+  };
+  return combat;
+}
+
+async function finishLiveCarry(f, observe = () => {}) {
+  for (let frame = 0; frame < 720 && f.adapter.weaponCarryPending(f.token); frame++) {
+    f.adapter.syncTokenWeaponCarry(f.token);
+    const transition = f.adapter._weaponVisuals.get(f.token)?.transition;
+    if (transition && !transition.action) await new Promise((resolve) => setTimeout(resolve, 0));
+    stepHumanoid(f, 1 / 120);
+    if (transition) await observe(transition);
+  }
+  expect(f.adapter.weaponCarryPending(f.token)).toBe(false);
+}
+
+test.each(['draw', 'stow'])(
+  'choosing a non-default back weapon plays its live %s',
+  async (operation) => {
+    const f = await fixture('knight', 0);
+    const library = new CharacterLibrary({
+      ruleset: '2014',
+      catalog: snapshot.entries,
+      classes: snapshot.classes,
+      storage: localStorage,
+    });
+    const id = library.create('Carry choice');
+    library.add(id, 'item:dagger', { equip: true });
+    const sword = library.add(id, 'item:longsword', { equip: true });
+    const combat = bindEquipment(f, library, id);
+    const draw = operation === 'draw';
+    if (!draw) combat.setWeaponDrawn(f.token, true, sword);
+    await f.adapter.refreshTokenWeapon(f.token, null, { settle: true });
+    const slots = f.adapter._weaponSlots.get(f.token);
+    const back = slots.get('back');
+    const hip = slots.get('hip').weapon;
+    const start = draw ? 'mixamorigSpine2' : 'mixamorigRightHand';
+    const end = draw ? 'mixamorigRightHand' : 'mixamorigSpine2';
+    expect(back.weapon.parent.name).toBe(start);
+    combat.setWeaponDrawn(f.token, draw, draw ? sword : undefined);
+    await f.adapter.refreshTokenWeapon(f.token);
+    f.adapter.syncTokenWeaponCarry(f.token);
+    expect(back.weapon.parent.name).toBe(start);
+    let playingFrames = 0;
+    let handedOff = false;
+    await finishLiveCarry(f, async (transition) => {
+      if (transition.action?.isRunning()) {
+        expect(f.data.current).toBe(draw ? 'combatReadyWeaponCarry' : 'combatStowWeaponCarry');
+        playingFrames++;
+        if (!handedOff && back.weapon.parent.name === end) {
+          handedOff = true;
+          // A live snapshot arriving after the transfer must not truncate the remaining clip.
+          await f.adapter.refreshTokenWeapon(f.token);
+          expect(back.transition).toBe(transition);
+        }
+      }
+      expect(hip.parent.name).toBe('mixamorigHips');
+    });
+    expect(playingFrames).toBeGreaterThan(1);
+    expect(handedOff).toBe(true);
+    expect(back.weapon.parent.name).toBe(end);
+    expect(f.mesh.getObjectByName('EquippedWeapon')).toBe(draw ? back.weapon : hip);
+    expect(library.get(id).visualWeaponId).toBe('');
+    combat.setWeaponDrawn(f.token, !draw, draw ? undefined : sword);
+    await f.adapter.refreshTokenWeapon(f.token, null, { settle: true });
+    expect(back.weapon.parent.name).toBe(start);
+    expect(back.transition).toBeNull();
+  }
+);
 
 test('all combat practice clips are playable once and do not move the actor', async () => {
   const f = await createHumanoidFixture({ type: 'knight', height: 0, animationKeys: ['idle'] });
@@ -72,10 +157,7 @@ test.each(
     classes: snapshot.classes,
     storage: localStorage,
   });
-  const id = library.create('Axe bearer');
-  library.add(id, entryId, { equip: true });
-  f.gm.characterServices = { library };
-  linkTokenCharacter(f.token, library, id);
+  f.token.publicWeaponVisual = weaponVisualForEntry(library.catalog.get(entryId));
   await f.adapter.refreshTokenWeapon(f.token);
   f.mesh.updateMatrixWorld(true);
   const weapon = f.mesh.getObjectByName('EquippedWeapon');
@@ -148,9 +230,8 @@ test('switching weapons preserves proportional size on an enlarged creature', as
   });
   const id = library.create('Enlarged weapon bearer');
   const sword = library.add(id, 'item:longsword', { equip: true });
-  const axe = library.add(id, 'item:battleaxe', { equip: true });
-  f.gm.characterServices = { library };
-  linkTokenCharacter(f.token, library, id);
+  const axe = library.add(id, 'item:battleaxe');
+  bindEquipment(f, library, id);
   await f.adapter.refreshTokenWeapon(f.token);
   const size = () => {
     f.mesh.updateMatrixWorld(true);
@@ -163,11 +244,59 @@ test('switching weapons preserves proportional size on an enlarged creature', as
   f.token.publicSizeMultiplier = 2;
   f.adapter._syncTokenSize(f.token);
   expect(size()).toBeCloseTo(original * 2, 4);
-  library.edit(id, { visualWeaponId: axe });
+  library.equip(id, axe, true);
   await f.adapter.refreshTokenWeapon(f.token);
-  library.edit(id, { visualWeaponId: sword });
+  library.equip(id, sword, true);
   await f.adapter.refreshTokenWeapon(f.token);
   expect(size()).toBeCloseTo(original * 2, 4);
+});
+
+test('a final attack keeps the chosen hip weapon in hand until playback finishes', async () => {
+  const f = await fixture('knight', 0);
+  const library = new CharacterLibrary({
+    ruleset: '2014',
+    catalog: snapshot.entries,
+    classes: snapshot.classes,
+    storage: localStorage,
+  });
+  const id = library.create('Two weapons');
+  library.add(id, 'item:greatsword', { equip: true });
+  const axe = library.add(id, 'item:handaxe', { equip: true });
+  const combat = bindEquipment(f, library, id);
+  combat.setWeaponDrawn(f.token, true, axe);
+  combat.startTurn(f.token);
+  await f.adapter.refreshTokenWeapon(f.token);
+  await f.adapter.syncCombatStances();
+  expect(f.data.current).toBe('combatMeleeIdle');
+  const held = f.mesh.getObjectByName('EquippedWeapon');
+  expect(held.userData.weaponAppearance).toBe('handaxe');
+  await playAttackVisuals(
+    f.gm,
+    [
+      {
+        tokenId: f.token.id,
+        commandId: 'final-cut',
+        actionId: 'combat-blade-cycle-a',
+        contact: {
+          targetId: 'target',
+          result: 'hit',
+          weapon: 'handaxe',
+          mapId: 'map-main',
+          origin: { x: 2, y: 0, z: 1 },
+          facingAngle: 0,
+        },
+      },
+    ],
+    async () => {
+      combat.endCombat();
+      await f.adapter.refreshTokenWeapon(f.token);
+      expect(f.mesh.getObjectByName('EquippedWeapon')).toBe(held);
+      expect(held.parent.name).toBe('mixamorigRightHand');
+      return { completed: true };
+    }
+  );
+  expect(held.parent.name).toBe('mixamorigHips');
+  expect(f.mesh.getObjectByName('EquippedWeapon').userData.weaponAppearance).toBe('greatsword');
 });
 
 test('a late weapon model cannot replace a newer equipment choice or return after token removal', async () => {
@@ -180,25 +309,24 @@ test('a late weapon model cannot replace a newer equipment choice or return afte
   });
   const id = library.create('Changing weapons');
   const sword = library.add(id, 'item:longsword', { equip: true });
-  const axe = library.add(id, 'item:battleaxe', { equip: true });
-  f.gm.characterServices = { library };
-  linkTokenCharacter(f.token, library, id);
-  const load = f.adapter._loadWeaponTemplate.bind(f.adapter);
+  const axe = library.add(id, 'item:battleaxe');
+  bindEquipment(f, library, id);
+  const load = f.gm.modelAssetCache.getModel.getMockImplementation();
   let release;
   const gate = new Promise((resolve) => {
     release = resolve;
   });
-  jest.spyOn(f.adapter, '_loadWeaponTemplate').mockImplementation(async (path) => {
-    if (path.endsWith('Weapon-Sword.glb')) await gate;
-    return load(path);
+  f.gm.modelAssetCache.getModel.mockImplementation(async (asset) => {
+    if (asset === 'hearthfold-weapon-longsword') await gate;
+    return load(asset);
   });
   const old = f.adapter.refreshTokenWeapon(f.token);
-  library.edit(id, { visualWeaponId: axe });
+  library.equip(id, axe, true);
   await f.adapter.refreshTokenWeapon(f.token);
   release();
   expect(await old).toBe(false);
   expect(f.mesh.getObjectByName('EquippedWeapon')?.userData.weaponVisual).toBe('axe');
-  library.edit(id, { visualWeaponId: sword });
+  library.equip(id, sword, true);
   const loading = f.adapter.refreshTokenWeapon(f.token);
   f.adapter.releaseTokenVisual(f.token);
   expect(await loading).toBe(false);
@@ -216,21 +344,28 @@ describe.each(testedHumanoidTypes)('%s natural manual motion', (type) => {
     });
     const characterId = library.create('Weapon bearer');
     const sword = library.add(characterId, 'item:longsword', { equip: true });
-    const axe = library.add(characterId, 'item:battleaxe', { equip: true });
-    f.gm.characterServices = { library };
-    linkTokenCharacter(f.token, library, characterId);
+    const axe = library.add(characterId, 'item:handaxe', { equip: true });
+    const combat = bindEquipment(f, library, characterId);
+    combat.setWeaponDrawn(f.token, true);
     await f.adapter.refreshTokenWeapon(f.token);
     let weapon = f.mesh.getObjectByName('EquippedWeapon');
     expect(weapon?.userData.weaponVisual).toBe('sword');
     expect(weapon.parent.name).toBe('mixamorigRightHand');
+    expect(f.mesh.getObjectByName('CarriedWeapon:hip').parent.name).toBe('mixamorigHips');
     const before = weapon.getWorldPosition(new three.Vector3());
     await f.adapter.playTokenAction(f.token, 'action-sword-strike');
     for (let frame = 0; frame < 60; frame++) stepHumanoid(f);
     expect(weapon.getWorldPosition(new three.Vector3()).distanceTo(before)).toBeGreaterThan(0.05);
     library.edit(characterId, { visualWeaponId: axe });
     await f.adapter.refreshTokenWeapon(f.token);
+    expect(f.mesh.getObjectByName('EquippedWeapon')).toBe(weapon);
+    combat.setWeaponDrawn(f.token, false);
+    await f.adapter.refreshTokenWeapon(f.token);
+    await finishLiveCarry(f);
     weapon = f.mesh.getObjectByName('EquippedWeapon');
-    expect(weapon?.userData.weaponVisual).toBe('axe');
+    expect(weapon?.userData.weaponVisual).toBe('handaxe');
+    expect(weapon.parent.name).toBe('mixamorigHips');
+    expect(f.mesh.getObjectByName('CarriedWeapon:back').parent.name).toBe('mixamorigSpine2');
     library.equip(characterId, axe, false);
     await f.adapter.refreshTokenWeapon(f.token);
     expect(f.mesh.getObjectByName('EquippedWeapon')?.userData.weaponVisual).toBe('sword');

@@ -7,7 +7,10 @@ import {
   canReplayAttackFrom,
   queuedAttacks,
 } from '../../entities/characters/combat/AttackSeries.js';
-import { playAttackVisuals } from '../../scene/token-adapter/AttackCombination.js';
+import {
+  holdAttackWeapons,
+  playAttackVisuals,
+} from '../../scene/token-adapter/AttackCombination.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { repeatAttackLimit } from './attackTargetSelection.js';
 import { previewTargetingFacing } from '../../coordinators/TargetingBoard.js';
@@ -515,7 +518,7 @@ export async function finishAttackSeries(context, { end = null } = {}) {
   let released = false;
   const releaseWeapons =
     end === 'combat' && token && services.combat.status(token).queuedAttacks
-      ? gameManager.token3DAdapter?.holdWeaponDrawn?.(services.combat.drawnWeapons.keys())
+      ? holdAttackWeapons(gameManager, services.combat.drawnWeapons.keys())
       : null;
   try {
     if (context.combatPopup) context.combatPopup.queueStatus = '';
