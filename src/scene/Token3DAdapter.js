@@ -48,6 +48,7 @@ import { installSurfaceClimbMethods } from './token-adapter/movement/SurfaceClim
 import { installOpeningCrossingMethods } from './token-adapter/movement/OpeningCrossingMotion.js';
 import { installMapProjectionMethods } from './token-adapter/MapProjections.js';
 import { installTacticalTokenMethods } from './token-adapter/TacticalTokens.js';
+import { installStatusBadgeMethods } from './token-adapter/TokenStatusBadges.js';
 import { installApprovedMotionMethods } from './token-adapter/movement/ApprovedMotion.js';
 import { installMovementRedirectMethods } from './token-adapter/pathing/MovementRedirects.js';
 
@@ -89,6 +90,7 @@ export class Token3DAdapter {
     this._manualAnimationRevertTimers = new WeakMap();
     this._manualAnimationStates = new WeakMap();
     this._tacticalTokens = new Map();
+    this._statusBadges = new Map();
     this._tacticalTokenFailures = new WeakSet();
     this._tacticalView = false;
     this._tacticalViewSynced = false;
@@ -129,8 +131,10 @@ export class Token3DAdapter {
             !this.gameManager.campaignFallSettling &&
             !this.gameManager.campaignTraversalAnimating &&
             !continuingDuringViewUpdate
-          )
+          ) {
+            this._syncStatusBadges(false);
             return;
+          }
           const gmRef = this.gameManager;
           const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
           let delta = 0;
@@ -223,6 +227,7 @@ export class Token3DAdapter {
               });
             });
             this._syncTacticalTokens();
+            this._syncStatusBadges();
           } catch (error) {
             GameErrors.rendering(error, {
               component: 'Token3DAdapter',
@@ -319,6 +324,7 @@ export class Token3DAdapter {
     token.swimActive = poseKind === 'swim';
     token.burrowActive = poseKind === 'burrow';
     token.conditions = prone ? ['prone'] : [];
+    this.refreshTokenStatus(token);
     this._applyMeshWorldPosition(token.__threeMesh, world);
     this._applyOrientationImmediate(token, facingAngle);
     if (attached) {
@@ -760,6 +766,7 @@ export class Token3DAdapter {
     if (!tokenEntry) return;
     this._cancelCombatContact(tokenEntry);
     this.releaseTokenWeapon(tokenEntry);
+    this._discardStatusBadge(tokenEntry);
     this._discardTacticalToken(tokenEntry);
     if (!tokenEntry.__threeMesh) {
       delete tokenEntry.__threeMeshPromise;
@@ -939,5 +946,6 @@ installSurfaceClimbMethods(Token3DAdapter.prototype);
 installOpeningCrossingMethods(Token3DAdapter.prototype);
 installMapProjectionMethods(Token3DAdapter.prototype);
 installTacticalTokenMethods(Token3DAdapter.prototype);
+installStatusBadgeMethods(Token3DAdapter.prototype);
 installApprovedMotionMethods(Token3DAdapter.prototype);
 installMovementRedirectMethods(Token3DAdapter.prototype);

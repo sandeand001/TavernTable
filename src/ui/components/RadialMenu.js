@@ -34,7 +34,6 @@ const SUBMENU_ICON_HOVER_DISTANCE = SUBMENU_ICON_DISTANCE + SEGMENT_HOVER_OFFSET
 const SUBMENU_LABEL_DISTANCE = (SUBMENU_OUTER_RADIUS + SUBMENU_LABEL_OUTSET) * MENU_SCALE;
 const SUBMENU_LABEL_VISIBLE_DISTANCE =
   (SUBMENU_OUTER_RADIUS + SUBMENU_LABEL_VISIBLE_OUTSET) * MENU_SCALE;
-const EMOTES_PER_PAGE = 8;
 
 // ── SVG Geometry Helpers ──────────────────────────────────
 function polarToCartesian(cx, cy, radius, angleDeg) {
@@ -247,8 +246,7 @@ export default class RadialMenu {
     this._applyActiveState(this._context?.token?.quickCommand || null);
     if (submenu) {
       const meta = this._actionMeta.get(submenu.actionId);
-      if (meta && !meta.action.disabled)
-        this._renderSubmenu(meta, meta.action.subActions, submenu.page);
+      if (meta && !meta.action.disabled) this._renderSubmenu(meta, meta.action.subActions);
     }
     if (focusId) (this._submenuSegments.get(focusId) ?? this._segments.get(focusId))?.focus();
   }
@@ -495,29 +493,13 @@ export default class RadialMenu {
     this._renderSubmenu(meta, subActions);
   }
 
-  _renderSubmenu(meta, entries, page = 0) {
+  _renderSubmenu(meta, subActions) {
     this._clearSubmenu();
-    if (!entries?.length || !this._submenuGroup) return;
-    const pages = meta.action.id === 'emotes' ? Math.ceil(entries.length / EMOTES_PER_PAGE) : 1;
-    let subActions = entries;
-    if (pages > 1) {
-      const navigation = (step, label, icon) => ({
-        id: step < 0 ? 'emotes-previous' : 'emotes-next',
-        label,
-        icon,
-        page: (page + step + pages) % pages,
-        description: `Page ${page + 1} of ${pages}`,
-      });
-      subActions = [
-        navigation(-1, 'Previous emotes', '\u2190'),
-        ...entries.slice(page * EMOTES_PER_PAGE, (page + 1) * EMOTES_PER_PAGE),
-        navigation(1, 'Next emotes', '\u2192'),
-      ];
-    }
-    this._activeSubmenu = { actionId: meta.action.id, page };
+    if (!subActions?.length || !this._submenuGroup) return;
+    this._activeSubmenu = { actionId: meta.action.id };
     this._setSegmentRetracted(meta.action.id, true);
     const totalSpan =
-      meta.action.id === 'statuses'
+      meta.action.id === 'statuses' || meta.action.id === 'emotes'
         ? 360
         : Math.min(360, Math.max(meta.end - meta.start, subActions.length * 24));
     const firstAngle = (meta.start + meta.end - totalSpan) / 2;
@@ -565,10 +547,7 @@ export default class RadialMenu {
       path.addEventListener('blur', () => this._setSubHover(subAction.id, false));
       const activate = () => {
         if (subAction.disabled) return;
-        if (entry.page !== undefined) {
-          this._renderSubmenu(meta, entries, entry.page);
-          this._submenuSegments.get(entry.id)?.focus();
-        } else if (entry.condition) {
+        if (entry.condition) {
           this._handleAction(entry.id, { active: !availability?.pressed });
         } else {
           this._handleAction(entry.id);
@@ -595,7 +574,7 @@ export default class RadialMenu {
         icon.style.setProperty('--angle', `${midAngle}deg`);
         icon.style.setProperty('--accent', subAction.accent || meta.action.accent || BASE_ACCENT);
         icon.textContent = entry.condition
-          ? `${availability?.pressed ? '\u2713 ' : ''}${entry.label}`
+          ? `${availability?.pressed ? '\u2713 ' : ''}${entry.icon} ${entry.label}`
           : subAction.iconText || subAction.icon || '•';
         if (entry.condition) icon.classList.add('radial-status-name');
         if (subAction.iconText) icon.classList.add('radial-submenu-text');

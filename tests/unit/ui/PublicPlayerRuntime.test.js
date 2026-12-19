@@ -367,10 +367,13 @@ test('authorized connected-room models update and disappear without becoming loc
     });
     expect(gameManager.placedTokens.some(({ id }) => id === connected.id)).toBe(false);
     connected.world.x = 7.5;
+    connected.prone = true;
     state.sceneRevision++;
     await runtime.update(state);
     expect(root.getObjectByName('Token3D:connected-guard')).toBe(mesh);
     expect(mesh.position.x).toBeCloseTo(7.5);
+    const projected = [...runtime.logicalActors.values()][0].token;
+    expect(adapter._statusBadges.get(projected)?.conditions).toEqual(['prone']);
     connected.sizeMultiplier = 2;
     state.sceneRevision++;
     await runtime.update(state);
@@ -402,6 +405,7 @@ test('authorized connected-room models update and disappear without becoming loc
       gameManager.threeSceneManager.scene.getObjectByName('AuthorizedLogicalActors')
     ).toBeUndefined();
     expect(runtime.logicalActors.size).toBe(0);
+    expect(adapter._statusBadges.has(projected)).toBe(false);
     expect(gameManager.threeSceneManager.setPlayerSightBounds).toHaveBeenLastCalledWith(null);
   } finally {
     await runtime.destroy();

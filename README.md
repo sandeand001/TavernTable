@@ -1751,9 +1751,9 @@ Left- or right-click a creature and choose **Character Sheet** to open its sheet
 inside the app. Use **Pop out** in the sheet title bar to move the sheets to a
 separate browser window, which you can drag to another monitor.
 
-**Emotes** opens an outer ring of named gestures, dances and poses. Use the
-arrows to change pages. Wave, Rumba Dance, Fancy Pose, Dynamic Pose and the
-theatrical Defeated pose are available alongside gestures such as Celebrate,
+**Emotes** opens a single outer ring with all 26 named gestures, dances and
+poses. Hover or focus an icon for its name. Wave, Rumba Dance, Fancy Pose,
+Dynamic Pose and the theatrical Defeated pose are available alongside gestures such as Celebrate,
 Rock/Paper/Scissors and Fold Arms. Seated or prop-dependent emotes are
 motion-only previews: they do not supply a chair, cup, torch, lantern, phone
 or railing. No emote changes HP, position, equipment, or conditions.
@@ -1765,6 +1765,14 @@ changes the checkmark only once the save succeeds. The sheet reflects the
 same conditions. The DM can edit placed creatures. Players can edit only
 their active assigned creature in free play or on its own turn. Removing
 **Prone** uses the normal Stand Up rules and movement cost, not a free reset.
+
+A small, still badge beside a creature's feet (on its portrait rim in overhead
+view) uses the same icons as the Statuses menu. It shows the first visible
+condition and `+N` for any others. Hover over or select the creature to read
+their names. No badge appears when there is nothing to show. The DM and
+assigned player see sheet conditions; other players see only publicly shown
+Prone, never a count of private conditions.
+
 Applicable **Take flight**, **Raise**, **Lower** and **Drop** controls stay
 on the main wheel.
 

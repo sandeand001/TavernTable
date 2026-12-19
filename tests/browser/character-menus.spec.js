@@ -520,14 +520,25 @@ test('the creature wheel shares committed statuses with the owner and keeps comb
     await expect(marked(reopened, 'Restrained')).toHaveAttribute('aria-pressed', 'false');
     await reopened.getByRole('button', { name: 'Emotes', exact: true }).press('Enter');
     await expect(reopened.getByRole('button', { name: 'Wave', exact: true })).toBeVisible();
-    await reopened.getByRole('button', { name: 'Next emotes' }).press('Enter');
-    await reopened.getByRole('button', { name: 'Previous emotes' }).press('Enter');
+    await expect(reopened.locator('path[data-sub-action-id]')).toHaveCount(26);
+    // The icons are decorations. Their centers must land on the corresponding interactive sectors.
+    const missed = await reopened.locator('.radial-submenu-icon').evaluateAll((icons) =>
+      icons
+        .filter((icon) => {
+          const { x, y, width, height } = icon.getBoundingClientRect();
+          return (
+            document
+              .elementFromPoint(x + width / 2, y + height / 2)
+              ?.getAttribute('data-sub-action-id') !== icon.dataset.subActionId
+          );
+        })
+        .map((icon) => icon.dataset.subActionId)
+    );
+    expect(missed).toEqual([]);
     await page.keyboard.press('Escape');
     await openWheel(player);
     await ownWheel.getByRole('button', { name: 'Emotes', exact: true }).press('Enter');
     const drink = ownWheel.getByRole('button', { name: /drink/i });
-    for (let i = 0; i < 3 && !(await drink.count()); i++)
-      await ownWheel.getByRole('button', { name: 'Next emotes' }).press('Enter');
     await drink.press('Enter');
     await Promise.all(
       [player, page].map((viewer) =>

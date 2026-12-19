@@ -161,26 +161,16 @@ describe('Available token radial actions', () => {
     expect(menu.root.classList.contains('hidden')).toBe(false);
   });
 
-  test('emote pages expose every named emote without consuming a command or crowding the wheel', () => {
+  test('all named emotes can be selected in one ring, including the last one by keyboard', () => {
     menu.root.querySelector('path[data-action-id="emotes"]').dispatchEvent(new MouseEvent('click'));
-    const ids = [];
-    for (let page = 0; page < 4; page++) {
-      const buttons = [...menu.root.querySelectorAll('path[data-sub-action-id]')];
-      expect(buttons.length).toBeLessThanOrEqual(10);
-      ids.push(
-        ...buttons
-          .map((entry) => entry.dataset.subActionId)
-          .filter((id) => !id.startsWith('emotes-'))
-      );
-      buttons
-        .find((entry) => entry.dataset.subActionId === 'emotes-next')
-        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-    }
+    const buttons = [...menu.root.querySelectorAll('path[data-sub-action-id]')];
+    const ids = buttons.map((entry) => entry.dataset.subActionId);
     expect(ids).toEqual(RADIAL_EMOTES.map((emote) => emote.id));
     expect(ids).toContain('action-wave');
     expect(ids).not.toContain('emote-idle');
     expect(action).not.toHaveBeenCalled();
-    expect(menu.root.querySelector('path[data-sub-action-id="emote-rumba"]')).not.toBeNull();
+    buttons.at(-1).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(action).toHaveBeenCalledWith(expect.objectContaining({ actionId: ids.at(-1) }));
   });
 
   test('an asynchronous result for a previous token cannot mark the current menu active', () => {
@@ -205,7 +195,7 @@ describe('Available token radial actions', () => {
     expect(menu.root.classList.contains('hidden')).toBe(true);
   });
 
-  test('keyboard activation selects a specific emote from the first page', () => {
+  test('keyboard activation selects a specific emote', () => {
     menu.root
       .querySelector('path[data-action-id="emotes"]')
       .dispatchEvent(

@@ -15,7 +15,9 @@ import { GameErrors } from '../../utils/error/ErrorHandler.js';
 // ── Mesh Creation ───────────────────────────────────────────────
 
 function _ensureTokenMesh(tokenEntry, scene, { recordOrientation = true } = {}) {
-  if (!tokenEntry || tokenEntry.__threeMesh) return;
+  if (!tokenEntry) return;
+  this.refreshTokenStatus(tokenEntry);
+  if (tokenEntry.__threeMesh) return;
   const gm = this.gameManager;
   if (this.isTokenProjection(tokenEntry) && !this.isTokenProjectionVisible(tokenEntry)) return;
   if (tokenEntry.__threeMeshPromise) return tokenEntry.__threeMeshPromise;

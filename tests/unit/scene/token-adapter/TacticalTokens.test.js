@@ -75,6 +75,9 @@ beforeEach(() => {
       restore: jest.fn(),
       beginPath: jest.fn(),
       arc: jest.fn(),
+      roundRect: jest.fn(),
+      fill: jest.fn(),
+      scale: jest.fn(),
       clip: jest.fn(),
       fillRect: jest.fn(),
       drawImage: jest.fn(),
@@ -99,6 +102,75 @@ test('settled normal-camera frames skip tactical token membership scans', () => 
   const projectionCheck = jest.spyOn(adapter, 'isTokenProjection');
   for (let index = 0; index < 30; index++) frame();
   expect(projectionCheck).not.toHaveBeenCalled();
+});
+
+test('a status badge follows the displayed feet, reveals names only on inspection, and clears immediately', async () => {
+  const { adapter, token, model, manager, frame } = fixture();
+  const badge = () => manager.scene.getObjectByName(`TokenStatus:${token.id}`);
+  frame();
+  expect(badge()).toBeUndefined();
+  token.conditions = ['stunned', 'prone'];
+  adapter.refreshTokenAppearance(token);
+  frame();
+  const group = badge();
+  expect(group?.visible).toBe(true);
+  const chip = group.children[0];
+  expect(chip.name).toMatch(/\+1$/);
+  expect(group.children).toHaveLength(1);
+  expect(chip.material.depthTest).toBe(true);
+  const hits = [];
+  chip.raycast(new three.Raycaster(), hits);
+  expect(hits).toHaveLength(0);
+  const previous = group.position.clone();
+  model.position.x += 0.4;
+  frame();
+  expect(group.position.x - previous.x).toBeCloseTo(0.4);
+  adapter.setHoverToken(token);
+  frame();
+  const detail = group.children.find((child) => child.name === 'Stunned, Prone');
+  expect(detail?.visible).toBe(true);
+  adapter.setHoverToken(null);
+  frame();
+  expect(detail.visible).toBe(false);
+  await adapter.setSelectedToken(token);
+  frame();
+  expect(detail.visible).toBe(true);
+  model.visible = false;
+  frame();
+  expect(group.visible).toBe(false);
+  const dispose = jest.spyOn(chip.material.map, 'dispose');
+  token.conditions = [];
+  adapter.refreshTokenAppearance(token);
+  expect(dispose).toHaveBeenCalledTimes(1);
+  expect(badge()).toBeUndefined();
+});
+
+test('losing ownership drops private glyphs, names and counts, even with a stale linked record', () => {
+  const { gm, adapter, token, manager, frame } = fixture();
+  const character = { id: 'assigned', name: token.name, conditions: ['restrained', 'prone'] };
+  const library = { get: jest.fn(() => character) };
+  linkTokenCharacter(token, library, character.id);
+  gm.characterServices = { sessionRole: 'player' };
+  token.owned = true;
+  token.conditions = ['prone'];
+  adapter.refreshTokenStatus(token);
+  frame();
+  const badge = () => manager.scene.getObjectByName(`TokenStatus:${token.id}`);
+  expect(badge().children[0].name).toContain('+1');
+  token.owned = false;
+  library.get.mockClear();
+  adapter.refreshTokenStatus(token, character);
+  expect(library.get).not.toHaveBeenCalled();
+  adapter.setHoverToken(token);
+  frame();
+  expect(badge().children.map((child) => child.name)).toEqual([
+    expect.not.stringContaining('+'),
+    'Prone',
+  ]);
+  token.conditions = [];
+  adapter.refreshTokenStatus(token, character);
+  frame();
+  expect(badge()).toBeUndefined();
 });
 
 test('active size changes persist across normal and overhead views without compounding', () => {
@@ -171,6 +243,7 @@ test('DM overhead overview includes roof-occluded off-map creatures with separat
   const upstairs = {
     id: 'upstairs',
     name: 'Hidden guard',
+    conditions: ['grappled'],
     mapId: 'upper',
     type: 'mannequin',
     world: { ...token.world },
@@ -188,10 +261,19 @@ test('DM overhead overview includes roof-occluded off-map creatures with separat
     'Great Hall \u00b7 Floor 2'
   );
   expect(adapter.getTokenVisual(token).position.toArray()).not.toEqual(marker.position.toArray());
+  const laidOut = marker.position.clone();
+  const badge = manager.scene.getObjectByName('TokenStatus:upstairs');
+  expect(badge?.visible).toBe(true);
+  const rimOffset = badge.position.distanceTo(marker.position);
+  expect(rimOffset).toBeCloseTo(marker.scale.x * marker.geometry.parameters.radius);
+  frame();
+  expect(marker.position.toArray()).toEqual(laidOut.toArray());
+  expect(badge.position.distanceTo(marker.position)).toBeCloseTo(rimOffset);
   expect(gm.placedTokens.map((entry) => entry.world)).toEqual(before);
   manager.setTopDownView(false);
   frame();
   expect(adapter.getTokenVisual(upstairs)).toBeNull();
+  expect(badge.visible).toBe(false);
   expect(document.querySelector('[aria-label="DM creature locations"]')).toBeNull();
   adapter.disposeTacticalTokens();
 });

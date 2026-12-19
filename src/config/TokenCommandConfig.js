@@ -1,4 +1,5 @@
 import { MANUAL_ACTIONS, RADIAL_EMOTES } from './HumanoidActionCatalog.js';
+import { CONDITION_ICONS, conditionLabel } from './ConditionAppearance.js';
 import {
   FLIGHT_ELEVATION_STEPS,
   FLIGHT_TAKEOFF_FEET,
@@ -33,7 +34,8 @@ const DEFAULT_COMMANDS = [
     accent: '#a7e6be',
     subActions: MOVEMENT_CONDITIONS.map((condition) => ({
       id: `status-${condition}`,
-      label: condition[0].toUpperCase() + condition.slice(1),
+      label: conditionLabel(condition),
+      icon: CONDITION_ICONS[condition],
       condition,
       description:
         condition === 'prone' ? 'Removing Prone uses Stand Up.' : 'Toggle this condition.',

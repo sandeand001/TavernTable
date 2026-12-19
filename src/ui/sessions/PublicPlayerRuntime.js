@@ -23,6 +23,13 @@ function applyPublicWeapons(token, actor) {
   else delete token.publicWeaponLoadout;
 }
 
+function syncActorSheet(gm, token, actor) {
+  if (actor.owned && actor.characterId)
+    linkTokenCharacter(token, gm.characterServices.library, actor.characterId);
+  else unlinkTokenCharacter(token, actor.movement);
+  gm.token3DAdapter.refreshTokenStatus(token);
+}
+
 async function refreshPublicWeapons(adapter, token, settle = false) {
   try {
     await adapter.refreshTokenWeapon?.(token, null, { settle });
@@ -286,9 +293,7 @@ export default class PublicPlayerRuntime {
           creatureSize: actor.creatureSize || 'medium',
           owned: actor.owned,
         });
-        if (actor.owned && actor.characterId)
-          linkTokenCharacter(token, gm.characterServices.library, actor.characterId);
-        else unlinkTokenCharacter(token, actor.movement);
+        syncActorSheet(gm, token, actor);
         await refreshPublicWeapons(adapter, token);
         continue;
       }
@@ -316,9 +321,7 @@ export default class PublicPlayerRuntime {
         creatureSize: actor.creatureSize || 'medium',
         owned: actor.owned,
       });
-      if (actor.owned && actor.characterId)
-        linkTokenCharacter(token, gm.characterServices.library, actor.characterId);
-      else unlinkTokenCharacter(token, actor.movement);
+      syncActorSheet(gm, token, actor);
       const placement = {
         gridX: presented.gridX,
         gridY: presented.gridY,
