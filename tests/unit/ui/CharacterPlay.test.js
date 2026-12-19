@@ -133,6 +133,19 @@ test('Finish & Play waits for the defender and shows damage after playback witho
   expect(combat.status(token)).toMatchObject({ isTurn: true, attacksRemaining: 1 });
 });
 
+test('Finish & Play does not open a Damage window for an attack that missed', async () => {
+  const { combat, defender } = await pendingDefenceFixture({ queueAttack: true });
+  sheets.root.querySelector('[data-sheet-section="combat"]').click();
+  const shield = combat
+    .availableActions(defender)
+    .find((action) => action.defenceFor?.decision === 'shield');
+  await combat.respondToDefence(defender, shield.id);
+  sheets.root.querySelector('[data-sheet-action="attack-series-finish"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(document.querySelector('[aria-label="Damage for confirmed hits"]')).toBeNull();
+  expect(sheets.root.textContent).toContain('No confirmed hits to roll damage for.');
+});
+
 test('the defender gets an incoming React/Pass panel and confirms Shield before the original attack plays', async () => {
   const { combat, defender, used } = await pendingDefenceFixture();
   document.querySelector('[data-defence-prompt] [data-cancel]').click();

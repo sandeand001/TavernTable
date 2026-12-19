@@ -134,6 +134,8 @@ export function sceneActorPlacement(scene, actor) {
 }
 
 export function combatTargetMatchesScene(scene, visual) {
+  if (visual.missiles?.some(({ tokenId }) => !scene.creatures.some(({ id }) => id === tokenId)))
+    return false;
   const targetId = visual.resolution?.targetId;
   if (!targetId) return true;
   const target = scene.creatures.find((actor) => actor.id === targetId);
@@ -467,7 +469,7 @@ function recordSharedPlacement(adapter, token, previous, checkpoint) {
 
 function recordSharedVisual(
   token,
-  { actionId, animationKey, cover, contact, defence, resolution, attackSeriesId, combo }
+  { actionId, animationKey, cover, contact, defence, resolution, missiles, attackSeriesId, combo }
 ) {
   const autosave = this.gameManager.sceneAutosave;
   const library = autosave?.library;
@@ -487,6 +489,7 @@ function recordSharedVisual(
     ...(contact ? { contact: clone(contact) } : {}),
     ...(defence ? { defence: clone(defence) } : {}),
     ...(resolution ? { resolution: clone(resolution) } : {}),
+    ...(missiles ? { missiles: clone(missiles) } : {}),
     placement: cover
       ? {
           ...clone(from),

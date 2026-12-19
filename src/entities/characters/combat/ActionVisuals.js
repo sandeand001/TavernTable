@@ -19,6 +19,7 @@ import {
   isSpellProjectileDamage,
   isThrownProjectileStyle,
 } from '../../../config/CombatProjectileCatalog.js';
+import { TARGETING_LIMITS } from '../../../config/targeting/SpellProfiles.js';
 
 const BLADE_ACTIONS = [
   'combat-blade-cycle-a',
@@ -44,9 +45,48 @@ const COMBAT_ACTIONS = new Set([
   'action-shove-braced',
 ]);
 
+const identifier = (value) =>
+  typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
+
+export function isMissileVolley(missiles, { allowHidden = false } = {}) {
+  if (
+    !Array.isArray(missiles) ||
+    !missiles.length ||
+    missiles.length > TARGETING_LIMITS.allocations
+  )
+    return false;
+  const seen = new Set();
+  let total = 0;
+  for (const target of missiles) {
+    if (
+      !target ||
+      typeof target !== 'object' ||
+      Array.isArray(target) ||
+      Object.keys(target).length !== 2 ||
+      !Object.hasOwn(target, 'tokenId') ||
+      !Object.hasOwn(target, 'count') ||
+      (!(allowHidden && target.tokenId === null) && !identifier(target.tokenId)) ||
+      (target.tokenId !== null && seen.has(target.tokenId)) ||
+      !Number.isInteger(target.count) ||
+      target.count < 1 ||
+      (total += target.count) > TARGETING_LIMITS.allocations
+    )
+      return false;
+    seen.add(target.tokenId);
+  }
+  return true;
+}
+
+export function magicMissileTargets(action) {
+  const selection = action?.targetingSelection;
+  return action?.spellEntryId === 'spell:magic-missile' &&
+    !selection?.manual &&
+    selection?.targets?.length
+    ? selection.targets.map(({ tokenId, count }) => ({ tokenId, count }))
+    : null;
+}
+
 function isStrikePlacement(contact, result, additionalKeys = []) {
-  const identifier = (value) =>
-    typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
   return !!(
     contact &&
     typeof contact === 'object' &&
@@ -142,11 +182,17 @@ export function isCombatVisual(visual) {
     typeof visual === 'object' &&
     !Array.isArray(visual) &&
     Object.keys(visual).every((key) =>
-      ['actionId', 'animationKey', 'contact', 'defence', 'resolution'].includes(key)
+      ['actionId', 'animationKey', 'contact', 'defence', 'resolution', 'missiles'].includes(key)
     ) &&
     COMBAT_ACTIONS.has(visual.actionId) &&
     definition?.animation?.key &&
     definition.animation.key === visual.animationKey &&
+    (visual.missiles === undefined ||
+      (visual.actionId === 'action-cast-quick' &&
+        visual.contact === undefined &&
+        visual.defence === undefined &&
+        visual.resolution === undefined &&
+        isMissileVolley(visual.missiles))) &&
     (visual.resolution === undefined ||
       (supportsPairedAttack(visual) && isAttackResolution(visual.resolution))) &&
     (visual.contact === undefined ||
@@ -174,7 +220,17 @@ export function copyCombatVisual(visual) {
     ...(visual.resolution ? { resolution: copyAttackResolution(visual.resolution) } : {}),
     ...(visual.contact ? { contact: copyCombatContact(visual.contact) } : {}),
     ...(visual.defence ? { defence: copyCombatDefence(visual.defence) } : {}),
+    ...(visual.missiles
+      ? { missiles: visual.missiles.map(({ tokenId, count }) => ({ tokenId, count })) }
+      : {}),
   };
+}
+
+export function scopeVisualMissiles(visual, visibleIds) {
+  if (!visual.missiles) return visual;
+  const { missiles, ...gesture } = visual;
+  const visible = missiles.filter(({ tokenId }) => visibleIds.has(tokenId));
+  return visible.length ? { ...gesture, missiles: visible } : gesture;
 }
 
 export function isAttackResponse(value) {
@@ -277,5 +333,7 @@ export function combatVisualForUse(action, character, catalog, previousVisual = 
   if (!commandId) return null;
   const definition = getManualAction(commandId);
   if (!definition?.animation?.key) throw new Error('The combat visual is not configured');
-  return { actionId: definition.id, animationKey: definition.animation.key };
+  const visual = { actionId: definition.id, animationKey: definition.animation.key };
+  const missiles = magicMissileTargets(action);
+  return missiles ? copyCombatVisual({ ...visual, missiles }) : visual;
 }

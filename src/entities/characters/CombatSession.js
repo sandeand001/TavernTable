@@ -36,7 +36,12 @@ import {
   releasedAttacks,
   turnAttacks,
 } from './combat/AttackSeries.js';
-import { hitDamageView, isManualBonusDamage } from './combat/HitDamage.js';
+import {
+  hitDamageView,
+  isManualBonusDamage,
+  missileDamageRolls,
+  postActionRolls,
+} from './combat/HitDamage.js';
 import {
   drawnWeapon,
   shownWeapon,
@@ -748,6 +753,19 @@ export default class CombatSession {
     return roll;
   }
 
+  followupDamageRequest(token, sequence, part) {
+    const entry = this.historyEntry(token, sequence);
+    const roll = postActionRolls(entry, this.library.ruleset).find((roll) => roll.part === part);
+    if (
+      !roll ||
+      this.histories
+        .get(entry.characterId)
+        .some((result) => result.parentSequence === sequence && result.parentPart === part)
+    )
+      throw new Error('No damage roll is available for this follow-up');
+    return { label: roll.label, expression: roll.expression };
+  }
+
   captureRoll(token) {
     if (this.active && this.library.isSaving)
       throw new Error('Finish saving character changes before rolling');
@@ -1112,6 +1130,9 @@ export default class CombatSession {
           ...(selected ? { targetingSelection: selected } : {}),
           ...(completedTargetRolls.length ? { targetRolls: completedTargetRolls } : {}),
         };
+        const darts = missileDamageRolls(result, session.library.ruleset);
+        if (darts.length)
+          result.followups = darts.map(({ label, expression }) => ({ label, expression }));
         const previousVisual = session.histories
           .get(character.id)
           ?.find((entry) => entry.type === 'use' && !entry.undone && entry.visual)?.visual;

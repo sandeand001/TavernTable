@@ -5,6 +5,7 @@ import * as three from 'three';
 import { loadD20Model } from '../helpers/d20-model.js';
 import { resolveUpFacingFace } from '../../src/systems/dice/DiceState.js';
 import { rollDiceExpression } from '../../src/systems/dice/dice.js';
+import { validateAuthoritativeRoll } from '../../src/systems/dice/AuthoritativeRollProtocol.js';
 
 test('authoritative digital rolls bypass both asset loaders and a campaign override wins over the submitted preference', async () => {
   const root = path.resolve(__dirname, '..', '..');
@@ -124,7 +125,10 @@ test('host all-d20 mode uses every supplied physical face in a multiple-d20 expr
     { expression: '2d20+3', label: 'Physical pool' },
     {
       physicalAllD20: true,
-      physicalRoll: async () => ({ success: true, value: faces.shift() }),
+      physicalRoll: async ({ diceCount }) => ({
+        success: true,
+        values: faces.splice(0, diceCount),
+      }),
       random: () => {
         throw new Error('A physical d20 must not use digital randomness');
       },
@@ -148,9 +152,9 @@ test('host player-color mode physically rolls every supported die type without d
     { expression: 'd4+d6+d8+d10+d12+d20', label: 'Colored dice' },
     {
       physicalAllDice: true,
-      physicalRoll: async ({ sides }) => {
-        seen.push(sides);
-        return { success: true, value: values.shift() };
+      physicalRoll: async ({ dice }) => {
+        seen.push(dice);
+        return { success: true, values };
       },
       random: () => {
         throw new Error('Colored physical dice must not use digital randomness');
@@ -163,8 +167,43 @@ test('host player-color mode physically rolls every supported die type without d
     values: [1, 6, 3, 10, 9, 20],
     total: 49,
   });
-  expect(seen).toEqual([4, 6, 8, 10, 12, 20]);
+  expect(seen).toEqual([[4, 6, 8, 10, 12, 20]]);
 });
+
+test('the trusted Fireball roll shares eight actual dice starting at the same replay time', async () => {
+  const root = path.resolve(__dirname, '..', '..');
+  const program = `
+    const {PhysicalDice}=require(process.argv[1]);
+    let seed=37;
+    const dice=new PhysicalDice({root:process.argv[2],random:()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}});
+    const context={metrics:{cols:25,rows:25,tileSize:1},groundHeights:Array.from({length:25},()=>Array(25).fill(0)),obstacles:[]};
+    (async()=>{
+      let roll;
+      for (let attempt=0;attempt<5;attempt++){
+        roll=await dice.roll({expression:'8d6',label:'Fireball',mode:'normal',diceColor:'ocean'},context,{physical:true});
+        if (!roll.rerollRequired) break;
+      }
+      process.stdout.write(JSON.stringify({...roll,mapId:'map-main'}));
+    })().catch(error=>{console.error(error);process.exitCode=1;});
+  `;
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ['-e', program, path.join(root, 'tools', 'physical-dice.js'), root],
+    { cwd: root, timeout: 20000, maxBuffer: 4000000 }
+  );
+  const roll = validateAuthoritativeRoll(JSON.parse(stdout));
+  expect(roll.rerollRequired).toBeUndefined();
+  expect(roll.physics).toHaveLength(8);
+  expect(roll.values).toEqual(
+    roll.physics.map((die) => {
+      expect(die.sides).toBe(6);
+      expect(die.frames[0].timeSeconds).toBe(0);
+      expect(die.frames[0].position).not.toEqual(die.frames.at(-1).position);
+      return die.value;
+    })
+  );
+  expect(roll.total).toBe(roll.values.reduce((total, value) => total + value, 0));
+}, 30000);
 
 test.each([
   ['advantage', 23],

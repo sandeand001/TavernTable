@@ -32,6 +32,7 @@ import {
 } from '../../src/campaigns/BuildingAssembly.js';
 import {
   decodePlayerTerrainBuffer,
+  scopePlayerReceipt,
   validatePlayerState,
   validatePlayerCommandResult,
 } from '../../src/campaigns/PlayerPublicProtocol.js';
@@ -905,6 +906,136 @@ test('the host authorizes only the drawn weapon and shares its placement without
   expect((await read(player, 'token-1')).publicScene.actors[0].weaponDrawn).toBe(false);
 });
 
+test('the host records Magic Missile damage by dart and masks invisible target ids', async () => {
+  const { campaignId, player, characterId } = await table('2024', {
+    spells: ['spell:magic-missile'],
+    characterUpdates: { classId: 'wizard', level: 5 },
+  });
+  const state = (
+    await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+  ).body.result;
+  const spell = state.gameplay.ownedTokens[0].availableActions.find(
+    ({ label }) => label === 'Magic Missile'
+  );
+  const missiles = [{ tokenId: 'token-2', count: 3 }];
+  const command = {
+    version: 1,
+    commandId: randomUUID(),
+    sceneRevision: state.sceneRevision,
+    charactersRevision: state.revision,
+    observerTokenId: 'token-1',
+    tokenId: 'token-1',
+    kind: 'action.use',
+    payload: { actionId: spell.id, targeting: { targets: missiles } },
+  };
+  const accepted = await player.request('playerCommand', [campaignId, command]);
+  expect(accepted.status).toBe(200);
+  const result = accepted.body.result;
+  expect(result.receipt).not.toHaveProperty('roll');
+  expect(result.receipt.followupRolls).toEqual(
+    [0, 1, 2].map((part) => ({
+      part,
+      label: expect.stringContaining(`dart ${part + 1}`),
+      expression: '1d4+1',
+      targetTokenId: 'token-2',
+    }))
+  );
+  expect(result.receipt.visual).toEqual({
+    actionId: 'action-cast-quick',
+    animationKey: 'actionCastQuick',
+    missiles,
+  });
+  expect(() =>
+    validatePlayerCommandResult(result, { cachedAssets: state.publicScene.assets })
+  ).not.toThrow();
+  const occluded = { publicScene: { actors: [state.publicScene.actors[0]] }, maps: state.maps };
+  const scoped = scopePlayerReceipt(result.receipt, occluded);
+  expect(scoped.visual).not.toHaveProperty('missiles');
+  expect(scoped.followupRolls.map(({ targetTokenId }) => targetTokenId)).toEqual([
+    null,
+    null,
+    null,
+  ]);
+  const retry = await player.request('playerCommand', [campaignId, command]);
+  expect(retry.body.result.outcome).toBe('duplicate');
+  expect(retry.body.result.state.publicScene.updates).toEqual([]);
+  const sequence = result.receipt.sequence;
+  const damage = (part, current) => ({
+    ...command,
+    commandId: randomUUID(),
+    sceneRevision: current.sceneRevision,
+    charactersRevision: current.revision,
+    kind: 'roll',
+    dice3D: false,
+    payload: { followupDamage: { sequence, part } },
+  });
+  let latest = result.state;
+  for (const part of [2, 0]) {
+    const rolled = await settleFallCommand(player, campaignId, damage(part, latest));
+    expect(rolled.status).toBe(200);
+    const { state: next, receipt } = rolled.body.result;
+    expect(receipt.roll).toMatchObject({
+      label: expect.stringContaining(`dart ${part + 1}`),
+      expression: '1d4+1',
+      showResult: false,
+    });
+    expect(receipt.roll.values).toHaveLength(1);
+    expect(receipt.roll.total).toBe(receipt.roll.values[0] + 1);
+    latest = next;
+  }
+  const repeated = await player.request('playerCommand', [campaignId, damage(2, latest)]);
+  expect(repeated.status).not.toBe(200);
+  const saved = await host.request('readScene', [campaignId]);
+  const history = JSON.parse(saved.body.result.scene).combat.histories.find(
+    (entry) => entry.characterId === characterId
+  ).entries;
+  expect(
+    history
+      .filter(({ parentSequence }) => parentSequence === sequence)
+      .map(({ parentPart }) => parentPart)
+  ).toEqual([0, 2]);
+}, 30000);
+
+test('the host accepts a Fireball ground point beyond a shallow terrain lip without raising its origin', async () => {
+  const { campaignId, player } = await table('2024', {
+    gridSize: 8,
+    npcPosition: { gridX: 6, gridY: 1 },
+    spells: ['spell:fireball'],
+    characterUpdates: { classId: 'wizard', level: 5 },
+    sceneTransform: (scene) => {
+      scene.terrain.heights = scene.terrain.heights.map((row) =>
+        row.map((_, x) => (x < 5 ? 1 : 0))
+      );
+      scene.creatures[0].pose.world.y = scene.terrain.worldElevationUnit;
+      return scene;
+    },
+  });
+  const state = (
+    await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+  ).body.result;
+  const spell = state.gameplay.ownedTokens[0].availableActions.find(
+    ({ label }) => label === 'Fireball'
+  );
+  const origin = { x: 26, y: 0, z: 7.5 };
+  const response = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: state.sceneRevision,
+      charactersRevision: state.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'action.use',
+      payload: { actionId: spell.id, targeting: { origin } },
+    },
+  ]);
+  expect(response.status).toBe(200);
+  const saved = await host.request('readScene', [campaignId]);
+  const history = JSON.parse(saved.body.result.scene).combat.histories[0].entries[0];
+  expect(history.targetingSelection.area.origin).toEqual(origin);
+}, 30000);
+
 test('a player releases their completed attack rolls in order and can roll only confirmed hit damage', async () => {
   const { campaignId, player } = await table('2024', {
     equipment: ['item:longbow'],
@@ -999,7 +1130,10 @@ test('a player releases their completed attack rolls in order and can roll only 
       })
     );
     expect(damage.status).toBe(200);
-    expect(damage.body.result.receipt.roll.expression).toBe(choice.expression);
+    expect(damage.body.result.receipt.roll).toMatchObject({
+      expression: choice.expression,
+      showResult: false,
+    });
     state = damage.body.result.state;
     expect((owned().attackDamage ?? []).some(({ sequence }) => sequence === choice.sequence)).toBe(
       false
@@ -1023,7 +1157,10 @@ test('a player releases their completed attack rolls in order and can roll only 
       })
     );
     expect(extra.status).toBe(200);
-    expect(extra.body.result.receipt.roll.expression).toBe('1d6');
+    expect(extra.body.result.receipt.roll).toMatchObject({
+      expression: '1d6',
+      showResult: false,
+    });
     expect(extra.body.result.state.records).toEqual(initial);
   }
 }, 30000);

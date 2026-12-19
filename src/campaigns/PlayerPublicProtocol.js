@@ -14,9 +14,17 @@ import { ALDER_GRATE_FIT } from '../config/assets/HearthfoldAlderTurretAssets.js
 import { isCastleExterior } from '../config/assets/HearthfoldCastleMaps.js';
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
-import { isAttackResponse, isCombatVisual } from '../entities/characters/combat/ActionVisuals.js';
+import {
+  isAttackResponse,
+  isCombatVisual,
+  scopeVisualMissiles,
+} from '../entities/characters/combat/ActionVisuals.js';
 import { MAX_QUEUED_ATTACKS } from '../entities/characters/combat/AttackSeries.js';
-import { isManualBonusDamage } from '../entities/characters/combat/HitDamage.js';
+import {
+  isManualBonusDamage,
+  MAX_FOLLOWUP_ROLLS,
+  MISSILE_DART_EXPRESSION,
+} from '../entities/characters/combat/HitDamage.js';
 import { isWeaponVisual, stowedWeaponMount } from '../config/WeaponVisualCatalog.js';
 import { isDefenceRequest } from '../entities/characters/combat/DefensiveDecisions.js';
 import { COMBAT_STANCES, getManualAction } from '../config/HumanoidActionCatalog.js';
@@ -1153,6 +1161,13 @@ export function scopePlayerReceipt(receipt, state) {
   const responsePair =
     result.attackResponse?.visual.contact ?? result.attackResponse?.visual.defence;
   const pair = result.visual?.contact ?? result.visual?.defence;
+  if (result.visual?.missiles || result.followupRolls) {
+    const visible = new Set(state.publicScene.actors.map(({ id }) => id));
+    if (result.visual?.missiles) result.visual = scopeVisualMissiles(result.visual, visible);
+    for (const roll of result.followupRolls ?? [])
+      if (roll.targetTokenId !== undefined && !visible.has(roll.targetTokenId))
+        roll.targetTokenId = null;
+  }
   if (result.attackVisuals)
     result.attackVisuals = result.attackVisuals.filter(
       (entry) =>
@@ -1235,6 +1250,7 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
       'attackVisuals',
       'doorwayTurn',
       'doorwayYaw',
+      'followupRolls',
     ]) ||
     (receipt.stepOff !== undefined &&
       (receipt.stepOff !== true || receipt.kind !== 'flight.drop')) ||
@@ -1247,6 +1263,29 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
     (receipt.kind !== 'action.use' || receipt.visualDeferred !== true || receipt.rerollRequired)
   )
     invalid('Only a committed attack or defence can defer its visual');
+  if (
+    receipt.followupRolls !== undefined &&
+    (receipt.kind !== 'action.use' ||
+      receipt.rerollRequired ||
+      receipt.visualDeferred ||
+      !id(receipt.sequence) ||
+      !Array.isArray(receipt.followupRolls) ||
+      !receipt.followupRolls.length ||
+      receipt.followupRolls.length > MAX_FOLLOWUP_ROLLS ||
+      new Set(receipt.followupRolls.map((roll) => roll?.part)).size !==
+        receipt.followupRolls.length ||
+      receipt.followupRolls.some(
+        (roll) =>
+          !only(roll, ['part', 'label', 'expression', 'targetTokenId']) ||
+          !revision(roll.part) ||
+          roll.part >= MAX_FOLLOWUP_ROLLS ||
+          !isManualBonusDamage({ label: roll.label, expression: roll.expression }) ||
+          (roll.targetTokenId !== undefined &&
+            (!(roll.targetTokenId === null || id(roll.targetTokenId)) ||
+              roll.expression !== MISSILE_DART_EXPRESSION))
+      ))
+  )
+    invalid('The committed action has invalid follow-up rolls');
   if (receipt.kind === 'attack.finish' || receipt.attackVisuals !== undefined) {
     if (
       !['attack.finish', 'turn.end'].includes(receipt.kind) ||
@@ -1373,6 +1412,16 @@ export function validatePlayerCommandResult(result, options = {}) {
       !result.state.publicScene.actors.some((actor) => actor.id === receipt.tokenId && actor.owned))
   )
     invalid('A doorway camera bearing requires the active assigned character');
+  const targets = [
+    ...(receipt.visual?.missiles?.map(({ tokenId }) => tokenId) ?? []),
+    ...(receipt.followupRolls?.map(({ targetTokenId }) => targetTokenId) ?? []),
+  ];
+  if (
+    targets.some(
+      (tokenId) => tokenId && !result.state.publicScene.actors.some(({ id }) => id === tokenId)
+    )
+  )
+    invalid('The committed spell targets are outside the authorized view');
   return result;
 }
 
@@ -1390,6 +1439,7 @@ export function validatePlayerVisual(entry, maps = null) {
       'contact',
       'defence',
       'resolution',
+      'missiles',
       'placement',
       'from',
       'attackSeries',
@@ -1402,6 +1452,7 @@ export function validatePlayerVisual(entry, maps = null) {
     (entry.attackSeries !== undefined &&
       (entry.attackSeries !== true ||
         entry.from !== undefined ||
+        entry.missiles !== undefined ||
         entry.resolution?.result === 'pending')) ||
     (entry.combo !== undefined &&
       (!entry.attackSeries ||
@@ -1425,7 +1476,8 @@ export function validatePlayerVisual(entry, maps = null) {
   if (
     entry.contact !== undefined ||
     entry.defence !== undefined ||
-    entry.resolution !== undefined
+    entry.resolution !== undefined ||
+    entry.missiles !== undefined
   ) {
     if (
       !isCombatVisual({
@@ -1434,6 +1486,7 @@ export function validatePlayerVisual(entry, maps = null) {
         ...(entry.contact !== undefined ? { contact: entry.contact } : {}),
         ...(entry.defence !== undefined ? { defence: entry.defence } : {}),
         ...(entry.resolution !== undefined ? { resolution: entry.resolution } : {}),
+        ...(entry.missiles !== undefined ? { missiles: entry.missiles } : {}),
       }) ||
       entry.resolution?.targetId === entry.tokenId ||
       (pair && pair.mapId !== entry.placement.mapId)
@@ -1848,6 +1901,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       validatePlayerVisual(update, maps);
       if (
         !actors.has(update.tokenId) ||
+        update.missiles?.some(({ tokenId }) => !actors.has(tokenId)) ||
         !revision(update.sceneRevision) ||
         update.sceneRevision > state.sceneRevision ||
         !revision(update.charactersRevision) ||

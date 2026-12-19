@@ -3310,11 +3310,15 @@ body.right-sidebar-collapsed #game-container {
 }
 
 .targeting-panel {
-  top: 5rem;
+  --targeting-inset: clamp(0.5rem, 10dvh, 5rem);
+
+  box-sizing: border-box;
+  top: var(--targeting-inset);
   right: 1rem;
   width: min(23rem, calc(100vw - 2rem));
-  max-height: calc(100vh - 7rem);
+  max-height: calc(100dvh - var(--targeting-inset) - 0.5rem);
   overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .targeting-panel header {
@@ -3324,11 +3328,25 @@ body.right-sidebar-collapsed #game-container {
   gap: 0.5rem;
 }
 
+.character-sheet-popout.combat-popup {
+  overflow: hidden;
+}
+
 .combat-popup .targeting-panel {
   position: relative;
   inset: auto;
-  width: auto;
-  max-height: 100vh;
+  width: 100%;
+  max-height: 100dvh;
+}
+
+.targeting-panel :is(input, select) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.targeting-panel button {
+  max-width: calc(100% - 0.5rem);
 }
 
 .combat-action-window section {

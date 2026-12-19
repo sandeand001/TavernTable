@@ -359,6 +359,10 @@ export default class PlayerInputController {
     return this.roll(token, { attackDamage: { sequence, ...(bonus ? { bonus } : { part }) } });
   }
 
+  rollFollowupDamage(token, sequence, part) {
+    return this.roll(token, { followupDamage: { sequence, part } });
+  }
+
   ownedToken(token) {
     const state = this.commands.getState();
     if (!state.publicScene.actors.some((actor) => actor.id === token.id && actor.owned))

@@ -72,6 +72,7 @@ import { COVER_POSES } from '../config/token-adapter/CoverMetrics.js';
 import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { combatVisualForUse } from '../entities/characters/combat/ActionVisuals.js';
+import { postActionRolls } from '../entities/characters/combat/HitDamage.js';
 import { canReplayAttackFrom } from '../entities/characters/combat/AttackSeries.js';
 import {
   defenceRequestFor,
@@ -2637,6 +2638,7 @@ export async function executePlayerCommand(
       savedActor.pose.kind === 'ground' && !character.conditions.includes('prone')
         ? (result.visual ?? combatVisualForUse(result, character, library.catalog))
         : null;
+    const followupRolls = postActionRolls(result, library.ruleset);
     return {
       scene: next,
       receipt: {
@@ -2646,6 +2648,7 @@ export async function executePlayerCommand(
         cost: result.cost,
         sequence: result.sequence,
         ...(visual ? { visual } : {}),
+        ...(followupRolls.length ? { followupRolls } : {}),
         ...(result.attackResponse ? { attackResponse: result.attackResponse } : {}),
         ...(result.visualDeferred ? { visualDeferred: true } : {}),
         ...(roll ? { roll, rolls } : {}),
@@ -2671,28 +2674,33 @@ export async function executePlayerCommand(
     });
     const scope = runtime.combat.captureRoll(actor);
     const damage = command.payload.attackDamage;
-    const request = damage
+    const followup = command.payload.followupDamage;
+    const parent = damage ?? followup;
+    const request = parent
       ? {
-          ...(damage.bonus
-            ? runtime.combat.bonusDamageRequest(actor, damage.sequence, damage.bonus)
-            : runtime.combat.attackDamageRequest(actor, damage.sequence, damage.part)),
+          ...(followup
+            ? runtime.combat.followupDamageRequest(actor, followup.sequence, followup.part)
+            : damage.bonus
+              ? runtime.combat.bonusDamageRequest(actor, damage.sequence, damage.bonus)
+              : runtime.combat.attackDamageRequest(actor, damage.sequence, damage.part)),
           mode: 'normal',
           diceColor: command.payload.diceColor,
         }
       : command.payload;
     const roll = await dice.roll(request, targeting.rollContext());
     roll.mapId = actor.mapId;
-    if (damage && roll.rerollRequired)
+    if (parent) roll.showResult = false;
+    if (parent && roll.rerollRequired)
       return { scene, receipt: { type: 'roll', tokenId: actor.id, roll, rerollRequired: true } };
     await runtime.combat.recordRoll(scope, {
       label: roll.label,
-      expression: roll.expression,
+      expression: parent && !parent.bonus ? request.expression : roll.expression,
       rollText: roll.text,
       ...(roll.summary ? { rollResult: roll.summary } : {}),
-      ...(damage
+      ...(parent
         ? {
-            parentSequence: damage.sequence,
-            ...(damage.bonus ? { bonusDamage: true } : { parentPart: damage.part }),
+            parentSequence: parent.sequence,
+            ...(parent.bonus ? { bonusDamage: true } : { parentPart: parent.part }),
           }
         : {}),
     });

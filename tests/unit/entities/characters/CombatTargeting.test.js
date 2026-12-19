@@ -7,6 +7,7 @@ import {
 import { validateAreaEffect } from '../../../../src/entities/characters/combat/targetingEffects.js';
 import { TerrainEngine } from '../../../../src/terrain/TerrainEngine.js';
 import { navigationGeometry } from '../../../../src/entities/creatures/movement/surfaceGeometry.js';
+import { postActionRolls } from '../../../../src/entities/characters/combat/HitDamage.js';
 import data from '../../../../assets/data/resources/srd-2024-5.2.1-seed.1.json';
 
 let library, session, caster, other, targets;
@@ -97,6 +98,39 @@ test('changing a reserved spell level revalidates the actor, invalidates the old
   expect(library.get(caster.characterSheetId).slotsUsed.every((used) => used === 0)).toBe(true);
   expect(() => session.commitAction(original)).toThrow('no longer active');
   session.cancelAction(revised);
+});
+
+test('Magic Missile commits one cast with every allocated dart and no attack rolls', async () => {
+  const missile = addSpell('spell:magic-missile');
+  session.startTurn(caster);
+  const ticket = session.changeSpellLevel(session.prepareAction(caster, missile), 2);
+  const allocation = [
+    { tokenId: other.id, count: 3 },
+    { tokenId: caster.id, count: 1 },
+  ];
+  const used = await session.commitAction(ticket, '', null, { targets: allocation }, [], {
+    queueAttack: true,
+  });
+  expect(used.visual).toEqual({
+    actionId: 'action-cast-quick',
+    animationKey: 'actionCastQuick',
+    missiles: allocation,
+  });
+  expect(used.visualDeferred).toBeUndefined();
+  expect(used.rollResult).toBeUndefined();
+  expect(library.get(caster.characterSheetId).slotsUsed[1]).toBe(1);
+  const restored = new CombatSession({ library });
+  restored.restore(session.snapshot(), [caster, other]);
+  const savedCast = restored.history(caster)[0];
+  expect(savedCast.visual).toEqual(used.visual);
+  expect(postActionRolls(savedCast, '2024')).toEqual(
+    [other.id, other.id, other.id, caster.id].map((targetTokenId, part) => ({
+      part,
+      label: expect.stringContaining(`dart ${part + 1}`),
+      expression: '1d4+1',
+      targetTokenId,
+    }))
+  );
 });
 
 test('an exhausted or under-level spell slot cannot replace a valid reservation', () => {
