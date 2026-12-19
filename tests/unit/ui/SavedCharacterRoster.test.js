@@ -144,6 +144,38 @@ test('Create Character opens the in-app form and closing returns focus without c
   expect(library.create).not.toHaveBeenCalled();
 });
 
+test('a fresh creature dropdown offers every standard appearance with Mannequin selected', () => {
+  roster.root.querySelector('[data-create-character]').click();
+  const picker = roster.createForm.querySelector('select[aria-label="Creature type"]');
+  expect(picker).not.toBeNull();
+  expect(picker.selectedOptions[0].textContent).toBe('Mannequin');
+  expect(
+    [...picker.options].filter((option) => !option.disabled).map((option) => option.textContent)
+  ).toEqual(['Mannequin', 'Knight', 'Mutant', 'Female Archer', 'Armored Knight', 'Zombie']);
+});
+
+test('the creature dropdown adds protected appearances when available and clears a revoked choice', () => {
+  roster.root.querySelector('[data-create-character]').click();
+  const picker = roster.createForm.elements.namedItem('tokenAppearance');
+  picker.value = 'knight';
+  const hasProtectedAssetKeyProvider = jest.fn().mockReturnValue(true);
+  gm.modelAssetCache = { hasProtectedAssetKeyProvider };
+  roster.render();
+  expect(picker.value).toBe('knight');
+  expect(
+    [...picker.options]
+      .filter((option) => option.value.startsWith('quaternius-'))
+      .map((option) => option.textContent)
+  ).toEqual(['Elf (female)', 'Elf (male)', 'Orc (female)', 'Orc (male)', 'Imp', 'Puglin']);
+
+  picker.value = 'quaternius-elf-female';
+  hasProtectedAssetKeyProvider.mockReturnValue(false);
+  roster.render();
+  expect(picker.querySelector('option[value^="quaternius-"]')).toBeNull();
+  expect(picker.value).toBe('');
+  expect(picker.validity.valueMissing).toBe(true);
+});
+
 test('collapsed PC, NPC and disposition groups survive refreshes and filtering', () => {
   const group = (id) => roster.list.querySelector(`[data-character-group="${id}"]`);
   for (const id of ['pc', 'npc', 'npc-friendly']) {
@@ -247,11 +279,12 @@ test('a failed appearance save leaves the only known sprite on the map', async (
 });
 
 test('the creature picker names the model Zombie while retaining legacy saved appearance compatibility', async () => {
-  const option = roster.createForm.querySelector('datalist option[value="Zombie"]');
+  const option = roster.createForm.querySelector(
+    'select[name="tokenAppearance"] option[value="monk"]'
+  );
   expect(option.label).toBe('Zombie');
-  expect(option.textContent).not.toContain('monk');
   roster.createForm.elements.name.value = 'Walker';
-  roster.createForm.elements.tokenAppearance.value = 'Zombie';
+  roster.createForm.elements.tokenAppearance.value = option.value;
   roster.createForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await settle();
   expect(library.create).toHaveBeenCalledWith(
@@ -313,7 +346,7 @@ test('DM creation saves the chosen token and NPC group before the new card can b
   roster.list.querySelector('[data-character-group="npc"]').open = false;
   roster.root.querySelector('[data-create-character]').click();
   roster.createForm.elements.name.value = 'New guard';
-  roster.createForm.elements.tokenAppearance.value = 'Knight';
+  roster.createForm.elements.tokenAppearance.value = 'knight';
   roster.createForm.elements.characterKind.value = 'npc';
   roster.createForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await settle();
@@ -341,8 +374,12 @@ test('saved appearances survive a fresh roster and existing tokens remain dragga
 });
 
 test('invalid or inaccessible token choices do not create partial character records', async () => {
+  const hasProtectedAssetKeyProvider = jest.fn().mockReturnValue(true);
+  gm.modelAssetCache = { hasProtectedAssetKeyProvider };
+  roster.render();
   roster.createForm.elements.name.value = 'Unavailable';
   roster.createForm.elements.tokenAppearance.value = 'quaternius-elf-female';
+  hasProtectedAssetKeyProvider.mockReturnValue(false);
   roster.createForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await settle();
   expect(library.create).not.toHaveBeenCalled();

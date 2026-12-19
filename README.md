@@ -207,7 +207,9 @@ Restart the local host after changing server code or bundled resource manifests.
   **Remove from map** keeps the character and its sheet. If the token is the
   only record of the creature type, the DM roster saves it before removal.
   If that save fails, the token stays on the map.
-  Create a character with a name, searchable token appearance and PC/NPC type.
+  Create a character with a name, a sprite from the **Creature type** dropdown,
+  and a PC/NPC type. Mannequin is selected by default; open the dropdown to
+  see all available appearances.
   The available appearances include Mannequin, Knight, Mutant, Female Archer,
   Armored Knight, Zombie, female and male Elves and Orcs, Imp, and Puglin,
   using one shared humanoid animation and movement pipeline. The six Quaternius

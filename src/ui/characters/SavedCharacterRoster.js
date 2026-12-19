@@ -1,5 +1,6 @@
 import {
   CHARACTER_DEFINITIONS,
+  DEFAULT_CHARACTER_ID,
   getCharacterDefinition,
   hasCharacterAppearanceProvider,
 } from '../../config/CharacterCatalog.js';
@@ -51,8 +52,7 @@ export default class SavedCharacterRoster {
     this.createForm.setAttribute('aria-label', 'Create character');
     this.createForm.innerHTML = `
           <label>Name<input name="name" aria-label="New saved character name" maxlength="160" required autocomplete="off"></label>
-          <label>Creature type<input name="tokenAppearance" type="search" aria-label="Creature type" list="character-token-options" value="Mannequin" required autocomplete="off"></label>
-          <datalist id="character-token-options"></datalist>
+          <label>Creature type<select name="tokenAppearance" aria-label="Creature type" required></select></label>
           <label>Character<select name="characterKind" aria-label="Character type">
             <option value="pc">Player character</option><option value="npc">NPC</option>
           </select></label>
@@ -573,15 +573,14 @@ export default class SavedCharacterRoster {
       );
       reconcileContent(this.list, markup, focused);
     }
-    const datalist = this.createForm.querySelector('datalist');
-    if (datalist.dataset.choices !== choiceSignature) {
-      datalist.innerHTML = choices
-        .map(
-          (entry) =>
-            `<option value="${escape(entry.label)}" label="${escape(entry.label)}"></option>`
-        )
-        .join('');
-      datalist.dataset.choices = choiceSignature;
+    const picker = this.createForm.elements.namedItem('tokenAppearance');
+    if (picker.dataset.choices !== choiceSignature) {
+      const current = picker.dataset.choices === undefined ? DEFAULT_CHARACTER_ID : picker.value;
+      picker.innerHTML = `<option value="" disabled hidden>Choose a creature type</option>${choices
+        .map((entry) => `<option value="${escape(entry.id)}">${escape(entry.label)}</option>`)
+        .join('')}`;
+      picker.value = choices.some((entry) => entry.id === current) ? current : '';
+      picker.dataset.choices = choiceSignature;
     }
     const playersMarkup =
       this.players

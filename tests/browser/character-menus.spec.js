@@ -880,10 +880,16 @@ test('DM cards create, drag, transfer and reopen the same character, with simpli
   await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
   expect(
     await page.evaluate(
-      (id) => window.gameManager.characterServices.library.get(id).tokenAppearance,
-      id
+      ({ id, tokenId }) => {
+        const gm = window.gameManager;
+        return {
+          appearance: gm.characterServices.library.get(id).tokenAppearance,
+          placedType: gm.placedTokens.find((token) => token.id === tokenId)?.type,
+        };
+      },
+      { id, tokenId }
     )
-  ).toBe('knight');
+  ).toEqual({ appearance: 'knight', placedType: 'knight' });
 });
 
 test('character groups collapse, creation uses a dialog, and map removal keeps the saved record', async ({
@@ -896,10 +902,16 @@ test('character groups collapse, creation uses a dialog, and map removal keeps t
   await create.click();
   const dialog = page.getByRole('dialog', { name: 'Create Character', exact: true });
   await expect(dialog.getByLabel('New saved character name')).toBeFocused();
-  await expect(dialog.locator('datalist option[value="Zombie"]')).toHaveAttribute(
-    'label',
-    'Zombie'
-  );
+  const creatureType = dialog.getByRole('combobox', { name: 'Creature type', exact: true });
+  await expect(creatureType).toHaveValue('mannequin');
+  await expect(creatureType.locator('option:not(:disabled)')).toHaveText([
+    'Mannequin',
+    'Knight',
+    'Mutant',
+    'Female Archer',
+    'Armored Knight',
+    'Zombie',
+  ]);
   await expect(dialog.getByLabel('NPC disposition')).toBeHidden();
   await dialog.getByLabel('Character type').selectOption('npc');
   await expect(dialog.getByLabel('NPC disposition')).toBeVisible();
