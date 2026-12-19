@@ -769,6 +769,7 @@ export class Token3DAdapter {
     if (this._hoverToken === tokenEntry) this._hoverToken = null;
     this._clearManualAnimationRevert(tokenEntry);
     this._clearManualAnimationState(tokenEntry);
+    this._cancelHitRecovery(tokenEntry);
     this._discardSelectionIndicator(tokenEntry);
 
     const mixer = this._animationMixers.get(tokenEntry);

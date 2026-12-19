@@ -15,6 +15,7 @@ import {
   weaponVisualForEntry,
 } from '../../../config/WeaponVisualCatalog.js';
 import { copyAttackResolution, isAttackResolution } from './AttackResolution.js';
+import { isSpellImpact } from './SpellImpacts.js';
 import {
   isSpellProjectileDamage,
   isThrownProjectileStyle,
@@ -103,6 +104,7 @@ function isStrikePlacement(contact, result, additionalKeys = []) {
         'projectile',
         'projectileWeapon',
         'damageType',
+        'suppressReaction',
         ...additionalKeys,
       ].includes(key)
     ) &&
@@ -113,6 +115,8 @@ function isStrikePlacement(contact, result, additionalKeys = []) {
       (contact.projectile === 'thrown' && isThrownProjectileStyle(contact.projectileWeapon))) &&
     (contact.damageType === undefined ||
       (contact.projectile === 'bolt' && isSpellProjectileDamage(contact.damageType))) &&
+    (contact.suppressReaction === undefined ||
+      (contact.suppressReaction === true && result === 'hit')) &&
     (contact.projectile !== undefined
       ? contact.weapon === undefined &&
         contact.limb === undefined &&
@@ -182,7 +186,15 @@ export function isCombatVisual(visual) {
     typeof visual === 'object' &&
     !Array.isArray(visual) &&
     Object.keys(visual).every((key) =>
-      ['actionId', 'animationKey', 'contact', 'defence', 'resolution', 'missiles'].includes(key)
+      [
+        'actionId',
+        'animationKey',
+        'contact',
+        'defence',
+        'resolution',
+        'missiles',
+        'spellImpact',
+      ].includes(key)
     ) &&
     COMBAT_ACTIONS.has(visual.actionId) &&
     definition?.animation?.key &&
@@ -192,12 +204,20 @@ export function isCombatVisual(visual) {
         visual.contact === undefined &&
         visual.defence === undefined &&
         visual.resolution === undefined &&
+        visual.spellImpact === undefined &&
         isMissileVolley(visual.missiles))) &&
+    (visual.spellImpact === undefined ||
+      (definition.strike?.projectile === 'bolt' &&
+        visual.resolution === undefined &&
+        isSpellImpact(visual.spellImpact))) &&
     (visual.resolution === undefined ||
       (supportsPairedAttack(visual) && isAttackResolution(visual.resolution))) &&
     (visual.contact === undefined ||
       (supportsPairedAttack(visual) &&
         isCombatContact(visual.contact) &&
+        (!visual.contact.suppressReaction ||
+          definition.strike?.projectile === 'bolt' ||
+          definition.id === 'combat-cast-touch') &&
         matchesStrikePlacement(definition.strike, visual.contact) &&
         visual.resolution?.result === 'hit' &&
         visual.resolution.targetId === visual.contact.targetId)) &&
@@ -223,6 +243,7 @@ export function copyCombatVisual(visual) {
     ...(visual.missiles
       ? { missiles: visual.missiles.map(({ tokenId, count }) => ({ tokenId, count })) }
       : {}),
+    ...(visual.spellImpact ? { spellImpact: JSON.parse(JSON.stringify(visual.spellImpact)) } : {}),
   };
 }
 

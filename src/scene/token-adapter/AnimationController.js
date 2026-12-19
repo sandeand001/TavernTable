@@ -42,6 +42,7 @@ import { getTokenConditions, getTokenPosture } from '../../entities/creatures/To
 import { preparePlantedStance } from './PlantedAttackStep.js';
 import { usesCarriedWeaponVisual } from './WeaponCarryMotion.js';
 import { prepareMagicMissiles } from './MagicMissiles.js';
+import { prepareSpellPlayback } from './SpellImpactPlayback.js';
 
 const EAGER_ANIMATION_BATCH_SIZE = 4;
 const GROUND_LOCOMOTION_KEYS = new Set([
@@ -897,7 +898,13 @@ function _startPreparedTokenAction(
   tokenEntry,
   definition,
   key,
-  { placement = null, contact = null, missiles = null, waitForFinish = false } = {}
+  {
+    placement = null,
+    contact = null,
+    missiles = null,
+    spellPlayback = null,
+    waitForFinish = false,
+  } = {}
 ) {
   const data = this._tokenAnimationData.get(tokenEntry);
   const playback = contact?.defence
@@ -907,7 +914,7 @@ function _startPreparedTokenAction(
   if (!played || data.current !== key) throw new Error(`Unable to start action: ${definition.id}`);
   const manual = this._manualAnimationStates.get(tokenEntry);
   manual.waitForFinish = waitForFinish;
-  manual.aimHeading = this._combatAimFacings?.get(tokenEntry);
+  manual.aimHeading = spellPlayback?.aimHeading ?? this._combatAimFacings?.get(tokenEntry);
   if (missiles) {
     manual.missiles = missiles;
     manual.missileAction = data.actions[key];
@@ -925,10 +932,15 @@ function _startPreparedTokenAction(
   }
   manual.coverPlacement = placement;
   manual.combatPlacement = contact;
+  manual.spellPlayback = spellPlayback;
+  if (spellPlayback?.aimHeading !== undefined)
+    this._applyOrientationImmediate(tokenEntry, tokenEntry.facingAngle ?? 0);
   if (contact) {
     contact.playing = true;
-    contact.targetData.mixer.timeScale = 0;
-    contact.frozen = true;
+    if (!contact.contact.suppressReaction) {
+      contact.targetData.mixer.timeScale = 0;
+      contact.frozen = true;
+    }
     this._startCombatDefence(contact);
   }
   this._movementRangeDirty = true;
@@ -943,6 +955,8 @@ function _startPreparedTokenAction(
       completed = true;
       if (contact?.combo?.keepReach) contact.keepComboPlacement = true;
       if (contact?.recoveryFacing) contact.keepRecoveryFacing = true;
+      const heading = spellPlayback?.recoveryHeading;
+      if (heading !== undefined) this._rememberCombatFacing(tokenEntry, heading);
       if (placement) {
         this._finishCoverPlacement(tokenEntry, placement);
         data.mixer.removeEventListener('finished', finished);
@@ -964,6 +978,7 @@ function _startPreparedTokenAction(
     const finished = (event) => {
       if (event.action !== action) return;
       if (contact) contact.finishPlayback = finish;
+      else if (spellPlayback) manual.finishSpell = finish;
       else finish();
     };
     data.mixer.addEventListener('finished', finished);
@@ -972,8 +987,11 @@ function _startPreparedTokenAction(
       try {
         missiles?.dispose();
         if (contact) this._releaseCombatContact(contact);
-        else if (manual.aimHeading !== undefined)
-          this._applyOrientationImmediate(tokenEntry, tokenEntry.facingAngle ?? 0);
+        else {
+          spellPlayback?.dispose();
+          if (manual.aimHeading !== undefined)
+            this._applyOrientationImmediate(tokenEntry, tokenEntry.facingAngle ?? 0);
+        }
       } finally {
         if (data.pendingHitRecovery?.action !== action) settle?.(completed);
       }
@@ -1251,6 +1269,8 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
   const prepared = options.flow?.prepared;
   if (options.contact && options.defence)
     throw new Error('A melee visual cannot hit and dodge the same strike');
+  if (paired && options.spellImpact)
+    throw new Error('A spell impact cannot duplicate a paired strike');
   if (!prepared && paired) {
     await this._waitForCombatContact(tokenEntry, paired.targetId);
     this._clearManualAnimationState(tokenEntry);
@@ -1286,6 +1306,7 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
   if (!availability.allowed) throw new Error(availability.reason);
   data.loadingManualAction = commandId;
   let contact = null;
+  let spellPlayback = null;
   try {
     if (prepared) {
       const pin = prepared.contact.committedContact;
@@ -1421,12 +1442,23 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
       }
       requireGrounded();
     }
+    if (options.spellImpact) {
+      spellPlayback = await prepareSpellPlayback(
+        this,
+        tokenEntry,
+        definition,
+        data.clips[playbackKey],
+        options.spellImpact
+      );
+      requireGrounded();
+    }
     const finished = this._startPreparedTokenAction(tokenEntry, definition, playbackKey, {
       placement,
       contact,
       missiles: options.missiles
         ? prepareMagicMissiles(this.gameManager, tokenEntry, definition, options.missiles)
         : null,
+      spellPlayback,
       waitForFinish: options.waitForFinish === true,
     });
     if (options.approved !== true && options.skipSharedVisual !== true)
@@ -1440,6 +1472,7 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
           : {}),
         ...(options.resolution ? { resolution: options.resolution } : {}),
         ...(options.missiles ? { missiles: options.missiles } : {}),
+        ...(options.spellImpact ? { spellImpact: options.spellImpact } : {}),
         ...(placement ? { cover: placement } : {}),
         ...(options.attackSeriesId ? { attackSeriesId: options.attackSeriesId } : {}),
         ...(options.combo ? { combo: options.combo } : {}),
@@ -1450,6 +1483,7 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
     return completed;
   } catch (error) {
     if (contact) this._cancelCombatContact(tokenEntry);
+    spellPlayback?.dispose();
     throw error;
   } finally {
     data.loadingManualAction = null;

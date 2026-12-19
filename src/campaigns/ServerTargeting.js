@@ -1,4 +1,4 @@
-import { targetingBoard, targetingToken } from '../coordinators/TargetingBoard.js';
+import { spellAreaInMap, targetingBoard, targetingToken } from '../coordinators/TargetingBoard.js';
 import { targetingAvailability, validateTargetSelection } from '../rules/targeting/assessment.js';
 import { areaPlacement, boardDistance, finitePoint, inArea } from '../rules/targeting/geometry.js';
 import { playerCreatureVisibility, physicalSightObstacles } from './CreatureVisibility.js';
@@ -558,6 +558,14 @@ export default class ServerTargeting {
 
   effectPlacement() {
     return this.pendingEffectPlacement;
+  }
+
+  spellImpactPlacement(token, selection, placement) {
+    return spellAreaInMap(
+      this.runtime.world,
+      placement?.mapId ?? token.mapId,
+      placement?.area ?? selection.area
+    );
   }
 
   availability(token, action) {

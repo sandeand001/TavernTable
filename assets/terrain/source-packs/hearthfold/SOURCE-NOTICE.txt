@@ -19,6 +19,8 @@ https://bluefrost-lowpoly.itch.io/hearthfold-interiors-pack
 https://bluefrost-lowpoly.itch.io/hearthfold-loot-items-pack
 https://bluefrost-lowpoly.itch.io/hearthfold-castle-fortress-pack
 https://bluefrost-lowpoly.itch.io/
+https://bluefrost-lowpoly.itch.io/hearthfold-weapons-shields-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-armor-wearables-pack
 
 The included Hearthfold Asset License permits use in games and apps and
 modification. It prohibits redistributing the assets as standalone files,
@@ -90,3 +92,25 @@ source and envelope fingerprints for every selection. The authenticated GLBs
 are unchanged. Only the game loader adapts presentation frames in memory.
 The creator's existing no-standalone-redistribution and no-AI/dataset terms
 apply; no public distribution, source archives or keys are authorized here.
+
+Source refresh: 2026-12-10 UTC
+The ten requested v2.0 archives are retained locally under assets/Hearthfold bundles.
+SOURCE-PACK-MANIFEST.json records public source URLs, archive SHA-256 fingerprints,
+verified ZIP entry counts, base/animated/LOD/collider counts and license fingerprints.
+All ten included LICENSE.txt files are byte-identical to their v1.0 counterparts.
+
+Source refresh: 2026-12-16 UTC
+The Mines, Caves & Ruins, Loot & Items, Weapons & Shields, Armor & Wearables,
+and Dungeon v2.0 archives replace the same packs as current sources. The
+five original licenses and base GLB filename sets are unchanged. v1.0 archives
+remain local for reproducibility. This refresh does not distribute source ZIPs
+or change runtime models.
+
+Private purchase/download URLs and account information are not recorded here.
+
+These are source-only updates, not replacement runtime packages. Existing encrypted
+models and ENCRYPTED-MODELS.json remain pinned to their reviewed v1.0 sources.
+Keep the v1.0 archives for reproducibility. Nature v2.0 removes Tree_Willow_01 and
+supplies Tree_Chestnut_01 instead; the v1.0 willow remains registered for existing
+biomes and maps. Updated geometry, palettes, LODs, colliders and effect markers
+need separate fit, material, physics and gameplay review before runtime use.

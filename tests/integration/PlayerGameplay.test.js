@@ -337,6 +337,101 @@ async function assignedParticipant(campaignId, characterId) {
   };
 }
 
+test('a spell save is reserved for its assigned defender and releases the pending turn once', async () => {
+  const { campaignId, player, npcCharacterId } = await table('2024', {
+    characterUpdates: { classId: 'wizard', level: 5 },
+    spells: ['spell:fireball'],
+    gridSize: 8,
+    npcPosition: { gridX: 6, gridY: 6 },
+  });
+  const { player: defender } = await assignedParticipant(campaignId, npcCharacterId);
+  const read = async (client, tokenId) => {
+    const response = await client.request('playerState', [
+      { observerTokenId: tokenId, presentationVersion: 1 },
+    ]);
+    expect(response.status).toBe(200);
+    return response.body.result;
+  };
+  const command = (state, tokenId, kind, payload) => ({
+    version: 1,
+    commandId: randomUUID(),
+    sceneRevision: state.sceneRevision,
+    charactersRevision: state.revision,
+    observerTokenId: tokenId,
+    tokenId,
+    kind,
+    payload,
+  });
+  const caster = await read(player, 'token-1');
+  const fireball = caster.gameplay.ownedTokens[0].availableActions.find(
+    ({ label }) => label === 'Fireball'
+  );
+  const cast = await player.request('playerCommand', [
+    campaignId,
+    command(caster, 'token-1', 'action.use', {
+      actionId: fireball.id,
+      choice: { slotLevel: 3 },
+      targeting: { origin: { x: 32.5, y: 0, z: 32.5 } },
+    }),
+  ]);
+  expect(cast.status).toBe(200);
+  const waiting = cast.body.result.state;
+  const sequence = cast.body.result.receipt.sequence;
+  expect(cast.body.result.receipt).toMatchObject({ visualDeferred: true, spellSavesPending: true });
+  expect(waiting.gameplay.spellSaveRequests).toEqual([]);
+  expect(waiting.gameplay.ownedTokens[0].availability['turn.end']).toMatchObject({
+    allowed: false,
+    code: 'spell-saves-pending',
+  });
+  const attemptedEnd = await player.request('playerCommand', [
+    campaignId,
+    command(waiting, 'token-1', 'turn.end', {}),
+  ]);
+  expect(attemptedEnd.status).not.toBe(200);
+  const view = await read(defender, 'token-2');
+  expect(() => validatePlayerState(view)).not.toThrow();
+  expect(view.gameplay.spellSaveRequests).toEqual([
+    expect.objectContaining({ sequence, tokenId: 'token-2', ability: 'dexterity' }),
+  ]);
+  const payload = { sequence, mode: 'normal' };
+  const forbidden = await player.request('playerCommand', [
+    campaignId,
+    command(waiting, 'token-2', 'spell.save', payload),
+  ]);
+  expect(forbidden.status).not.toBe(200);
+  const accepted = await settleFallCommand(
+    defender,
+    campaignId,
+    command(view, 'token-2', 'spell.save', payload)
+  );
+  expect(accepted.body.error).toBeUndefined();
+  expect(accepted.status).toBe(200);
+  expect(() =>
+    validatePlayerCommandResult(accepted.body.result, { cachedAssets: view.publicScene.assets })
+  ).not.toThrow();
+  const done = await read(player, 'token-1');
+  expect(done.gameplay.spellSavesPending).toBeUndefined();
+  expect(done.gameplay.ownedTokens[0].availability['turn.end'].allowed).toBe(true);
+  const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  expect(
+    saved.combat.histories.find(({ characterId }) => characterId === npcCharacterId).entries
+  ).toEqual([expect.objectContaining({ type: 'roll', spellSaveFor: sequence })]);
+  const duplicate = await defender.request('playerCommand', [
+    campaignId,
+    accepted.submittedCommand,
+  ]);
+  expect(duplicate.body.result.outcome).toBe('duplicate');
+  const current = await read(defender, 'token-2');
+  expect(
+    (
+      await defender.request('playerCommand', [
+        campaignId,
+        command(current, 'token-2', 'spell.save', payload),
+      ])
+    ).status
+  ).toBe(409);
+}, 30000);
+
 test.each(['2014', '2024'])(
   '%s defensive Shield finalizes the original attack once through separate assigned player sessions',
   async (ruleset) => {

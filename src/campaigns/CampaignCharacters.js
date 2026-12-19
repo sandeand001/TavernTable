@@ -367,6 +367,15 @@ export default class CampaignCharacters {
     }
   }
 
+  saveCombatState() {
+    const provider = this.sceneProvider;
+    const snapshot = this.combatSnapshotFactory;
+    if (!provider || !snapshot) return null;
+    return this.saveScene((engine) => provider.capture(engine, { combat: snapshot(engine) })).then(
+      ({ captured }) => provider.saved?.(captured)
+    );
+  }
+
   saveScene(capture) {
     this.pendingScenes++;
     const committed = this.queue.then(async () => {

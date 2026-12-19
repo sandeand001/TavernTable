@@ -440,9 +440,11 @@ export default class PlayerInputController {
         ...(queueAttack ? { queueAttack: true } : {}),
       });
       if (
-        selection?.targets?.length &&
-        result.receipt?.visualDeferred &&
-        !result.receipt.attackResponse
+        (result.outcome === 'applied' && result.receipt?.spellSavesPending) ||
+        (selection?.targets?.length &&
+          result.receipt?.visualDeferred &&
+          !result.receipt.spellSavesPending &&
+          !result.receipt.attackResponse)
       )
         this.gameManager.token3DAdapter?.retainCombatFacing?.(token);
       return result;

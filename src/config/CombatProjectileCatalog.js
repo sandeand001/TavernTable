@@ -26,6 +26,8 @@ export const SPELL_PROJECTILE_COLORS = Object.freeze({
   thunder: 0x9ba5ec,
 });
 
+export const DAMAGE_TYPES = Object.freeze(Object.keys(SPELL_PROJECTILE_COLORS));
+
 export function isThrownProjectileStyle(style) {
   return typeof style === 'string' && Object.hasOwn(THROWN_PROJECTILES, style);
 }
@@ -41,12 +43,14 @@ export function thrownProjectileForEntry(entry) {
   return isThrownProjectileStyle(style) ? style : null;
 }
 
-export function spellProjectileDamage(entry) {
-  const types = new Set(
-    (entry?.damage ?? []).map(({ damage_type: damage }) =>
-      (damage?.index ?? damage?.name ?? '').toLowerCase()
-    )
+export function spellDamageTypes(entry) {
+  const parts = (entry?.damage ?? []).map(({ damage_type: damage }) =>
+    (damage?.index ?? damage?.name ?? '').toLowerCase()
   );
-  const [type] = types;
-  return types.size === 1 && isSpellProjectileDamage(type) ? type : null;
+  return parts.every(isSpellProjectileDamage) ? [...new Set(parts)] : [];
+}
+
+export function spellProjectileDamage(entry) {
+  const types = spellDamageTypes(entry);
+  return types.length === 1 ? types[0] : null;
 }

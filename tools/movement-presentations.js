@@ -208,7 +208,25 @@ async function visibleMovementPresentations({
       )
     )
       continue;
-    visible.set(entry.commandId, copy(scopeVisualMissiles(entry, actors)));
+    const presented = copy(scopeVisualMissiles(entry, actors));
+    if (presented.spellImpact) {
+      const { spellImpact } = presented;
+      if (
+        !maps.has(spellImpact.mapId) ||
+        !world.hasLineOfSight(
+          origin,
+          world.toCampaignPosition(spellImpact.mapId, {
+            ...spellImpact.origin,
+            y: spellImpact.origin.y + 0.05,
+          }),
+          geometry
+        )
+      )
+        delete presented.spellImpact;
+      else spellImpact.cues = spellImpact.cues.filter(({ targetId }) => actors.has(targetId));
+      if (!presented.spellImpact) continue;
+    }
+    visible.set(entry.commandId, presented);
   }
   return [...visible.values()];
 }

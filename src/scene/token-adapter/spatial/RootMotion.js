@@ -44,6 +44,8 @@ function _registerRootBones(tokenEntry, container) {
 function _neutralizeRootMotion(tokenEntry) {
   const roots = this._rootBones.get(tokenEntry);
   if (!roots || !roots.length) return;
+  const spellRecoil = this._tokenAnimationData.get(tokenEntry)?.spellRecoil;
+  if (spellRecoil && spellRecoil.mesh === tokenEntry.__threeMesh) return;
   const pair = this._combatContacts?.get(tokenEntry);
   if (pair?.playing && (pair.defence || pair.hitResponse) && pair.target === tokenEntry) return;
   const state = this._movementStates.get(tokenEntry);
@@ -85,6 +87,14 @@ function _neutralizeRootMotion(tokenEntry) {
       }
     }
     if (manualState.combatPlacement) this._advanceCombatContact(tokenEntry, manualState);
+    if (manualState.spellPlayback) {
+      const data = this._tokenAnimationData.get(tokenEntry);
+      manualState.spellPlayback.advance(
+        data.actions[manualState.key],
+        data,
+        manualState.finishSpell
+      );
+    }
     return;
   }
   if (this._neutralizeProneRoot(tokenEntry, roots)) return;

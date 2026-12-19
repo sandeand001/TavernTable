@@ -77,6 +77,7 @@ import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { combatVisualForUse } from '../entities/characters/combat/ActionVisuals.js';
 import { postActionRolls } from '../entities/characters/combat/HitDamage.js';
+import { spellSaveRequest, spellSaveRoll } from '../entities/characters/combat/SpellImpacts.js';
 import { canReplayAttackFrom } from '../entities/characters/combat/AttackSeries.js';
 import {
   defenceRequestFor,
@@ -302,10 +303,22 @@ export function playerGameplayState(
     (actor) => actor.id === pending?.visual.resolution.targetId && owned.has(actor.characterSheetId)
   );
   const defence = defender ? defenceRequestFor(runtime.combat, defender) : null;
+  const saves = runtime.combat.pendingSpell
+    ? runtime.actors.flatMap((actor) => {
+        if (
+          !owned.has(actor.characterSheetId) ||
+          library.get(actor.characterSheetId).characterKind === 'npc'
+        )
+          return [];
+        const request = spellSaveRequest(runtime.combat, actor);
+        return request ? [request] : [];
+      })
+    : [];
   return {
     version: 1,
     commands: [...PLAYER_COMMAND_KINDS],
     defenceRequests: defence ? [defence] : [],
+    ...(runtime.combat.pendingSpell ? { spellSavesPending: true, spellSaveRequests: saves } : {}),
     turn: runtime.combat.active
       ? {
           active: true,
@@ -350,6 +363,7 @@ export function playerGameplayState(
           getTokenMovementBudgetMode(actor)
         );
         const defencePending = runtime.combat.hasPendingDefence();
+        const savesPending = !!runtime.combat.pendingSpell;
         const permittedTurn = (!status.active || status.isTurn) && !defencePending;
         const saved = scene.creatures.find((entry) => entry.id === actor.id);
         const climbing = runtime.combat.climbingMovementBudget(actor);
@@ -546,6 +560,9 @@ export function playerGameplayState(
             },
             roll: { allowed: true, code: 'allowed' },
             'initiative.roll': { allowed: true, code: 'allowed' },
+            'spell.save': saves.some(({ tokenId }) => tokenId === actor.id)
+              ? { allowed: true, code: 'allowed' }
+              : { allowed: false, code: 'spell-save-unavailable' },
             'flight.takeoff': {
               visible: !flying && movementSpeed(flightCharacter, 'fly') > 0,
               allowed: canTakeOff,
@@ -597,25 +614,36 @@ export function playerGameplayState(
               reason: canTraverse ? null : 'Choose a supported actor pose on an eligible turn',
             },
             'turn.end': {
-              allowed: status.isTurn && !status.busy && !defencePending,
-              code: defencePending
-                ? 'defence-pending'
-                : status.isTurn && !status.busy
-                  ? 'allowed'
-                  : 'not-your-turn',
-              ...(status.queuedAttacks
-                ? { reason: 'End your turn and play the resolved attacks.' }
-                : {}),
+              allowed: status.isTurn && !status.busy && !defencePending && !savesPending,
+              code: savesPending
+                ? 'spell-saves-pending'
+                : defencePending
+                  ? 'defence-pending'
+                  : status.isTurn && !status.busy
+                    ? 'allowed'
+                    : 'not-your-turn',
+              ...(savesPending
+                ? { reason: 'Resolve the pending spell saving throws first.' }
+                : status.queuedAttacks
+                  ? { reason: 'End your turn and play the resolved attacks.' }
+                  : {}),
             },
             'attack.finish': {
-              allowed: status.isTurn && !!status.queuedAttacks && !status.busy && !defencePending,
-              code: defencePending
-                ? 'defence-pending'
-                : status.queuedAttacks
-                  ? status.busy
-                    ? 'busy'
-                    : 'allowed'
-                  : 'no-attacks',
+              allowed:
+                status.isTurn &&
+                !!status.queuedAttacks &&
+                !status.busy &&
+                !defencePending &&
+                !savesPending,
+              code: savesPending
+                ? 'spell-saves-pending'
+                : defencePending
+                  ? 'defence-pending'
+                  : status.queuedAttacks
+                    ? status.busy
+                      ? 'busy'
+                      : 'allowed'
+                    : 'no-attacks',
             },
             remove: {
               allowed:
@@ -2709,10 +2737,57 @@ export async function executePlayerCommand(
         ...(followupRolls.length ? { followupRolls } : {}),
         ...(result.attackResponse ? { attackResponse: result.attackResponse } : {}),
         ...(result.visualDeferred ? { visualDeferred: true } : {}),
+        ...(runtime.combat.pendingSpell?.sequence === result.sequence
+          ? { spellSavesPending: true }
+          : {}),
         ...(roll ? { roll, rolls } : {}),
       },
       undoReceipts: copy(runtime.combat.states.get(actor).undo),
     };
+  }
+  if (command.kind === 'spell.save') {
+    if (
+      !actor ||
+      !ownedIds.includes(actor.characterSheetId) ||
+      library.get(actor.characterSheetId).characterKind === 'npc'
+    )
+      throw gameplayError(
+        'Only the assigned player can answer this save',
+        'spell-save-forbidden',
+        403
+      );
+    if (spellSaveRequest(runtime.combat, actor)?.sequence !== command.payload.sequence)
+      throw gameplayError('This spell save is no longer pending', 'spell-save-unavailable', 409);
+    const request = spellSaveRoll(runtime.combat, actor, command.payload.sequence);
+    const targeting = new ServerTargeting({ runtime, scene, library, actor, ownedIds });
+    const roll = await dice.roll(
+      { ...request, mode: command.payload.mode, diceColor: command.payload.diceColor },
+      targeting.rollContext()
+    );
+    roll.mapId = actor.mapId;
+    const receipt = { type: 'spell.save', tokenId: actor.id, roll };
+    if (roll.rerollRequired) return { scene, receipt: { ...receipt, rerollRequired: true } };
+    const result = await runtime.combat.resolveSpellSave(
+      actor,
+      command.payload.sequence,
+      roll,
+      (id) => targeting.getAttackTarget(id)
+    );
+    await library.flush();
+    const next = copy(scene);
+    next.combat = runtime.combat.snapshot();
+    encodeScene(next, { ruleset: library.ruleset, library });
+    const visual = result.use?.visual;
+    const caster = visual?.spellImpact && next.creatures.find(({ id }) => id === result.casterId);
+    const spellVisual =
+      caster?.pose.kind === 'ground'
+        ? receiptVisualPresentation(
+            visual.spellImpact.castId,
+            { kind: 'action.use', tokenId: result.casterId, visual },
+            next
+          )
+        : null;
+    return { scene: next, receipt: { ...receipt, ...(spellVisual ? { spellVisual } : {}) } };
   }
   if (command.kind === 'attack.finish') {
     const finished = runtime.combat.finishAttackSeries(actor);

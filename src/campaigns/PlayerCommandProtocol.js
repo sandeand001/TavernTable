@@ -34,6 +34,7 @@ export const PLAYER_COMMAND_KINDS = Object.freeze([
   'medium.depth',
   'surface.climb',
   'initiative.roll',
+  'spell.save',
 ]);
 
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -205,6 +206,14 @@ export function validatePlayerCommand(command) {
   if (
     command.kind === 'initiative.roll' &&
     (!only(command.payload, ['mode', 'diceColor']) ||
+      !['normal', 'advantage', 'disadvantage'].includes(command.payload.mode) ||
+      (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)))
+  )
+    invalid();
+  if (
+    command.kind === 'spell.save' &&
+    (!only(command.payload, ['sequence', 'mode', 'diceColor']) ||
+      !identifier(command.payload.sequence) ||
       !['normal', 'advantage', 'disadvantage'].includes(command.payload.mode) ||
       (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)))
   )

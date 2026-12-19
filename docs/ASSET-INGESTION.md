@@ -343,6 +343,86 @@ The motion check compares the shipped bytes against regeneration. The
 against the original FBXs. A missing or mismatched pack fails character setup
 and can be retried; it never substitutes an unanimated character.
 
+## Hearthfold source refresh: 2026-12-10 (UTC)
+
+All ten requested packs were downloaded from the owner's itch.io library as
+**v2.0** into the Git-ignored `assets/Hearthfold bundles` folder. Every one of
+their **6,622 ZIP entries** passed size and CRC verification. The
+[source manifest](../assets/terrain/source-packs/hearthfold/SOURCE-PACK-MANIFEST.json)
+records archive sizes, SHA-256 fingerprints, public source URLs, license
+fingerprints and retained v1.0 archives. Private account and purchase links are
+not part of the source records.
+
+| Updated pack | Model files | Base assets | Animated GLBs | LOD GLBs | Collider GLBs |
+| ------------ | ----------: | ----------: | ------------: | -------: | ------------: |
+| Village | 673 | 80 | 16 | 160 | 80 |
+| Market | 699 | 84 | 19 | 168 | 78 |
+| Nature & Environment | 707 | 104 | 0 | 188 | 61 |
+| Furniture & Interiors | 745 | 88 | 20 | 176 | 88 |
+| Crafting Stations | 635 | 70 | 37 | 140 | 70 |
+| Harbor & Coast | 673 | 80 | 16 | 160 | 80 |
+| Temple, Shrine & Graveyard | 585 | 70 | 12 | 140 | 70 |
+| Camps, Siege & Travel | 695 | 80 | 35 | 160 | 72 |
+| Castle & Fortress | 505 | 92 | 21 | 56 | 83 |
+| Modular Building | 591 | 93 | 9 | 106 | 87 |
+| **Total** | **6,508** | **841** | **185** | **1,454** | **769** |
+
+Model files count FBX and GLB exports separately, plus one Blender file per pack.
+Animations, LODs and colliders are variants, not additional base assets. Not every
+asset has LODs or a collider. These updates rebuild existing models; they are not
+841 newly added designs. Nature replaces `HF_Nat_Tree_Willow_01` with
+`HF_Nat_Tree_Chestnut_01`. The inventory retains the v1.0 willow separately because
+the current renderer still uses it; `retainedSourceAssets` distinguishes that
+legacy source from the catalog's latest-version `distinctAssets` count.
+
+At that refresh, the [inventory](./ASSET-INVENTORY.csv) had **4,739 rows**, including Castle &
+Fortress's 92 previously uncataloged base assets and the new chestnut source.
+Updated rows contain v2.0 triangle/material statistics and available LOD counts.
+Previous measured v1.0 dimensions and review context are retained in notes, not
+presented as v2.0 measurements. Updated models are not marked visually reviewed.
+The separately purchased **Interiors Pack** is not the **Furniture & Interiors
+Pack** and was not part of this ten-pack refresh.
+
+**Runtime is unchanged.** All 201 encrypted runtime models sourced from these
+updated packs retain their v1.0 packages, fingerprints and stable IDs; the other
+21 Hearthfold runtime models are also unchanged. Preserve the v1.0 archives:
+v2.0 changes geometry, palettes, components and some animated exports, including
+removal of the Village fountain's old animated version. New LODs, collision
+meshes, wind weights, water parts and VFX markers are source candidates only,
+not approved replacements for gameplay geometry or effects. The ten licenses
+are unchanged byte-for-byte, and existing production-review gates still apply.
+
+## Hearthfold source refresh: 2026-12-16 (UTC)
+
+Five existing packs were updated to v2.0 at no additional cost. Their ZIPs in
+`assets/Hearthfold bundles` are the current sources for the same pack identities;
+the v1.0 ZIPs are retained for reproducibility. All 3,125 ZIP entries passed
+CRC verification. The existing source manifest records both versions' archive
+fingerprints. All five licenses are unchanged, and the 457 base GLB filenames
+match v1.0.
+
+| Updated pack | Model files | Base assets | Animated GLBs | LOD GLBs | Collider GLBs |
+| ------------ | ----------: | ----------: | ------------: | -------: | ------------: |
+| Mines, Caves & Ruins | 609 | 93 | 21 | 100 | 90 |
+| Loot & Items | 243 | 104 | 17 | 0 | 0 |
+| Weapons & Shields | 211 | 94 | 11 | 0 | 0 |
+| Armor & Wearables | 201 | 84 | 16 | 0 | 0 |
+| Dungeon | 215 | 82 | 25 | 0 | 0 |
+
+Model files count FBX and GLB variants separately, plus the Blender source.
+Mines adds optional LODs, colliders and cave pool water. Dungeon adds 82
+icon designs and well water, and drops eight animated GLB variants whose
+static models remain. Rebuilt fire pieces use `VFX_Fire` markers rather than
+modeled flames. Loot and Weapons include updated inventory icons. Weapons and
+Armor retain their grip and attachment pivots, not a guarantee of fit on the
+current character rigs.
+
+The [inventory](./ASSET-INVENTORY.csv) replaces Mines and Dungeon source metrics
+in place and records the other three packs for the first time, as source-only.
+**Runtime is unchanged.** Existing Mines and Dungeon models and saved IDs are
+preserved. Validate mesh fit, lighting, animation, and delivery rights before
+replacing any runtime derivative.
+
 ## Quaternius animation Source intake: 2026-12-11
 
 The owner's two downloaded **Source** archives now reside beside their retained

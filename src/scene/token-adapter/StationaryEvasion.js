@@ -56,7 +56,7 @@ export function restoreBonePose(root, pose, end = pose, weight = 0) {
     throw new Error('The evasion rig changed its bone count');
 }
 
-function rotateInWorld(bone, axis, angle, three) {
+export function rotateInWorld(bone, axis, angle, three) {
   const parent = bone.parent.getWorldQuaternion(new three.Quaternion()).invert();
   const localAxis = axis.clone().applyQuaternion(parent).normalize();
   bone.quaternion.premultiply(new three.Quaternion().setFromAxisAngle(localAxis, angle));
@@ -171,7 +171,7 @@ function plantedLoad(preview, away, tile, three) {
   };
 }
 
-function poseRecoilSpine(root, axis, up, lean, turn, three) {
+export function poseRecoilSpine(root, axis, up, lean, turn, three) {
   for (const [name, bending, twist] of [
     ['Spine', 0.58, 0.24],
     ['Spine1', 0.28, 0.33],
@@ -181,6 +181,25 @@ function poseRecoilSpine(root, axis, up, lean, turn, three) {
     rotateInWorld(bone, axis, lean * bending, three);
     rotateInWorld(bone, up, turn * twist, three);
   }
+}
+
+export function poseSpellDefence(root, direction, outcome, weight, three) {
+  const up = new three.Vector3(0, 1, 0);
+  const away = direction
+    ? new three.Vector3(direction.x, 0, direction.z)
+    : new three.Vector3(0, 0, -1)
+        .applyQuaternion(root.getWorldQuaternion(new three.Quaternion()))
+        .setY(0)
+        .normalize();
+  if (outcome === 'evade' && direction) away.set(-away.z, 0, away.x);
+  const axis = up.clone().cross(away).normalize();
+  const blocked = outcome === 'shield' || outcome === 'ward';
+  const strength = (blocked ? 0.38 : 1) * weight;
+  const lean = direction ? 0.52 : 0.24;
+  poseRecoilSpine(root, axis, up, lean * strength, 0, three);
+  rotateInWorld(root.getObjectByName('mixamorigHead'), axis, 0.32 * strength, three);
+  if (outcome === 'shield')
+    rotateInWorld(root.getObjectByName('mixamorigLeftArm'), axis, -0.75 * weight, three);
 }
 
 export function prepareBladeRecoil(plan, kind, tile, three) {

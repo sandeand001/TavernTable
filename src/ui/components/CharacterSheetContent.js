@@ -611,6 +611,9 @@ export default class CharacterSheetContent {
       session: this.services.combat,
       token: this.token,
       character,
+      campaignId: this.services.campaign?.id ?? this.services.library.campaign?.id ?? null,
+      viewerId:
+        this.services.library.store?.uid ?? this.services.library.store?.identity?.uid ?? null,
       editing: this.layoutControls.editing || this.attackSeriesPlaying,
       unavailable: this.services.playerGameplay ? 'History unavailable for this player.' : null,
     });

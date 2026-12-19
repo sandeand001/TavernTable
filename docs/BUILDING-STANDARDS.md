@@ -208,6 +208,10 @@ is necessary, but does not make a placement believable or useful.
   real exterior parapet and retain a supported return landing. Mantling its
   higher coping must end on actual supported stone with full body clearance;
   ordinary movement limits and partial-climb holds still apply.
+- Keep the full physical door opening and both approaches clear. A clear
+  centreline does not excuse shelving or furniture covering part of the doorway.
+- Doors between rooms already visible on the same map offer door-state controls,
+  not a redundant view/travel action. Entrances to another map retain navigation.
 - Shelves and equipment require access from their working/front side, not merely
   an adjacent reachable cell.
 - Chairs face tables, paired benches face each other, and wall fixtures face into

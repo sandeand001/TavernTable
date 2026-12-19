@@ -32,6 +32,8 @@ import {
   WEAPON_APPEARANCES,
 } from '../config/WeaponVisualCatalog.js';
 import { isDefenceRequest } from '../entities/characters/combat/DefensiveDecisions.js';
+import { isSpellSaveRequest } from '../entities/characters/combat/SpellImpacts.js';
+import { TARGETING_LIMITS } from '../config/targeting/SpellProfiles.js';
 import { COMBAT_STANCES, getManualAction } from '../config/HumanoidActionCatalog.js';
 import {
   CAVERN_SIDES,
@@ -1218,21 +1220,13 @@ export function scopePlayerReceipt(receipt, state) {
   const responsePair =
     result.attackResponse?.visual.contact ?? result.attackResponse?.visual.defence;
   const pair = result.visual?.contact ?? result.visual?.defence;
+  const visible = new Set(state.publicScene?.actors.map(({ id }) => id) ?? []);
   if (result.visual?.missiles || result.followupRolls) {
-    const visible = new Set(state.publicScene.actors.map(({ id }) => id));
     if (result.visual?.missiles) result.visual = scopeVisualMissiles(result.visual, visible);
     for (const roll of result.followupRolls ?? [])
       if (roll.targetTokenId !== undefined && !visible.has(roll.targetTokenId))
         roll.targetTokenId = null;
   }
-  if (result.attackVisuals)
-    result.attackVisuals = result.attackVisuals.filter(
-      (entry) =>
-        maps.has(entry.placement.mapId) &&
-        state.publicScene.actors.some((actor) => actor.id === entry.tokenId) &&
-        (!entry.resolution ||
-          state.publicScene.actors.some((actor) => actor.id === entry.resolution.targetId))
-    );
   if (doorwayView(result)) {
     const observer = state.publicScene.actors.find(
       (actor) => actor.id === state.observerTokenId && actor.id === receipt.tokenId && actor.owned
@@ -1247,6 +1241,34 @@ export function scopePlayerReceipt(receipt, state) {
       delete result.doorwayYaw;
     }
   }
+  if (result.visual?.spellImpact) {
+    const impact = result.visual.spellImpact;
+    if (!maps.has(impact.mapId)) delete result.visual.spellImpact;
+    else impact.cues = impact.cues.filter(({ targetId }) => visible.has(targetId));
+  }
+  if (result.spellVisual) {
+    const shared = state.publicScene.updates?.find(
+      (entry) => entry.kind === 'emote' && entry.commandId === result.spellVisual.commandId
+    );
+    if (shared) result.spellVisual = structuredClone(shared);
+    else delete result.spellVisual;
+  }
+  if (result.attackVisuals)
+    result.attackVisuals = result.attackVisuals
+      .filter(
+        (entry) =>
+          maps.has(entry.placement.mapId) &&
+          state.publicScene.actors.some((actor) => actor.id === entry.tokenId) &&
+          (!entry.resolution ||
+            state.publicScene.actors.some((actor) => actor.id === entry.resolution.targetId))
+      )
+      .map((entry) => {
+        if (entry.spellImpact)
+          entry.spellImpact.cues = entry.spellImpact.cues.filter(({ targetId }) =>
+            visible.has(targetId)
+          );
+        return entry;
+      });
   if (
     result.attackResponse &&
     (!state.publicScene.actors.some((actor) => actor.id === result.attackResponse.tokenId) ||
@@ -1308,6 +1330,8 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
       'doorwayTurn',
       'doorwayYaw',
       'followupRolls',
+      'spellVisual',
+      'spellSavesPending',
     ]) ||
     (receipt.stepOff !== undefined &&
       (receipt.stepOff !== true || receipt.kind !== 'flight.drop')) ||
@@ -1349,6 +1373,11 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
       ))
   )
     invalid('The committed action has invalid follow-up rolls');
+  if (
+    receipt.spellSavesPending !== undefined &&
+    (receipt.spellSavesPending !== true || receipt.kind !== 'action.use' || !receipt.visualDeferred)
+  )
+    invalid('Only a saved cast can wait for saving throws');
   if (receipt.kind === 'attack.finish' || receipt.attackVisuals !== undefined) {
     if (
       !['attack.finish', 'turn.end'].includes(receipt.kind) ||
@@ -1366,6 +1395,11 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
   if (doorwayView(receipt) && (receipt.kind !== 'traverse' || !validDoorwayView(receipt)))
     invalid('The doorway camera bearing is invalid');
   if (receipt.budget) validateBudget(receipt.budget);
+  if (receipt.spellVisual !== undefined) {
+    if (receipt.kind !== 'spell.save' || receipt.rerollRequired || !receipt.spellVisual.spellImpact)
+      invalid('The spell impact does not belong to this committed saving throw');
+    validatePlayerVisual(receipt.spellVisual, maps);
+  }
   if (receipt.visual !== undefined) {
     if (
       receipt.kind !== 'action.use' ||
@@ -1503,6 +1537,7 @@ export function validatePlayerVisual(entry, maps = null) {
       'defence',
       'resolution',
       'missiles',
+      'spellImpact',
       'placement',
       'from',
       'attackSeries',
@@ -1540,7 +1575,8 @@ export function validatePlayerVisual(entry, maps = null) {
     entry.contact !== undefined ||
     entry.defence !== undefined ||
     entry.resolution !== undefined ||
-    entry.missiles !== undefined
+    entry.missiles !== undefined ||
+    entry.spellImpact !== undefined
   ) {
     if (
       !isCombatVisual({
@@ -1550,6 +1586,7 @@ export function validatePlayerVisual(entry, maps = null) {
         ...(entry.defence !== undefined ? { defence: entry.defence } : {}),
         ...(entry.resolution !== undefined ? { resolution: entry.resolution } : {}),
         ...(entry.missiles !== undefined ? { missiles: entry.missiles } : {}),
+        ...(entry.spellImpact !== undefined ? { spellImpact: entry.spellImpact } : {}),
       }) ||
       entry.resolution?.targetId === entry.tokenId ||
       (pair && pair.mapId !== entry.placement.mapId)
@@ -1568,6 +1605,26 @@ export function validatePlayerVisual(entry, maps = null) {
         },
         maps
       );
+    }
+    if (entry.spellImpact) {
+      const impact = entry.spellImpact;
+      if (impact.castId !== entry.commandId || (maps && !maps.has(impact.mapId)))
+        invalid('The spell impact is outside the authorized maps');
+      const map = maps?.get(impact.mapId);
+      if (map)
+        for (const { origin, facingAngle } of impact.cues) {
+          const tile = map.grid.tileWorldSize;
+          validatePlayerPlacement(
+            {
+              mapId: impact.mapId,
+              gridX: Math.floor(origin.x / tile),
+              gridY: Math.floor(origin.z / tile),
+              facingAngle,
+              pose: { kind: 'ground', world: origin },
+            },
+            maps
+          );
+        }
     }
   }
   if (entry.actionId === 'action-cover') {
@@ -1963,6 +2020,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       if (
         !actors.has(update.tokenId) ||
         update.missiles?.some(({ tokenId }) => !actors.has(tokenId)) ||
+        update.spellImpact?.cues.some(({ targetId }) => !actors.has(targetId)) ||
         !revision(update.sceneRevision) ||
         update.sceneRevision > state.sceneRevision ||
         !revision(update.charactersRevision) ||
@@ -2004,7 +2062,16 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
   }
   const gameplay = state.gameplay;
   if (
-    !only(gameplay, ['version', 'commands', 'ownedTokens', 'turn', 'defenceRequests', 'tracker']) ||
+    !only(gameplay, [
+      'version',
+      'commands',
+      'ownedTokens',
+      'turn',
+      'defenceRequests',
+      'tracker',
+      'spellSaveRequests',
+      'spellSavesPending',
+    ]) ||
     gameplay.version !== 1 ||
     !Array.isArray(gameplay.commands) ||
     gameplay.commands.some((kind) => !PLAYER_COMMAND_KINDS.includes(kind)) ||
@@ -2026,6 +2093,24 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       ))
   )
     invalid('The defensive prompt is not scoped to an assigned target');
+  if (
+    (gameplay.spellSavesPending !== undefined && gameplay.spellSavesPending !== true) ||
+    (gameplay.spellSaveRequests !== undefined &&
+      (!gameplay.spellSavesPending ||
+        !Array.isArray(gameplay.spellSaveRequests) ||
+        gameplay.spellSaveRequests.length > TARGETING_LIMITS.targets ||
+        new Set(gameplay.spellSaveRequests.map((request) => request?.tokenId)).size !==
+          gameplay.spellSaveRequests.length ||
+        gameplay.spellSaveRequests.some(
+          (request) =>
+            !isSpellSaveRequest(request) ||
+            !state.profile.characterIds.includes(request.characterId) ||
+            !state.observers?.some(
+              ({ id, characterId }) => id === request.tokenId && characterId === request.characterId
+            )
+        )))
+  )
+    invalid('The spell save prompt is not scoped to an assigned target');
   const seen = new Set();
   for (const token of gameplay.ownedTokens) {
     if (

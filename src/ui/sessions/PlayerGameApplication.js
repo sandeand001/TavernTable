@@ -161,8 +161,15 @@ export default class PlayerGameApplication {
       getRequest: () =>
         this.destroyed || this.accessEnded
           ? null
-          : (this.state.gameplay?.defenceRequests?.[0] ?? null),
-      respond: (request, option, choice) => this.respondToDefence(request, option, choice),
+          : (this.state.gameplay?.defenceRequests?.[0] ??
+            this.state.gameplay?.spellSaveRequests?.[0] ??
+            null),
+      getWaiting: () =>
+        this.state.gameplay?.spellSavesPending ? 'Waiting for spell saving throws' : '',
+      respond: (request, option, choice) =>
+        request.kind === 'spell-save'
+          ? this.respondToSpellSave(request, choice)
+          : this.respondToDefence(request, option, choice),
       onError: (error) => {
         this.controls.status.textContent = `Reaction: ${error.message}`;
         GameErrors.input(error, { component: 'PlayerDefencePrompt', operation: 'respond' });
@@ -605,6 +612,16 @@ export default class PlayerGameApplication {
       : await this.showState(receipt.state, this.selectionVersion, { movement, doorway });
     if (!result.applied) return result;
     if (result.presentation) attachPresentation(receipt, result.presentation);
+    if (
+      animate &&
+      receipt.receipt.spellVisual &&
+      !result.sharedVisuals?.some(
+        ({ commandId }) => commandId === receipt.receipt.spellVisual.commandId
+      )
+    ) {
+      await result.presentation;
+      await this._playSharedVisual(receipt.receipt.spellVisual);
+    }
     if (receipt.receipt.attackVisuals) {
       if (animate) {
         await result.presentation;
@@ -658,7 +675,7 @@ export default class PlayerGameApplication {
         const presented = await this.gameManager.token3DAdapter.playApprovedVisual(
           this.gameManager.placedTokens.find((token) => token.id === visualTokenId),
           {
-            commandId: command.commandId,
+            commandId: visual.spellImpact?.castId ?? command.commandId,
             tokenId: visualTokenId,
             kind: 'emote',
             actionId: visual.actionId,
@@ -667,6 +684,7 @@ export default class PlayerGameApplication {
             ...(visual.defence ? { defence: visual.defence } : {}),
             ...(visual.resolution ? { resolution: visual.resolution } : {}),
             ...(visual.missiles ? { missiles: visual.missiles } : {}),
+            ...(visual.spellImpact ? { spellImpact: visual.spellImpact } : {}),
             ...(receipt.receipt.from ? { from: receipt.receipt.from } : {}),
             placement: receipt.receipt.placement || {
               mapId: actor.mapId,
@@ -1106,6 +1124,23 @@ export default class PlayerGameApplication {
       ...(option.decision === 'shield'
         ? { targeting: { targets: [{ tokenId: request.tokenId, count: 1 }] } }
         : {}),
+    });
+  }
+
+  async respondToSpellSave(request, choice) {
+    const current = () =>
+      this.state.gameplay?.spellSaveRequests?.some(
+        (entry) =>
+          entry.sequence === request.sequence &&
+          entry.tokenId === request.tokenId &&
+          entry.characterId === request.characterId
+      );
+    if (!current()) throw new Error('This spell save is no longer pending');
+    if (this.observerId !== request.tokenId) await this.chooseObserver(request.tokenId);
+    if (!current()) throw new Error('This spell save changed while opening the target');
+    return this.commands.send('spell.save', request.tokenId, {
+      sequence: request.sequence,
+      mode: choice.mode,
     });
   }
 

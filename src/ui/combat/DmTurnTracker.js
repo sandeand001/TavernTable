@@ -90,6 +90,7 @@ export default class DmTurnTracker {
 
   _view(combat, status) {
     const busy = this.running;
+    const savesPending = !!combat.pendingSpell;
     if (!status && !combat.active)
       return {
         mode: 'start',
@@ -98,7 +99,7 @@ export default class DmTurnTracker {
             id: 'setup',
             label: 'Start combat',
             primary: true,
-            disabled: busy,
+            disabled: busy || savesPending,
             title: 'Choose combatants, then roll initiative',
           },
         ],
@@ -115,7 +116,7 @@ export default class DmTurnTracker {
             id: 'setup',
             label: 'Set up turn order',
             primary: true,
-            disabled: busy || !!active,
+            disabled: busy || savesPending || !!active,
             title: active
               ? 'End the current turn before setting up a turn order'
               : 'Choose combatants, then roll initiative',
@@ -176,12 +177,15 @@ export default class DmTurnTracker {
               id: 'next',
               label: 'Next turn',
               primary: true,
-              disabled: busy || attacks || defence || (!combat.activeToken && !status.next),
-              title: attacks
-                ? ATTACKS_QUEUED
-                : defence
-                  ? 'Resolve the pending defence first'
-                  : 'End the current turn and start the next combatant',
+              disabled:
+                busy || savesPending || attacks || defence || (!combat.activeToken && !status.next),
+              title: savesPending
+                ? 'Resolve the pending spell saving throws first'
+                : attacks
+                  ? ATTACKS_QUEUED
+                  : defence
+                    ? 'Resolve the pending defence first'
+                    : 'End the current turn and start the next combatant',
             },
           ],
       more: [
@@ -230,8 +234,12 @@ export default class DmTurnTracker {
     return {
       id: 'end',
       label: 'End combat',
-      disabled: busy || attacks,
-      title: attacks ? ATTACKS_QUEUED : 'Clear the turn order and turn budgets',
+      disabled: busy || attacks || !!combat.pendingSpell,
+      title: combat.pendingSpell
+        ? 'Resolve the pending spell saving throws first'
+        : attacks
+          ? ATTACKS_QUEUED
+          : 'Clear the turn order and turn budgets',
     };
   }
 

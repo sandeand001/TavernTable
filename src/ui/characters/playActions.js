@@ -227,8 +227,15 @@ async function performSinglePlayAction(context, actionId, choice, targetSelectio
         context.rollStatus.textContent =
           result.outcome === 'duplicate'
             ? 'Already applied.'
-            : result.receipt.roll?.text || 'Action saved.';
-        if (result.receipt.visualDeferred && !result.receipt.attackResponse)
+            : result.receipt.roll?.text ||
+              (result.receipt.spellSavesPending
+                ? 'Cast saved. Waiting for the targets’ saving throws.'
+                : 'Action saved.');
+        if (
+          result.receipt.visualDeferred &&
+          !result.receipt.spellSavesPending &&
+          !result.receipt.attackResponse
+        )
           context.combatPopup?.queued();
         context._run(() => {}, 'Host action and resources updated.', false);
       }
@@ -423,10 +430,14 @@ async function executePlayAction(context, actionId, choice, targetSelection) {
     if (used.kind === 'spell') context.slotLevels?.set(used.spellId, used.slotLevel);
     const remaining =
       closeVersion === context.combatPopup?.closeVersion ? attackSelections : undefined;
-    if (used.attackSeries && !context.disposed && context.token === token)
-      context.gameManager.token3DAdapter?.retainCombatFacing?.(token);
+    if (!context.disposed && context.token === token) {
+      const adapter = context.gameManager.token3DAdapter;
+      if (session.pendingSpell?.sequence === used.sequence)
+        adapter?.retainPendingSpellFacing?.(token, session.pendingSpell);
+      else if (used.attackSeries) adapter?.retainCombatFacing?.(token);
+    }
     finishTargeting();
-    if (used.visualDeferred && !used.attackResponse) context.combatPopup?.queued();
+    if (used.attackSeries && !used.attackResponse) context.combatPopup?.queued();
     context.rollStatus.textContent =
       rolled?.text ||
       `${used.label}${selection?.targets.length ? `: ${selection.targets.map((target) => target.name).join(', ')}` : ''}`;
@@ -479,9 +490,14 @@ export async function presentCommittedCombatVisual(
   { attackSeriesId, flow, skipSharedVisual } = {}
 ) {
   let warning =
-    used.visual?.resolution?.result === 'pending'
-      ? ' Attack awaits the defender React/Pass decision.'
-      : '';
+    used.visualDeferred &&
+    !used.attackSeries &&
+    used.kind === 'spell' &&
+    context.services.combat?.pendingSpell?.sequence === used.sequence
+      ? ' Waiting for the targets’ saving throws.'
+      : used.visual?.resolution?.result === 'pending'
+        ? ' Attack awaits the defender React/Pass decision.'
+        : '';
   if (used.visualDeferred && !attackSeriesId) return warning;
   const { gameManager, services, token, characterId } = context;
   const visualToken = used.attackResponse
@@ -505,6 +521,7 @@ export async function presentCommittedCombatVisual(
       ...(visual.defence ? { defence: visual.defence } : {}),
       ...(visual.resolution ? { resolution: visual.resolution } : {}),
       ...(visual.missiles ? { missiles: visual.missiles } : {}),
+      ...(visual.spellImpact ? { spellImpact: visual.spellImpact } : {}),
       ...(attackSeriesId ? { attackSeriesId, waitForFinish: true } : {}),
       ...(flow ? { flow } : {}),
       ...(skipSharedVisual ? { skipSharedVisual: true } : {}),

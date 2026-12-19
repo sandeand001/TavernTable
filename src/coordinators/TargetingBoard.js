@@ -31,6 +31,25 @@ export function previewTargetingFacing(gameManager, actor, targets, point = null
   gameManager.token3DAdapter?.previewCombatFacing?.(actor, target ?? null, viewPoint);
 }
 
+export function spellAreaInMap(world, mapId, area) {
+  if (!area || !world) return { mapId, area };
+  const origin = world.toMapPosition(mapId, area.origin);
+  const end = world.toMapPosition(mapId, {
+    x: area.origin.x + area.direction.x,
+    y: area.origin.y + area.direction.y,
+    z: area.origin.z + area.direction.z,
+  });
+  const x = end.x - origin.x,
+    y = end.y - origin.y,
+    z = end.z - origin.z;
+  const distance = Math.hypot(x, y, z);
+  if (!distance) throw new Error('The confirmed spell area has no direction in its map');
+  return {
+    mapId,
+    area: { ...area, origin, direction: { x: x / distance, y: y / distance, z: z / distance } },
+  };
+}
+
 export function targetingPositions(gameManager, groundTokenIds = []) {
   const gm = gameManager,
     spatial = gm.spatial;

@@ -8,9 +8,17 @@ import {
 import { copyRollSummary } from '../../../systems/dice/rollSummary.js';
 import { getManualAction } from '../../../config/HumanoidActionCatalog.js';
 import {
+  spellDamageTypes,
   spellProjectileDamage,
   thrownProjectileForEntry,
 } from '../../../config/CombatProjectileCatalog.js';
+
+export function immuneToSpellDamage(library, target, entry) {
+  const types = spellDamageTypes(entry);
+  if (!types.length) return false;
+  const immunities = library.stats(target.characterSheetId).damageImmunities ?? [];
+  return types.every((type) => immunities.includes(type));
+}
 
 export function isAttackResolution(value) {
   return !!(
@@ -152,6 +160,10 @@ export function resolveMeleeAttack({
   const projectileWeapon = projectile === 'thrown' && entry && thrownProjectileForEntry(entry);
   const damageType =
     projectile === 'bolt' ? spellProjectileDamage(library.catalog.get(action.spellEntryId)) : null;
+  const immune =
+    hit &&
+    action.spellEntryId &&
+    immuneToSpellDamage(library, target, library.catalog.get(action.spellEntryId));
   if (
     (target.mapId ?? 'map-main') !== mapId ||
     actor.flightActive ||
@@ -181,6 +193,7 @@ export function resolveMeleeAttack({
     ...(projectile ? { projectile } : limb ? { limb } : { weapon }),
     ...(projectileWeapon ? { projectileWeapon } : {}),
     ...(damageType ? { damageType } : {}),
+    ...(immune ? { suppressReaction: true } : {}),
   };
   return {
     ...result,

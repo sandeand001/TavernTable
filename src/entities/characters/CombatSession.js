@@ -56,6 +56,7 @@ import {
   finalizeBladeDefence,
   pendingBladeDefence,
 } from './combat/DefensiveDecisions.js';
+import { concludeSpellSave, planSpellImpact, spellSaveRoll } from './combat/SpellImpacts.js';
 import {
   actionTargetingEffect,
   advanceTargetingEffects,
@@ -148,6 +149,7 @@ export default class CombatSession {
     this.pending = null;
     this.committing = null;
     this.effects = [];
+    this.pendingSpell = null;
     this.targeting = null;
     this.tracker = null;
     this.trackerNotice = null;
@@ -650,6 +652,7 @@ export default class CombatSession {
       canUndo:
         state.undo.length > 0 &&
         !state.undo.at(-1).defenceFinalized &&
+        (!this.pendingSpell || this._canUndoPendingSpell(token, state.undo.at(-1).sequence)) &&
         !this.isActorBusy(token) &&
         !moving,
     };
@@ -794,7 +797,7 @@ export default class CombatSession {
     return entry;
   }
 
-  _appendRoll(scope, roll) {
+  _appendRoll(scope, roll, sequence = globalThis.crypto.randomUUID()) {
     if (!this.rollScopes.has(scope)) throw new Error('This roll context is no longer available');
     if (
       !roll ||
@@ -809,12 +812,14 @@ export default class CombatSession {
             'parentPart',
             'bonusDamage',
             'rollResult',
+            'spellSaveFor',
           ].includes(key)
       ) ||
       ['label', 'expression', 'rollText'].some(
         (key) => typeof roll[key] !== 'string' || !roll[key].length || roll[key].length > 10000
       ) ||
       (roll.parentSequence !== undefined && typeof roll.parentSequence !== 'string') ||
+      (roll.spellSaveFor !== undefined && roll.spellSaveFor !== this.pendingSpell?.sequence) ||
       (roll.bonusDamage !== undefined &&
         (roll.bonusDamage !== true ||
           !roll.parentSequence ||
@@ -851,7 +856,7 @@ export default class CombatSession {
       characterName: scope.characterName,
       turn: scope.turn,
       type: 'roll',
-      sequence: globalThis.crypto.randomUUID(),
+      sequence,
       followups: [],
       ...(summary ? { rollResult: summary } : {}),
     };
@@ -1171,6 +1176,23 @@ export default class CombatSession {
             if (defencePending) result.attackTokenId = ticket.token.id;
           }
         }
+        const spell =
+          action.kind === 'spell' && selected
+            ? planSpellImpact(
+                session,
+                ticket.token,
+                result,
+                this.targeting?.spellImpactPlacement?.(ticket.token, selected, placement) ??
+                  placement,
+                visual
+              )
+            : null;
+        if (spell?.pending) {
+          if (session.pendingSpell)
+            throw new Error('Resolve the pending spell saves before casting again');
+          session.pendingSpell = spell.pending;
+          result.visualDeferred = true;
+        } else if (spell?.visual) visual = { ...visual, spellImpact: spell.visual };
         if (visual) result.visual = visual;
         if (
           session.activeToken === ticket.token &&
@@ -1292,11 +1314,83 @@ export default class CombatSession {
     return this.commitAction(this.prepareAction(token, actionId, choice), '', null, selection);
   }
 
+  resolveSpellSave(token, sequence, roll, getTarget) {
+    this._character(token);
+    if (this.isActionBusy(token)) throw new Error('Finish the current roll or save first');
+    const request = spellSaveRoll(this, token, sequence);
+    const ticket = Object.freeze({ token });
+    const id = globalThis.crypto.randomUUID();
+    this._reserveAction(ticket);
+    let managed = false;
+    try {
+      const apply = (_receipt, session = this) => {
+        const cast = session.pendingSpell;
+        const {
+          outcome,
+          passed,
+          cast: outstanding,
+          visual,
+        } = concludeSpellSave(session, token, sequence, roll.summary, getTarget);
+        const entry = session._appendRoll(
+          session.captureRoll(token),
+          {
+            label: request.label,
+            expression: request.expression,
+            rollText: `${roll.text} — ${
+              {
+                hit: 'Failed save',
+                partial: 'Saved for half damage',
+                evade: 'Saved; no damage',
+                avoided: 'Saved; no damage',
+                'immune-save': `${passed ? 'Saved' : 'Failed save'}; damage immune`,
+              }[outcome]
+            }`,
+            rollResult: roll.summary,
+            spellSaveFor: sequence,
+          },
+          id
+        );
+        session.pendingSpell = outstanding ?? null;
+        if (outstanding) return { entry, pending: true };
+        const history = session.histories.get(cast.casterCharacterId);
+        const used = history.find((candidate) => candidate.sequence === sequence);
+        const resolved = {
+          ...used,
+          ...(visual ? { visual: { ...used.visual, spellImpact: visual } } : {}),
+          visualDeferred: !visual,
+        };
+        session.histories.set(
+          cast.casterCharacterId,
+          history.map((candidate) => (candidate === used ? resolved : candidate))
+        );
+        for (const state of session.states.values())
+          state.recent = state.recent.map((candidate) =>
+            candidate.sequence === sequence ? resolved : candidate
+          );
+        return { entry, casterId: cast.casterId, use: resolved };
+      };
+      const persisted = this._persistWithScene(() => this.library.saveCombatState?.(), apply);
+      managed = true;
+      return this._afterPersistence(ticket, persisted, apply);
+    } finally {
+      if (!managed) this._releasePersistence(ticket);
+    }
+  }
+
+  _canUndoPendingSpell(token, sequence) {
+    const cast = this.pendingSpell;
+    return (
+      cast?.casterId === token.id &&
+      cast.sequence === sequence &&
+      cast.targets.every(({ outcome }) => ['pending', 'immune'].includes(outcome))
+    );
+  }
+
   undoLastUse(token) {
-    this._assertSettled();
     const character = this._character(token);
     const state = this._state(token);
     const entry = state.undo.at(-1);
+    this._assertSettled({ allowPendingSpell: this._canUndoPendingSpell(token, entry?.sequence) });
     if (entry?.defenceFinalized)
       throw new Error('This exchange has finalized defensive decisions; use manual corrections');
     if (!entry || entry.characterId !== character.id)
@@ -1339,6 +1433,7 @@ export default class CombatSession {
           );
         }
         session.effects = session.effects.filter((effect) => effect.id !== entry.sequence);
+        if (session.pendingSpell?.sequence === entry.sequence) session.pendingSpell = null;
         if (entry.movedEffect)
           session.effects = session.effects.map((effect) =>
             effect.id === entry.movedEffect.before.id
@@ -1422,6 +1517,7 @@ export default class CombatSession {
   }
 
   finishAttackAction(token) {
+    if (this.pendingSpell) throw new Error('Resolve the pending spell saving throws first');
     if (pendingBladeDefence(this))
       throw new Error('Finish the pending attack defence before ending the Attack action');
     if (this.activeToken !== token || this.pending)
@@ -1508,6 +1604,7 @@ export default class CombatSession {
   }
 
   _available(token, action, ignorePending = false, includeQueued = false, snapshot = null) {
+    if (this.pendingSpell) return false;
     if (
       !includeQueued &&
       (this.library.isSaving ||
@@ -1770,6 +1867,13 @@ export default class CombatSession {
   forget(token, { preserveTargetEffects = false } = {}) {
     this.drawnWeapons.delete(token.id);
     cancelBladeDefenceFor(this, token);
+    if (this.pendingSpell?.casterId === token.id) this.pendingSpell = null;
+    else if (this.pendingSpell?.targets.some(({ targetId }) => targetId === token.id)) {
+      const targets = this.pendingSpell.targets.filter(({ targetId }) => targetId !== token.id);
+      this.pendingSpell = targets.some(({ outcome }) => outcome === 'pending')
+        ? { ...this.pendingSpell, targets }
+        : null;
+    }
     this.actionRequests.cancel(token);
     this.persistenceRequests.cancel(token);
     for (const [id, ticket] of this.moves) {
@@ -1934,7 +2038,9 @@ export default class CombatSession {
     return this.states.get(token);
   }
 
-  _assertSettled() {
+  _assertSettled({ allowPendingSpell = false } = {}) {
+    if (this.pendingSpell && !allowPendingSpell)
+      throw new Error('Resolve the pending spell saving throws before changing turns');
     if (pendingBladeDefence(this))
       throw new Error('Finish the pending attack defence before changing turns');
     if (

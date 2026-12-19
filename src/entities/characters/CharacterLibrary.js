@@ -5,6 +5,7 @@ import { rulesFor } from '../../rules/rulesets.js';
 import { validateMovementEffects } from '../../rules/falling.js';
 import { movementSpeeds, validateMovementModifiers } from '../../rules/flight.js';
 import { FALL_TRAITS_DEFAULTS } from '../../config/TokenMovementConfig.js';
+import { DAMAGE_TYPES, isSpellProjectileDamage } from '../../config/CombatProjectileCatalog.js';
 import {
   CHARACTER_BACKUP_LIMIT,
   CHARACTER_IMAGE_FIELDS,
@@ -258,6 +259,7 @@ export class CharacterLibrary {
       'inspiration',
       'skills',
       'saveOverrides',
+      'damageImmunityOverrides',
       'castingAbility',
       'slotsUsed',
       'slotOverrides',
@@ -274,6 +276,7 @@ export class CharacterLibrary {
       'hp',
       'skills',
       'saveOverrides',
+      'damageImmunityOverrides',
       'slotOverrides',
       'fallTraits',
       'movementModifiers',
@@ -799,6 +802,11 @@ export class CharacterLibrary {
       initiative: dexterity + character.initiativeBonus,
       saves,
       saveProficiencies,
+      damageImmunities: DAMAGE_TYPES.filter(
+        (type) =>
+          character.damageImmunityOverrides?.[type] ??
+          (Array.isArray(npc?.damage_immunities) && npc.damage_immunities.includes(type))
+      ),
       skills,
       passivePerception: 10 + skills.perception,
       castingAbility,
@@ -906,6 +914,7 @@ export class CharacterLibrary {
       'inspiration',
       'skills',
       'saveOverrides',
+      'damageImmunityOverrides',
       'castingAbility',
       'slotsUsed',
       'slotOverrides',
@@ -947,6 +956,17 @@ export class CharacterLibrary {
     }
     validateMovementEffects(character);
     validateMovementModifiers(character.movementModifiers);
+    const immunities = character.damageImmunityOverrides;
+    if (
+      immunities !== undefined &&
+      (!immunities ||
+        typeof immunities !== 'object' ||
+        Array.isArray(immunities) ||
+        Object.entries(immunities).some(
+          ([type, immune]) => !isSpellProjectileDamage(type) || typeof immune !== 'boolean'
+        ))
+    )
+      throw new Error('Choose a valid damage type and immunity for this character');
     for (const field of CHARACTER_IMAGE_FIELDS) validateCharacterImage(character[field]);
     for (const field of ['skills', 'saveOverrides', 'slotOverrides']) {
       if (

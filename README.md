@@ -505,6 +505,11 @@ but an abrupt power/process loss can leave JSON history up to one interval old.
 
 ## Firebase project bootstrap
 
+Share **https://taverntable.web.app/** for multiplayer. The [short link](./firebase/short-link.json)
+redirects to the live site at https://taverntable-489d5.web.app/ so sign-in and
+campaigns stay on the same origin. Regular app releases need no redirect update.
+Use the private invitation link for a new player's campaign access.
+
 The public Web app configuration is in
 [FirebaseConfig.json](./src/config/FirebaseConfig.json). The selected project is
 `taverntable-489d5`; its Standard Firestore database and default Storage bucket
@@ -636,8 +641,13 @@ cannot be deleted by players.
 1. Sign in as the DM and open a campaign.
 2. Create or load saved characters normally; characters do not need to be
    recreated when players reconnect.
-3. Open **Players & sharing** above the board. Create a private invitation for
-   each player and assign their existing saved characters.
+3. Open **Players & sharing** in **Settings**. Create a private invitation for
+   each player, copy the link shown for that player, and assign their existing
+   saved characters in the player list. If the link is confirmed but the list
+   fails to load, use **Refresh player list** rather than creating another player.
+   **Close** clears the private link and any draft without canceling a request
+   already sent to the host. To share a link after closing, reopen the list and
+   use **New private link** for that player.
 4. Place each assigned character in its location. Its connected rooms/floors
    become accessible automatically; there is no separate per-area publication
    step. Other independent locations and unassigned characters' private records
@@ -814,6 +824,8 @@ Its full-width settings row preserves the selected preset's camera-control layou
 Right-drag camera rotation pauses terrain, creature and scenery hover picking.
 Normal pointer movement resumes those checks after rotation ends; resolution,
 shadows and other rendering settings are unchanged.
+Terrain hover picking is also skipped when neither a terrain brush nor a visible
+placeable preview is active; ordinary creature selection and movement still pick.
 
 The top-right map overlay refreshes twice per second with live FPS, recent
 average/peak frame intervals, CPU render/update times, draw calls, triangles,
@@ -1925,7 +1937,8 @@ Finalization reuses the original kept roll and selected animation, persists one
 outcome and shares one final strike across clients/retries. Resolve the decision
 before moving, advancing turns or making another attack. Finalized defensive
 exchanges are not reversible with action Undo; manual DM corrections remain
-available afterward. Damage/HP and Shield's Magic Missile immunity remain manual.
+available afterward. Apply damage and HP changes manually, including Shield's
+protection against Magic Missile.
 Removing a participant cancels the unplayed exchange explicitly in history,
 without inventing a hit/miss or leaving the decision window stuck.
 For supported adjacent, standing, grounded hits, the displayed cutting edge or
@@ -1984,8 +1997,26 @@ artwork, not foreground overlays; airborne/projection heights are retained.
 Supported single-target bow shots, throws and ranged spell attacks release
 a visible projectile on the authored action. A hit flinches when the
 projectile reaches the target; a miss goes clear or meets a shield/ward.
-Touch spell attacks use measured adjacent hand contact. Saving throws and
-multiple projectiles are not converted into a single attack result.
+Touch spell attacks use measured adjacent hand contact. Supported casts hold the
+confirmed aim through the animation, even if saving throws delay it. As with
+weapon combat, the sprite keeps that visible heading until movement, a deliberate
+turn, or a new committed aim; the saved facing is unchanged. Spell hits recoil
+away from the incoming spell. Fireball and other supported bursts push the reaction
+out from the blast center; a target at the center braces in place.
+
+For reviewed damaging save spells, assigned players roll their own saves and
+the DM rolls for NPCs and unassigned characters with linked sheets. Unlinked
+sprites still need manual saves. The cast and turn wait for any
+outstanding saves, including after reload. On a full hit the defender absorbs the
+impact through the hips and knees and may take a short catch step inside the
+square. If the step cannot fit, both feet stay planted. Half-damage hits use a
+lighter planted recoil. A no-damage Dexterity save can show a stationary dodge.
+A shield or ward only blocks spells that it
+actually stopped. Edit damage immunities under **Core > Damage immunities**;
+full immunity to the spell's damage skips its hit reaction and any save that
+only affects the damage. Damage, HP and conditions still need manual application.
+Complex spells and later
+damage from lingering areas remain manual unless a supported control is shown.
 Unsustained casters still return to their neutral combat idle. Shove shows
 the grounded attempt only; the contest/save and any push or prone result
 remain manual, as do damage and HP.
@@ -2409,7 +2440,9 @@ larger; their edition-specific contest/save and outcomes remain manual.
   reviewed areas. Only the corresponding
   caster's later turns count, not other creatures' turns or repeated UI refreshes.
   Ice Storm's residual terrain lasts through the end of the next caster turn.
-  Following areas move with their caster; fixed areas stay placed. Concentration
+  Following areas move with their caster; fixed areas stay placed. Persistent
+  spell geometry and materials are reused as actors move, including recipient
+  indicators and following areas. Concentration
   replacement/ending removes the appropriate visuals. Duration expiry also ends
   matching concentration. **End spell** ends concentration and removes its visuals;
   **End area** removes only a visual without refunding the cast or ending concentration.
@@ -2566,7 +2599,8 @@ space permits, with one check per row within each column; narrower sheets wrap t
 **Recent uses & follow-up rolls** is a vertical panel on the right of the character
 window. It stays visible while the main sheet scrolls and has its own scrollbar.
 In narrow windows it stacks above the sheet instead of squeezing the controls.
-Character names are omitted from this per-character panel.
+Each use or standalone roll has its own card, and completed follow-ups are
+separated within their use. Character names are omitted from this per-character panel.
 Results are compact, such as **Longsword attack: 23**. Hover over the
 dotted-underlined total for the actual dice, modifiers and kept advantage/disadvantage
 die. Physical/digital source labels are omitted from the tooltip while the stored
@@ -2580,6 +2614,10 @@ the breakdown to assistive technology. Non-roll uses/messages remain plain text.
 - **This turn** shows entries from the current manual combat turn, including
   off-turn reactions. It does not mean the character's last own turn. Without
   an active combat turn it displays an explicit empty-state message.
+- **Clear history** hides this character's existing entries from both filters
+  in your browser, even after reloading. New rolls still appear. **Show cleared
+  history** brings back hidden entries and their follow-up buttons. Clearing
+  does not delete saved rolls or change Undo, actions, or resources.
 - Unrolled follow-up buttons remain available on older uses without charging
   another action/resource. A completed attack/damage roll replaces its own button
   inside that use; other unrolled buttons remain. Pending rolls cannot be submitted

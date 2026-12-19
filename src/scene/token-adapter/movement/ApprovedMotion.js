@@ -814,6 +814,7 @@ async function playApprovedVisual(token, entry, flow) {
         ...(entry.defence ? { defence: entry.defence } : {}),
         ...(entry.resolution ? { resolution: entry.resolution } : {}),
         ...(entry.missiles ? { missiles: entry.missiles } : {}),
+        ...(entry.spellImpact ? { spellImpact: entry.spellImpact } : {}),
         ...(entry.from ? { approvedDestination: entry.placement } : {}),
         ...(entry.attackSeries ? { waitForFinish: true } : {}),
         ...(flow ? { flow } : {}),

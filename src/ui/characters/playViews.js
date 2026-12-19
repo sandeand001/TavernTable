@@ -517,7 +517,8 @@ export function renderPlayView(context) {
     customs: library.actions.list(character, snapshot?.actions ?? null),
   };
   const defences = available.filter((action) => action.defenceFor);
-  const awaitingDefence = !playerGameplay && session.hasPendingDefence?.();
+  const pendingSaves = !playerGameplay && !!session.pendingSpell;
+  const awaitingDefence = !playerGameplay && (session.hasPendingDefence?.() || pendingSaves);
   return `<section class="sheet-play-view ${editingLayout ? 'sheet-layout-editing' : ''}" data-sheet-key="play-view:${mode}" aria-label="${combat ? 'Combat play' : 'Non-combat play'}">
     <div class="sheet-layout-toolbar">
       <button type="button" data-play-layout-action="toggle" aria-label="Customize play layout"
@@ -571,25 +572,27 @@ export function renderPlayView(context) {
         : combat
           ? `
       <div class="sheet-play-turn" role="status">${
-        !status.active
-          ? 'Free play'
-          : tracker?.phase === 'initiative'
-            ? awaitingInitiative
-              ? 'Rolling initiative: this creature has not rolled yet.'
-              : 'Rolling initiative: waiting for the other combatants.'
-            : status.isTurn
-              ? 'Your turn'
-              : activeName
-                ? `${escape(activeName)} is taking a turn.`
-                : tracker
-                  ? 'Between turns: use Next turn in the turn order.'
-                  : 'Between turns: choose the next creature and start its turn.'
+        pendingSaves
+          ? 'Waiting for spell saving throws.'
+          : !status.active
+            ? 'Free play'
+            : tracker?.phase === 'initiative'
+              ? awaitingInitiative
+                ? 'Rolling initiative: this creature has not rolled yet.'
+                : 'Rolling initiative: waiting for the other combatants.'
+              : status.isTurn
+                ? 'Your turn'
+                : activeName
+                  ? `${escape(activeName)} is taking a turn.`
+                  : tracker
+                    ? 'Between turns: use Next turn in the turn order.'
+                    : 'Between turns: choose the next creature and start its turn.'
       }</div>
       ${initiativePrompt}
       <div class="sheet-play-turn-controls">
-        ${!session.activeToken && !tracker ? `<button type="button" data-sheet-action="turn-start" aria-label="Start turn" ${editingLayout ? 'disabled' : ''}>Start Turn</button>` : ''}
+        ${!session.activeToken && !tracker ? `<button type="button" data-sheet-action="turn-start" aria-label="Start turn" ${editingLayout || pendingSaves ? 'disabled' : ''}>Start Turn</button>` : ''}
         ${tracker?.phase === 'turns' && !status.isTurn ? `<button type="button" data-sheet-action="turn-jump" aria-label="Take turn now" title="Out of initiative order: ends any current turn and starts this creature's turn" ${editingLayout || awaitingDefence || showingAttacks || context.rollingSelectedAttacks ? 'disabled' : ''}>Take turn now</button>` : ''}
-        ${session.activeToken ? `<button type="button" data-sheet-action="turn-end" aria-label="End turn" ${awaitingDefence ? 'title="Resolve the pending defense first."' : ''} ${editingLayout || awaitingDefence || showingAttacks || context.rollingSelectedAttacks ? 'disabled' : ''}>End ${status.isTurn ? 'Turn' : 'current turn'}</button>` : ''}
+        ${session.activeToken ? `<button type="button" data-sheet-action="turn-end" aria-label="End turn" ${pendingSaves ? 'title="Resolve the pending spell saving throws first."' : awaitingDefence ? 'title="Resolve the pending defense first."' : ''} ${editingLayout || awaitingDefence || showingAttacks || context.rollingSelectedAttacks ? 'disabled' : ''}>End ${status.isTurn ? 'Turn' : 'current turn'}</button>` : ''}
         ${status.active ? `<button type="button" data-sheet-action="combat-end" ${editingLayout || awaitingDefence || showingAttacks || context.rollingSelectedAttacks ? 'disabled' : ''}>End Combat / Free Play</button>` : ''}
         ${status.canUndo ? `<button type="button" data-sheet-action="use-undo" ${status.busy || editingLayout || showingAttacks ? 'disabled' : ''}>Undo last use</button>` : ''}
         ${status.isTurn && status.attacksRemaining > 0 ? `<button type="button" data-sheet-action="attack-finish" ${editingLayout || awaitingDefence || showingAttacks ? 'disabled' : ''}>Forfeit remaining attacks in this action</button>` : ''}

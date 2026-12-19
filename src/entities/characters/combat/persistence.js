@@ -8,6 +8,7 @@ import { isManualBonusDamage, MAX_FOLLOWUP_ROLLS } from './HitDamage.js';
 import { restoreTurnOrder, snapshotTurnOrder } from './TurnOrder.js';
 import { pruneWeaponCarry, restoreWeaponCarry, snapshotWeaponCarry } from './WeaponCarry.js';
 import { sameJsonValue } from '../../../utils/JsonValue.js';
+import { isPendingSpell } from './SpellImpacts.js';
 
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
@@ -68,6 +69,7 @@ export function snapshotCombat(
     states,
     histories: [...session.histories].map(([characterId, entries]) => ({ characterId, entries })),
     effects: session.effects || [],
+    ...(session.pendingSpell ? { pendingSpell: session.pendingSpell } : {}),
     ...(session.tracker
       ? {
           tracker: snapshotTurnOrder(
@@ -106,6 +108,7 @@ export function restoreCombat(data, tokens, library) {
           'effects',
           'tracker',
           'weaponCarry',
+          'pendingSpell',
         ].includes(key)
     )
   )
@@ -214,6 +217,10 @@ export function restoreCombat(data, tokens, library) {
     histories.set(group.characterId, saved);
   }
   for (const entry of entries.values()) {
+    if (entry.spellSaveFor !== undefined) {
+      const use = entries.get(entry.spellSaveFor);
+      if (entry.type !== 'roll' || use?.kind !== 'spell' || !entry.rollResult) fail();
+    }
     if (entry.attackSeries?.releasedBy) {
       const last = entries.get(entry.attackSeries.releasedBy);
       if (
@@ -296,12 +303,31 @@ export function restoreCombat(data, tokens, library) {
   }
   const activeToken = data.activeTokenId === null ? null : byId.get(data.activeTokenId);
   if (data.activeTokenId !== null && (!activeToken || !states.has(activeToken))) fail();
+  const cast = data.pendingSpell;
+  if (cast !== undefined) {
+    if (!isPendingSpell(cast)) fail();
+    const use = entries.get(cast.sequence);
+    if (
+      byId.get(cast.casterId)?.characterSheetId !== cast.casterCharacterId ||
+      use?.kind !== 'spell' ||
+      use.characterId !== cast.casterCharacterId ||
+      use.undone ||
+      !use.visualDeferred ||
+      cast.targets.some(
+        ({ targetId, characterId }) =>
+          byId.get(targetId)?.characterSheetId !== characterId ||
+          !use.targetingSelection?.targets.some(({ tokenId }) => tokenId === targetId)
+      )
+    )
+      fail();
+  }
   return {
     active: data.active,
     activeToken,
     turn: data.turn,
     states,
     histories,
+    pendingSpell: cast === undefined ? null : clone(cast),
     effects: restoreTargetingEffects(data.effects, data.turn, library, byId),
     tracker:
       data.tracker === undefined
