@@ -1,7 +1,10 @@
 // @ts-check
 import { FLIGHT_ELEVATION_STEPS } from '../config/TokenMovementConfig.js';
 import { validBunk } from '../entities/creatures/BunkOccupancy.js';
-import { isManualBonusDamage } from '../entities/characters/combat/HitDamage.js';
+import {
+  isManualBonusDamage,
+  MAX_FOLLOWUP_ROLLS,
+} from '../entities/characters/combat/HitDamage.js';
 
 export const PLAYER_COMMAND_VERSION = 1;
 export const PLAYER_COMMAND_KINDS = Object.freeze([
@@ -258,12 +261,19 @@ export function validatePlayerCommand(command) {
           command.payload.attackDamage.part < 30) ||
           (only(command.payload.attackDamage, ['sequence', 'bonus']) &&
             isManualBonusDamage(command.payload.attackDamage.bonus)))
-      : only(command.payload, ['expression', 'label', 'mode', 'diceColor']) &&
-        typeof command.payload.expression === 'string' &&
-        command.payload.expression.length <= 160 &&
-        typeof command.payload.label === 'string' &&
-        command.payload.label.length <= 240 &&
-        ['normal', 'advantage', 'disadvantage'].includes(command.payload.mode)) ||
+      : command.payload?.followupDamage !== undefined
+        ? only(command.payload, ['followupDamage', 'diceColor']) &&
+          only(command.payload.followupDamage, ['sequence', 'part']) &&
+          identifier(command.payload.followupDamage.sequence) &&
+          Number.isSafeInteger(command.payload.followupDamage.part) &&
+          command.payload.followupDamage.part >= 0 &&
+          command.payload.followupDamage.part < MAX_FOLLOWUP_ROLLS
+        : only(command.payload, ['expression', 'label', 'mode', 'diceColor']) &&
+          typeof command.payload.expression === 'string' &&
+          command.payload.expression.length <= 160 &&
+          typeof command.payload.label === 'string' &&
+          command.payload.label.length <= 240 &&
+          ['normal', 'advantage', 'disadvantage'].includes(command.payload.mode)) ||
       (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)))
   )
     invalid();

@@ -218,18 +218,24 @@ class PhysicalDice {
         physical,
         physicalAllD20: !playerColor,
         physicalAllDice: !!playerColor,
-        physicalRoll: async ({ sides }) => {
-          const color = playerColor || (sides !== 20 ? PLAYER_DICE_DEFAULT_COLOR : null);
-          const rolled = color
-            ? await this.playerDie({ ...context, sides, color })
-            : await this.d20(context);
-          physics.push(rolled);
-          return rolled.cocked ? { reason: 'cocked' } : { success: true, value: rolled.value };
+        physicalRoll: async ({ sides, diceCount, dice }) => {
+          const traces = await Promise.all(
+            (dice ?? Array(diceCount).fill(sides)).map((dieSides) => {
+              const color = playerColor || (dieSides !== 20 ? PLAYER_DICE_DEFAULT_COLOR : null);
+              return color
+                ? this.playerDie({ ...context, sides: dieSides, color })
+                : this.d20(context);
+            })
+          );
+          physics.push(...traces);
+          return traces.some((die) => die.cocked)
+            ? { reason: 'cocked' }
+            : { success: true, values: traces.map((die) => die.value) };
         },
       });
       return { ...result, ...(physical === undefined ? {} : { dice3D: physical }), physics };
     } catch (error) {
-      if (!physics.at(-1)?.cocked) throw error;
+      if (!physics.some((die) => die.cocked)) throw error;
       return {
         expression: request.expression,
         label: request.label,

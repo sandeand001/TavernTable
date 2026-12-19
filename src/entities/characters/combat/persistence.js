@@ -4,7 +4,7 @@ import { validateTargetingProfile } from '../../../rules/targeting/profiles.js';
 import { finitePoint, validateAreaGeometry } from '../../../rules/targeting/geometry.js';
 import { copyAttackResponse, copyCombatVisual } from './ActionVisuals.js';
 import { attackDamagePart, isAttackSeriesMarker, isConfirmedHit } from './AttackSeries.js';
-import { isManualBonusDamage } from './HitDamage.js';
+import { isManualBonusDamage, MAX_FOLLOWUP_ROLLS } from './HitDamage.js';
 import { restoreTurnOrder, snapshotTurnOrder } from './TurnOrder.js';
 import { pruneWeaponCarry, restoreWeaponCarry, snapshotWeaponCarry } from './WeaponCarry.js';
 import { sameJsonValue } from '../../../utils/JsonValue.js';
@@ -136,7 +136,7 @@ export function restoreCombat(data, tokens, library) {
         source.rollText.length > 10000 ||
         (source.turn !== null && !integer(source.turn, 0, data.turn)) ||
         !Array.isArray(source.followups) ||
-        source.followups.length > 30 ||
+        source.followups.length > MAX_FOLLOWUP_ROLLS ||
         (source.expression !== undefined && !expression(source.expression)) ||
         (source.undone !== undefined && typeof source.undone !== 'boolean')
       )
@@ -204,7 +204,7 @@ export function restoreCombat(data, tokens, library) {
       if (
         entry.type !== 'roll' ||
         !identifier(entry.parentSequence) ||
-        !integer(entry.parentPart, 0, 29) ||
+        !integer(entry.parentPart, 0, MAX_FOLLOWUP_ROLLS - 1) ||
         parent?.type !== 'use' ||
         parent.characterId !== group.characterId ||
         part?.expression !== entry.expression

@@ -265,34 +265,39 @@ export async function playPlayerDieRoll(options = {}) {
     return { success: false, value: null, reason: 'no-manager' };
   }
 
+  const count = Number.isInteger(options.diceCount) ? options.diceCount : 1;
   const sides = Number(options.sides);
-  const diceCount = Number.isInteger(options.diceCount) ? options.diceCount : 1;
-  if (diceCount < 1 || diceCount > 10)
+  const diceCount = options.dice === undefined ? count : options.dice?.length;
+  if (
+    !Number.isInteger(diceCount) ||
+    diceCount < 1 ||
+    diceCount > 100 ||
+    (options.dice !== undefined && !Array.isArray(options.dice))
+  )
     return { success: false, value: null, reason: 'invalid-count' };
+  const dice = options.dice ?? Array(diceCount).fill(sides);
   const color = options.color || readPlayerDiceColor();
-  let definition;
+  let definitions;
   try {
-    definition = getPlayerDiceDefinition(sides);
+    definitions = dice.map(getPlayerDiceDefinition);
   } catch (error) {
     return { success: false, value: null, reason: 'unsupported-die', error };
   }
 
-  let mesh = null;
   let rollGroup = null;
   const animationStates = [];
   let clickDismissCleanup = null;
   try {
     _clearActiveDie();
     const three = await ensureThreeNamespace();
-    mesh = await ensurePlayerDie(sides, color);
     const geometryKey = options.capture ? await diceGeometryKey(PLAYER_DICE_MODEL_PATH) : null;
-    const physics = (payload) =>
+    const physics = (payload, definition) =>
       payload?.physics
         ? [
             {
               version: 1,
               type: 'physical-die',
-              sides,
+              sides: definition.sides,
               color,
               geometryKey,
               ...payload.physics,
@@ -303,21 +308,19 @@ export async function playPlayerDieRoll(options = {}) {
     rollGroup.name = 'player-dice-roll';
     const individualScale =
       getBoardMetrics(manager).tileSize * (options.scale ?? (diceCount > 1 ? 0.68 : 0.82));
-    mesh.scale.setScalar(individualScale);
-    resetDiceMaterialColors(mesh);
-    rollGroup.add(mesh);
-    for (let index = 1; index < diceCount; index += 1) {
-      const additional = await ensurePlayerDie(sides, color);
-      additional.scale.setScalar(individualScale);
-      resetDiceMaterialColors(additional);
-      rollGroup.add(additional);
+    for (const definition of definitions) {
+      const mesh = await ensurePlayerDie(definition.sides, color);
+      mesh.scale.setScalar(individualScale);
+      resetDiceMaterialColors(mesh);
+      rollGroup.add(mesh);
     }
-    rollGroup.userData.diceSides = sides;
+    rollGroup.userData.diceSides = dice.every((value) => value === dice[0]) ? dice[0] : dice;
     rollGroup.userData.diceColor = color;
     const upstreamOnSettle = typeof options.onSettle === 'function' ? options.onSettle : null;
 
     const rollPromises = [];
     for (const [index, die] of rollGroup.children.entries()) {
+      const definition = definitions[index];
       let settled = false;
       let settleResolver;
       const settlePromise = new Promise((resolve) => {
@@ -333,7 +336,7 @@ export async function playPlayerDieRoll(options = {}) {
         const faceValue = Number.isInteger(payload?.faceInfo?.value)
           ? payload.faceInfo.value
           : null;
-        if (sides === 20) applyCriticalRollTint(die, faceValue);
+        if (definition.sides === 20) applyCriticalRollTint(die, faceValue);
         if (upstreamOnSettle) {
           try {
             upstreamOnSettle(payload);
@@ -349,7 +352,7 @@ export async function playPlayerDieRoll(options = {}) {
           success: true,
           value: faceValue,
           faceInfo: payload?.faceInfo || null,
-          ...(options.capture ? { physics: physics(payload) } : {}),
+          ...(options.capture ? { physics: physics(payload, definition) } : {}),
         });
       };
       animationOptions.onCancel = () => {
@@ -364,7 +367,7 @@ export async function playPlayerDieRoll(options = {}) {
           success: false,
           value: null,
           reason: 'cocked',
-          ...(options.capture ? { physics: physics(payload) } : {}),
+          ...(options.capture ? { physics: physics(payload, definition) } : {}),
         });
       };
       animationOptions.onError = (error) => {
@@ -387,17 +390,16 @@ export async function playPlayerDieRoll(options = {}) {
       interactionCleanup: clickDismissCleanup,
     };
     const results = await Promise.all(rollPromises);
-    const failed = results.find((result) => !result.success);
+    const failed =
+      results.find((result) => !result.success && result.reason !== 'cocked') ??
+      results.find((result) => !result.success);
     if (failed) {
       if (failed.reason !== 'cocked' && diceState.activeDieState?.mesh === rollGroup)
         _clearActiveDie();
       const traces = results.flatMap((entry) => entry.physics || []);
-      const cockedIndex = traces.findIndex((die) => die.cocked);
       return {
         ...failed,
-        ...(options.capture
-          ? { physics: cockedIndex < 0 ? traces : traces.slice(0, cockedIndex + 1) }
-          : {}),
+        ...(options.capture && failed.reason === 'cocked' ? { physics: traces } : {}),
       };
     }
     const result = {
@@ -410,16 +412,13 @@ export async function playPlayerDieRoll(options = {}) {
     return result;
   } catch (error) {
     clickDismissCleanup?.();
+    for (const mesh of rollGroup?.children.slice(animationStates.length) ?? [])
+      mesh.material?.dispose();
     for (const state of animationStates) state.dispose();
-    if (rollGroup)
-      rollGroup.traverse((child) => {
-        if (child.isMesh) child.material?.dispose();
-      });
-    else mesh?.material?.dispose();
     rollGroup?.removeFromParent();
     logger.error(
       '[dice3d] Unable to play player die animation',
-      { sides, color, error: toErrorPayload(error) },
+      { dice, color, error: toErrorPayload(error) },
       DICE_LOG_CATEGORY
     );
     return { success: false, value: null, reason: 'exception', error };

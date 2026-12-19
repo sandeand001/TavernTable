@@ -1843,45 +1843,53 @@ test('a committed attack presents both its animation and authoritative roll, but
   }
 });
 
-test('a rebased authoritative roll still presents its accepted face and result', async () => {
-  const { app, state } = fixture();
-  await app.start();
-  const next = JSON.parse(JSON.stringify(state));
-  next.sceneRevision += 2;
-  next.publicScene.assets = null;
-  const roll = {
-    version: 1,
-    expression: '1d20',
-    values: [14],
-    total: 14,
-    summary: 'd20 14',
-    text: '14',
-  };
-  const play = jest.spyOn(app.dice, 'play').mockResolvedValue({ completed: true });
-  await app.receiveReceipt(
-    {
-      state: next,
-      applied: {
-        sceneRevision: next.sceneRevision - 1,
-        charactersRevision: next.revision,
+test.each([
+  ['ordinary', undefined, '14'],
+  ['popout', false, 'Previous roll'],
+])(
+  'a rebased %s roll replays its dice and respects the result destination',
+  async (_, showResult, text) => {
+    const { app, state } = fixture();
+    await app.start();
+    app.controls.diceResult.textContent = 'Previous roll';
+    const next = JSON.parse(JSON.stringify(state));
+    next.sceneRevision += 2;
+    next.publicScene.assets = null;
+    const roll = {
+      version: 1,
+      expression: '1d20',
+      values: [14],
+      total: 14,
+      summary: 'd20 14',
+      text: '14',
+      ...(showResult === false ? { showResult } : {}),
+    };
+    const play = jest.spyOn(app.dice, 'play').mockResolvedValue({ completed: true });
+    await app.receiveReceipt(
+      {
+        state: next,
+        applied: {
+          sceneRevision: next.sceneRevision - 1,
+          charactersRevision: next.revision,
+        },
+        receipt: { kind: 'roll', tokenId: state.observerTokenId, roll },
       },
-      receipt: { kind: 'roll', tokenId: state.observerTokenId, roll },
-    },
-    {
-      animate: true,
-      command: {
-        commandId: '00000000-0000-4000-8000-0000000000ad',
-        kind: 'roll',
-        tokenId: state.observerTokenId,
-        observerTokenId: state.observerTokenId,
-        sceneRevision: state.sceneRevision + 1,
-      },
-    }
-  );
-  expect(play).toHaveBeenCalledTimes(1);
-  expect(app.controls.diceResult.textContent).toBe('14');
-  await app.destroy();
-});
+      {
+        animate: true,
+        command: {
+          commandId: '00000000-0000-4000-8000-0000000000ad',
+          kind: 'roll',
+          tokenId: state.observerTokenId,
+          observerTokenId: state.observerTokenId,
+          sceneRevision: state.sceneRevision + 1,
+        },
+      }
+    );
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(app.controls.diceResult.textContent).toBe(text);
+    await app.destroy();
+  }
+);
 
 test('a fall replays its physical damage roll after the approved movement finishes', async () => {
   const { app, state, gameManager } = fixture();

@@ -438,6 +438,41 @@ test.each([
   120000
 );
 
+test('one Magic Missile cast launches its allocated darts together and releases the visuals', async () => {
+  const f = await pair('knight', null);
+  const { target: second } = await addDefender(f, -1);
+  const actors = [f.token, f.target, second];
+  const positions = actors.map(({ world }) => ({ ...world }));
+  const scene = f.gm.threeSceneManager.scene;
+  await f.adapter.playTokenAction(f.token, 'action-cast-quick', {
+    approved: true,
+    missiles: [
+      { tokenId: f.target.id, count: 2 },
+      { tokenId: second.id, count: 1 },
+    ],
+  });
+  const action = f.data.actions.actionCastQuick;
+  const volley = () => scene.getObjectByName('MagicMissileVolley');
+  const stepTo = (seconds) => {
+    for (let frame = 0; frame < 200 && action.time < seconds; frame++) stepHumanoid(f, 1 / 120);
+  };
+  stepTo(0.7);
+  expect(volley()).toBeUndefined();
+  stepTo(0.95);
+  const darts = volley().children;
+  expect(darts).toHaveLength(3);
+  expect(darts[0].position.distanceTo(darts[1].position)).toBeGreaterThan(0.1);
+  stepTo(1.27);
+  const chest = (target) =>
+    target.__threeMesh.getObjectByName('mixamorigSpine2').getWorldPosition(new three.Vector3());
+  expect(darts[0].position.distanceTo(chest(f.target))).toBeLessThan(0.09);
+  expect(darts[1].position.distanceTo(chest(f.target))).toBeLessThan(0.09);
+  expect(darts[2].position.distanceTo(chest(second))).toBeLessThan(0.09);
+  for (let frame = 0; frame < 60 && volley(); frame++) stepHumanoid(f, 1 / 120);
+  expect(volley()).toBeUndefined();
+  expect(actors.map(({ world }) => world)).toEqual(positions);
+}, 25000);
+
 test.each([
   ['combat-ranged-bow', 'bow', 'arrow', 'hit', {}],
   ['combat-ranged-bow', 'bow', 'arrow', 'miss', {}],

@@ -41,6 +41,7 @@ import {
 import { getTokenConditions, getTokenPosture } from '../../entities/creatures/TokenMovement.js';
 import { preparePlantedStance } from './PlantedAttackStep.js';
 import { usesCarriedWeaponVisual } from './WeaponCarryMotion.js';
+import { prepareMagicMissiles } from './MagicMissiles.js';
 
 const EAGER_ANIMATION_BATCH_SIZE = 4;
 const GROUND_LOCOMOTION_KEYS = new Set([
@@ -80,6 +81,8 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
       const manual = adapter._manualAnimationStates.get(tokenEntry);
       const preparation = manual?.preparation;
       const result = super.update(delta);
+      if (manual?.missiles && adapter._manualAnimationStates.get(tokenEntry) === manual)
+        manual.missiles.step(manual.missileAction.time);
       if (preparation && adapter._manualAnimationStates.get(tokenEntry) === manual) {
         preparation.elapsed += Math.max(0, delta * this.timeScale);
         preparation.pose?.(container, preparation.elapsed / preparation.duration);
@@ -894,7 +897,7 @@ function _startPreparedTokenAction(
   tokenEntry,
   definition,
   key,
-  { placement = null, contact = null, waitForFinish = false } = {}
+  { placement = null, contact = null, missiles = null, waitForFinish = false } = {}
 ) {
   const data = this._tokenAnimationData.get(tokenEntry);
   const playback = contact?.defence
@@ -905,6 +908,10 @@ function _startPreparedTokenAction(
   const manual = this._manualAnimationStates.get(tokenEntry);
   manual.waitForFinish = waitForFinish;
   manual.aimHeading = this._combatAimFacings?.get(tokenEntry);
+  if (missiles) {
+    manual.missiles = missiles;
+    manual.missileAction = data.actions[key];
+  }
   if (playback.prepareDuration) {
     // Finish the opening-pose blend before consuming authored strike frames.
     const action = data.actions[key];
@@ -963,6 +970,7 @@ function _startPreparedTokenAction(
     manual.onRelease = () => {
       data.mixer.removeEventListener('finished', finished);
       try {
+        missiles?.dispose();
         if (contact) this._releaseCombatContact(contact);
         else if (manual.aimHeading !== undefined)
           this._applyOrientationImmediate(tokenEntry, tokenEntry.facingAngle ?? 0);
@@ -1416,6 +1424,9 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
     const finished = this._startPreparedTokenAction(tokenEntry, definition, playbackKey, {
       placement,
       contact,
+      missiles: options.missiles
+        ? prepareMagicMissiles(this.gameManager, tokenEntry, definition, options.missiles)
+        : null,
       waitForFinish: options.waitForFinish === true,
     });
     if (options.approved !== true && options.skipSharedVisual !== true)
@@ -1428,6 +1439,7 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
             }
           : {}),
         ...(options.resolution ? { resolution: options.resolution } : {}),
+        ...(options.missiles ? { missiles: options.missiles } : {}),
         ...(placement ? { cover: placement } : {}),
         ...(options.attackSeriesId ? { attackSeriesId: options.attackSeriesId } : {}),
         ...(options.combo ? { combo: options.combo } : {}),

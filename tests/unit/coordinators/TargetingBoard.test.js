@@ -10,6 +10,8 @@ import {
 import { targetingBoard, targetingPositions } from '../../../src/coordinators/TargetingBoard.js';
 import { PlaceableMeshPool } from '../../../src/scene/terrain/PlaceableMeshPool.js';
 import { clearSegment } from '../../../src/rules/targeting/geometry.js';
+import { validateTargetSelection } from '../../../src/rules/targeting/assessment.js';
+import { SPELL_PROFILES_2024 } from '../../../src/config/targeting/SpellProfiles.js';
 
 const makeBoard = () => ({
   placedTokens: [
@@ -61,6 +63,28 @@ test('raised terrain blocks a ground-level shot but not one above the obstructio
   });
   snapshot = targetingBoard(gm);
   expect(snapshot.clearPath(snapshot.tokens[0], snapshot.tokens[1])).toBe(true);
+});
+
+test('a spell can target ground past a shallow lip without changing its origin or crossing solid cover', () => {
+  const gm = makeBoard();
+  gm.getTerrainHeight = (x) => (x < 5 ? 0.3 : 0);
+  gm.placedTokens[0].world.y = 0.3;
+  const destination = { x: 5.2, y: 0, z: 1.5 };
+  const fireball = (origin) => {
+    const board = targetingBoard(gm);
+    const profile = { version: 1, ...SPELL_PROFILES_2024['spell:fireball'] };
+    return validateTargetSelection(board, board.tokens[0], profile, { origin });
+  };
+  expect(fireball(destination).origin).toEqual(destination);
+  expect(() => fireball({ ...destination, y: -0.1 })).toThrow('Total cover');
+
+  for (const solid of [
+    { min: { x: 3, y: 0.3, z: 1 }, max: { x: 3.2, y: 2, z: 2 } },
+    { min: { x: 5.1, y: 0.2, z: 1 }, max: { x: 5.4, y: 0.25, z: 2 } },
+  ]) {
+    gm.placeableMeshPool = { targetingCoverBounds: () => [solid] };
+    expect(() => fireball(destination)).toThrow('Total cover');
+  }
 });
 
 test('effects-only positions do not query terrain when stable world positions exist', () => {

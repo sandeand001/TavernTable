@@ -1999,6 +1999,15 @@ Character sheets share one non-modal window:
   connected to the original game. Keep the game page open while using the pop-out.
   If your browser blocks it, allow pop-ups for this site and try again.
 - Resize or move the pop-out using your operating system's window controls.
+- Detached attack and spell pop-outs fit the active panel when the browser
+  supports resizing. Longer panels scroll within the window. After a cast
+  with follow-up dice, the target chooser switches to those rolls. Queued
+  attacks still show damage only for confirmed hits after playback. All
+  supported physical dice in a damage roll are thrown together, even if an
+  expression mixes die sizes. In the 2024 rules, Magic Missile gives each dart
+  its own `1d4+1` button labeled with its assigned target. Popout damage still
+  throws dice on the board, but its results stay in the combat controls and
+  character history instead of replacing the board's **Roll Dice** result.
   **Dock**, or closing the browser window, returns the same sheets to the game
   with their tabs and previous in-app size and position. Reopening Character Sheet
   from the map focuses an existing pop-out rather than opening another one.
@@ -2339,7 +2348,13 @@ larger; their edition-specific contest/save and outcomes remain manual.
   let each click allocate another projectile, with a minus button to remove one.
   Allocate all Magic Missile darts, Scorching Ray rays or Eldritch Blast beams
   before confirming. Each attack projectile rolls separately; damage rolls and
-  applying the results remain manual.
+  applying the results remain manual. Magic Missile instead shows the allocated
+  force darts together from one casting gesture, with no attack rolls. Players
+  see only darts aimed at targets visible in their view.
+- **Place a spell origin:** weapons and spells still respect total cover. On a
+  ground click, the targeting check can use the clear space just above the
+  surface to avoid grazing shallow terrain edges. A wall or floor that blocks
+  that route still blocks the cast. The area stays centered where you clicked.
 - **Applicable choices:** the DM target popout lists only legal creature targets
   for the selected attack/spell mode, grouped as Hostile, Friendly and Neutral.
   Legal long-range targets remain available with their disadvantage warning;

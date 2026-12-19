@@ -117,11 +117,16 @@ async function visibleMovementPresentations({
     { default: CampaignWorld },
     { physicalSightObstacles },
     { samePlacement, coalesceMovementPresentations, combatTargetMatchesScene },
+    { scopeVisualMissiles },
   ] = await Promise.all([
     import(pathToFileURL(path.join(root, 'src', 'campaigns', 'CampaignWorld.js')).href),
     import(pathToFileURL(path.join(root, 'src', 'campaigns', 'CreatureVisibility.js')).href),
     import(
       pathToFileURL(path.join(root, 'src', 'scene', 'token-adapter', 'SavedPlacements.js')).href
+    ),
+    import(
+      pathToFileURL(path.join(root, 'src', 'entities', 'characters', 'combat', 'ActionVisuals.js'))
+        .href
     ),
   ]);
   const world =
@@ -209,7 +214,7 @@ async function visibleMovementPresentations({
       )
     )
       continue;
-    visible.set(entry.commandId, copy(entry));
+    visible.set(entry.commandId, copy(scopeVisualMissiles(entry, actors)));
   }
   return [...visible.values()];
 }

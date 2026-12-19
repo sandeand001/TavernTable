@@ -654,6 +654,7 @@ export default class PlayerGameApplication {
             ...(visual.contact ? { contact: visual.contact } : {}),
             ...(visual.defence ? { defence: visual.defence } : {}),
             ...(visual.resolution ? { resolution: visual.resolution } : {}),
+            ...(visual.missiles ? { missiles: visual.missiles } : {}),
             ...(receipt.receipt.from ? { from: receipt.receipt.from } : {}),
             placement: receipt.receipt.placement || {
               mapId: actor.mapId,
@@ -743,7 +744,7 @@ export default class PlayerGameApplication {
       this.observerId === command.observerTokenId &&
       this.state.sceneRevision >= receipt.applied.sceneRevision
     ) {
-      if (this.controls.diceResult)
+      if (this.controls.diceResult && receipt.receipt.roll.showResult !== false)
         this.controls.diceResult.textContent = receipt.receipt.roll.text;
     }
     return presentation;
@@ -757,7 +758,8 @@ export default class PlayerGameApplication {
       });
       if (!result.completed) continue;
       if (this.destroyed || this.accessEnded) return { completed: false };
-      if (this.controls.diceResult) this.controls.diceResult.textContent = roll.text;
+      if (this.controls.diceResult && roll.showResult !== false)
+        this.controls.diceResult.textContent = roll.text;
     }
     return result;
   }

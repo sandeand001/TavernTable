@@ -29,6 +29,7 @@ export function validateAuthoritativeRoll(roll) {
     roll.label.length > 240 ||
     typeof roll.text !== 'string' ||
     !['normal', 'advantage', 'disadvantage'].includes(roll.mode) ||
+    (roll.showResult !== undefined && roll.showResult !== false) ||
     (roll.dice3D !== undefined && typeof roll.dice3D !== 'boolean')
   )
     invalid();
@@ -122,7 +123,8 @@ export function validateAuthoritativeRoll(roll) {
       roll.cancelled !== true ||
       Object.hasOwn(roll, 'total') ||
       Object.hasOwn(roll, 'summary') ||
-      !physics.at(-1)?.cocked
+      !physics.some((die) => die?.cocked) ||
+      (physics.length < expected.length && !physics.at(-1)?.cocked)
     )
       invalid();
   } else if (
@@ -173,7 +175,7 @@ export function validateAuthoritativeRoll(roll) {
       !/^[a-f0-9]{64}$/.test(die.geometryKey) ||
       !(Number.isFinite(die.scale) && die.scale > 0) ||
       typeof die.cocked !== 'boolean' ||
-      (die.cocked && (!roll.rerollRequired || index !== physics.length - 1)) ||
+      (die.cocked && !roll.rerollRequired) ||
       !Array.isArray(die.frames) ||
       die.frames.length < 2 ||
       die.frames.length > DICE_TRACE_FRAME_LIMIT ||
