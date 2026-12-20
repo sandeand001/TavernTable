@@ -2497,6 +2497,125 @@ test('assigned player cards place through the host without showing unassigned ch
   }
 });
 
+test('Hearthfold humanoids carry sheet equipment on their belt, back and hands without arming animals', async ({
+  page,
+  browser,
+}) => {
+  test.skip(!characterKeys?.get('hearthfold-v1'), 'Requires authorized Hearthfold art.');
+  test.setTimeout(120000);
+  await openCampaign(page, 'Hearthfold equipment');
+  const { knight, wolf, dagger, bow } = await page.evaluate(async () => {
+    const gm = window.gameManager,
+      { library } = gm.characterServices;
+    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+    const add = async (type, x) => {
+      const sheet = await library.create(type, { tokenAppearance: type });
+      const dagger = await library.add(sheet, 'item:dagger', { equip: true });
+      const bow = await library.add(sheet, 'item:longbow', { equip: true });
+      const { token } = await placeSavedCharacter(gm, sheet, x, 12, { appearance: type });
+      return { id: token.id, dagger, bow };
+    };
+    const knight = await add('hearthfold-knight', 12),
+      wolf = await add('hearthfold-wolf', 14);
+    await gm.sceneAutosave.flush();
+    return { knight: knight.id, wolf: wolf.id, dagger: knight.dagger, bow: knight.bow };
+  });
+  const mounts = (id, command = null) =>
+    page.evaluate(
+      async ({ id, command }) => {
+        const gm = window.gameManager,
+          adapter = gm.token3DAdapter;
+        const token = gm.placedTokens.find((t) => t.id === id);
+        if (command) gm.characterServices.combat.setWeaponDrawn(token, command.draw, command.item);
+        await adapter.refreshTokenWeapon(token);
+        adapter.syncTokenWeaponCarry(token);
+        const data = adapter._tokenAnimationData.get(token);
+        adapter._setAnimation(token, 'walk', { force: true, immediate: true });
+        data.mixer.update(0.2);
+        const props = {};
+        token.__threeMesh.traverse((n) => {
+          if (n.userData.weaponAppearance) props[n.userData.weaponAppearance] = n.parent.name;
+        });
+        return props;
+      },
+      { id, command }
+    );
+  expect(await mounts(knight)).toEqual({ dagger: 'pelvis', longbow: 'spine_03' });
+  expect(await mounts(wolf)).toEqual({});
+  expect(await mounts(knight, { draw: true, item: dagger })).toEqual({
+    dagger: 'hand_r',
+    longbow: 'spine_03',
+  });
+  expect(await mounts(knight, { draw: false })).toEqual({ dagger: 'pelvis', longbow: 'spine_03' });
+  expect(await mounts(knight, { draw: true, item: bow })).toEqual({
+    dagger: 'pelvis',
+    longbow: 'hand_l',
+  });
+  const { invite, beltShift } = await page.evaluate(async (id) => {
+    const gm = window.gameManager,
+      { library, combat } = gm.characterServices;
+    const token = gm.placedTokens.find((t) => t.id === id),
+      mesh = token.__threeMesh;
+    const pelvis = mesh.getObjectByName('pelvis'),
+      { three } = gm.threeSceneManager;
+    const at = (n) => pelvis.worldToLocal(n.getWorldPosition(new three.Vector3()));
+    const beltPosition = (appearance) => {
+      let point;
+      pelvis.traverse((p) => {
+        if (p.userData.weaponAppearance === appearance) point = at(p);
+      });
+      if (!point) throw new Error(`Missing ${appearance} at the belt`);
+      return point;
+    };
+    const belt = beltPosition('dagger');
+    const width = at(mesh.getObjectByName('upperarm_l')).distanceTo(
+      at(mesh.getObjectByName('upperarm_r'))
+    );
+    combat.setWeaponDrawn(token, false);
+    await library.add(token.characterSheetId, 'item:whip', { equip: true });
+    const rapier = await library.add(token.characterSheetId, 'item:rapier', { equip: true });
+    combat.setWeaponDrawn(token, true, rapier);
+    await gm.token3DAdapter.refreshTokenWeapon(token);
+    const grant = await library.store.sessionCall('createInvite', [
+      gm.campaign.id,
+      { name: 'Equipment viewer' },
+    ]);
+    await library.store.sessionCall('assignCharacter', [
+      gm.campaign.id,
+      grant.id,
+      token.characterSheetId,
+      true,
+    ]);
+    await gm.sceneAutosave.flush();
+    return { invite: grant.invite, beltShift: belt.distanceTo(beltPosition('whip')) / width };
+  }, knight);
+  expect(beltShift).toBeLessThan(0.35);
+  const context = await browser.newContext();
+  try {
+    const player = await context.newPage();
+    await player.goto(`${url}/player.html#invite=${encodeURIComponent(invite)}`);
+    await player.waitForFunction((id) => {
+      const mesh = window.gameManager?.placedTokens.find((t) => t.id === id)?.__threeMesh;
+      return (
+        mesh?.getObjectByName('EquippedWeapon')?.userData.weaponAppearance === 'rapier' &&
+        mesh.getObjectByName('EquippedWeapon').parent.name === 'hand_r' &&
+        mesh.getObjectByName('CarriedWeapon:hip')?.userData.weaponAppearance === 'whip'
+      );
+    }, knight);
+    await page.reload();
+    await page
+      .getByRole('dialog', { name: 'Choose your campaign' })
+      .locator('[data-campaign-id]')
+      .filter({ hasText: 'Hearthfold equipment' })
+      .getByRole('button', { name: 'Open', exact: true })
+      .click();
+    await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+    expect(await mounts(knight)).toEqual({ rapier: 'hand_r', whip: 'pelvis' });
+  } finally {
+    await context.close();
+  }
+});
+
 test('DM, owner and peer agree on carry slots while one equipped weapon is drawn', async ({
   page,
   browser,

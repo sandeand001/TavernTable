@@ -85,7 +85,7 @@ test('real campaign sheets acknowledge creation, edits, equipment, recovery and 
   }
 }, 30000);
 
-test('the draw picker marks an unsupported default, cancels cleanly and cannot draw for a changed sheet', async () => {
+test('the draw picker offers the equipped rapier by default, cancels cleanly and rejects stale choices', async () => {
   const workspace = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
@@ -113,8 +113,8 @@ test('the draw picker marks an unsupported default, cancels cleanly and cannot d
     draw();
     expect(dialog().textContent).toMatch(/Automatic.*first equipped/i);
     const select = dialog().querySelector('select');
-    expect(select.querySelector(`[value="${rapier}"]`)).toHaveProperty('disabled', true);
-    expect(select.value).toBe(dagger);
+    expect(select.querySelector(`[value="${rapier}"]`)).toHaveProperty('disabled', false);
+    expect(select.value).toBe(rapier);
     select.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await Promise.resolve();
     expect(dialog()).toBeNull();
@@ -130,16 +130,16 @@ test('the draw picker marks an unsupported default, cancels cleanly and cannot d
     await sheets.open(token);
     draw();
     const changed = dialog().querySelector('[type="submit"]');
-    await library.equip(id, dagger, false);
+    await library.equip(id, rapier, false);
     changed.click();
     await Promise.resolve();
-    expect(combat.weaponCarry(token)).toBeNull();
-    await library.equip(id, dagger, true);
+    expect(combat.weaponCarry(token)).toMatchObject({ itemId: dagger, drawn: false });
+    await library.equip(id, rapier, true);
     await sheets.open(token);
     draw();
     dialog().querySelector('[type="submit"]').click();
     await Promise.resolve();
-    expect(combat.weaponCarry(token)).toMatchObject({ itemId: dagger, drawn: true });
+    expect(combat.weaponCarry(token)).toMatchObject({ itemId: rapier, drawn: true });
   } finally {
     sheets.destroy();
     workspace.close();

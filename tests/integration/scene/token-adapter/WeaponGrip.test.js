@@ -1,5 +1,5 @@
 import * as three from 'three';
-import { WEAPON_VISUALS } from '../../../../src/config/WeaponVisualCatalog.js';
+import { WEAPON_APPEARANCES, WEAPON_VISUALS } from '../../../../src/config/WeaponVisualCatalog.js';
 import {
   createHumanoidFixture,
   installHumanoidAssetFiles,
@@ -15,6 +15,42 @@ afterEach(() => {
   for (const fixture of fixtures.splice(0)) fixture.adapter.disposeMovementRange();
 });
 afterAll(() => restoreFiles());
+
+test('illustrated compendium weapons render at their fitted size and move between real carry sockets without a protected pack', async () => {
+  const f = await createHumanoidFixture({ animationKeys: ['idle'] });
+  fixtures.push(f);
+  for (const [appearance, definition] of Object.entries(WEAPON_APPEARANCES).filter(
+    ([, d]) => d.illustrated
+  )) {
+    const row = { appearance, slot: definition.slot, active: true, drawn: true };
+    f.token.publicWeaponLoadout = [row];
+    await f.adapter.refreshTokenWeapon(f.token, null, { settle: true });
+    const held = f.mesh.getObjectByName('EquippedWeapon');
+    expect(held.parent.name).toBe('mixamorigRightHand');
+    held.updateWorldMatrix(true, true);
+    const inverse = held.matrixWorld.clone().invert();
+    const bounds = new three.Box3();
+    held.traverse((node) => {
+      if (!node.isMesh) return;
+      node.geometry.computeBoundingBox();
+      bounds.union(
+        node.geometry.boundingBox.clone().applyMatrix4(inverse.clone().multiply(node.matrixWorld))
+      );
+    });
+    const size = bounds
+      .getSize(new three.Vector3())
+      .multiply(held.getWorldScale(new three.Vector3()));
+    const length = Math.max(size.x, size.y, size.z);
+    expect(length).toBeGreaterThan(definition.length * 0.95);
+    expect(length).toBeLessThan(definition.length * 1.05);
+    row.drawn = false;
+    await f.adapter.refreshTokenWeapon(f.token, null, { settle: true });
+    expect(held.parent.name).toBe(definition.slot === 'hip' ? 'mixamorigHips' : 'mixamorigSpine2');
+  }
+  f.token.publicWeaponLoadout = [];
+  await f.adapter.refreshTokenWeapon(f.token);
+  expect(f.mesh.getObjectByName('EquippedWeapon')).toBeUndefined();
+}, 60000);
 
 test('fitting the battleaxe handle preserves its visible axe head width', async () => {
   const f = await createHumanoidFixture({ type: 'mutant', height: 0, animationKeys: ['idle'] });

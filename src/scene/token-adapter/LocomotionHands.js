@@ -18,7 +18,7 @@ function fingerChain(hand, digit, suffix) {
   );
 }
 
-function fitHand(root, left) {
+function fitHand(root, left, native) {
   const side = left ? 'Left' : 'Right',
     suffix = left ? 'l' : 'r';
   const hand =
@@ -74,11 +74,16 @@ function fitHand(root, left) {
             .normalize();
       const bind = inverse.clone().multiply(worldRotation(bone));
       const parent = inverse.clone().multiply(worldRotation(bone.parent));
-      const targets = [false, true].map((fast, k) => {
+      const targets = (native ? ['rest', 'run', 'grip'] : ['rest', 'run']).map((mode, k) => {
+        const fast = mode !== 'rest';
         let direction;
         if (thumb) {
-          const opening = radians((fast ? [35, 4, -15] : [44, 21, 3])[j]);
-          const flex = radians((fast ? [21, 39, 55] : [14, 24, 35])[j]);
+          const opening = radians(
+            (mode === 'grip' ? [28, 0, -27] : fast ? [35, 4, -15] : [44, 21, 3])[j]
+          );
+          const flex = radians(
+            (mode === 'grip' ? [30, 52, 72] : fast ? [21, 39, 55] : [14, 24, 35])[j]
+          );
           direction = forward
             .clone()
             .multiplyScalar(Math.cos(opening))
@@ -87,9 +92,12 @@ function fitHand(root, left) {
             .addScaledVector(palm, Math.sin(flex));
         } else {
           const rank = Math.min(i, 3);
-          const curl = fast
-            ? [35 + rank * 3, 80 + rank * 6, 102 + rank * 8]
-            : [16 + rank * 3, 40 + rank * 6, 53 + rank * 8];
+          const curl =
+            mode === 'grip'
+              ? [42, 105, 159]
+              : fast
+                ? [35 + rank * 3, 80 + rank * 6, 102 + rank * 8]
+                : [16 + rank * 3, 40 + rank * 6, 53 + rank * 8];
           direction = straight.clone().applyAxisAngle(axis, radians(curl[j]));
         }
         const absolute = new Quaternion().setFromUnitVectors(segment, direction).multiply(bind);
@@ -107,12 +115,44 @@ function fitHand(root, left) {
         bone,
         rest: targets[0].relative,
         run: targets[1].relative,
+        grip: targets[2]?.relative,
         saved: new Quaternion(),
       });
     }
   }
+  let weaponGrip;
+  if (native) {
+    const grasp = chains.slice(0, 4).filter(([first, second]) => first && second);
+    const reach =
+      grasp.reduce((sum, chain) => {
+        const points = chain.filter(Boolean).map(local);
+        return sum + points.slice(1).reduce((length, p, i) => length + p.distanceTo(points[i]), 0);
+      }, 0) / grasp.length;
+    if (!(reach > 0) || !Number.isFinite(reach))
+      throw new Error(`The native weapon grip needs articulated fingers on ${hand.name}`);
+    const center = knuckles
+      .reduce((sum, joint) => sum.add(local(joint)), new Vector3())
+      .divideScalar(knuckles.length);
+    weaponGrip = {
+      pose: fingers.map(({ bone, grip }) => ({
+        bone,
+        grip,
+        source: new Quaternion(),
+        applied: false,
+      })),
+      socket: {
+        position: center.addScaledVector(palm, reach * 0.28).addScaledVector(forward, reach * 0.06),
+        axis: across,
+        u: forward,
+        normal: forward.clone().cross(across).normalize(),
+        span: local(knuckles[0]).distanceTo(local(knuckles.at(-1))),
+        radius: reach * 0.19,
+      },
+    };
+  }
   return {
     hand,
+    weaponGrip,
     forward,
     forearm,
     fingers,
@@ -137,13 +177,11 @@ function wristCenter(action, hand) {
 }
 
 export function prepareLocomotionHands(root, actions) {
-  if (
-    !root.getObjectByName('mixamorigHips') &&
-    !(root.getObjectByName('clavicle_l') && root.getObjectByName('thigh_l'))
-  )
+  const native = !root.getObjectByName('mixamorigHips');
+  if (native && !(root.getObjectByName('clavicle_l') && root.getObjectByName('thigh_l')))
     return null;
   root.updateMatrixWorld(true);
-  const sides = [fitHand(root, true), fitHand(root, false)].filter(Boolean);
+  const sides = [fitHand(root, true, native), fitHand(root, false, native)].filter(Boolean);
   if (!sides.length) return null;
   const gaits = [...relaxed, ...running]
     .filter((key) => actions[key])
@@ -157,6 +195,9 @@ export function prepareLocomotionHands(root, actions) {
     swing = new Quaternion(),
     wrist = new Quaternion();
   return {
+    weaponGrips: native
+      ? new Map(sides.map(({ hand, weaponGrip }) => [hand.name, weaponGrip]))
+      : undefined,
     restore() {
       for (const side of sides) {
         if (!side.applied) continue;

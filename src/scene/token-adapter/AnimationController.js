@@ -171,6 +171,7 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
   }
   const animationData = {
     nativeCreature: config.rig === 'native-creature',
+    weaponGrips: hands?.weaponGrips,
     mixer,
     actions,
     clips,

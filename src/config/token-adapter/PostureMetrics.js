@@ -39,13 +39,13 @@ export const POSTURE_POSES = {
     'src/config/token-adapter/MannequinConfig.js':
       '32e48e770a7fa010ca54b11b8aadf2a07e9e0996eebbc19e578aacc1212f06e8',
     'src/scene/token-adapter/AnimationController.js':
-      'eafbabe599cc6f55f70b3ddb27a125e918b27d67dace35ce297baee004dd8a34',
+      'a170779da0fd3333ef8366f2bd9e966d365ff1c1f0a1ac2d98a7922f3bd36b6c',
     'src/scene/token-adapter/HumanoidMotionPack.js':
       '098a3c7ccdb08087d6a5268840f9c387c21c223a0fdcfae3e018dce5970c76a9',
     'src/scene/token-adapter/HumanoidRig.js':
       'ce070d51f4202409d3e00a9f30b8f1ba44db9963d0ed726c7e7f483816a13765',
     'src/scene/token-adapter/LocomotionHands.js':
-      '9cf27b50874d6b9a81c5c9babe2d1c6d209adb1a59c2164e43bb58c463a7e0fd',
+      'fcc42b35d999071589a483c3d0134fde9ba5b26f61cc2185f4c7f6449653cb57',
     'src/scene/token-adapter/MeshFactory.js':
       '637da661d527aabd4a004def5b04dc16b3356913404c79d6df76518a5a609654',
     'src/scene/token-adapter/movement/ProneMotion.js':

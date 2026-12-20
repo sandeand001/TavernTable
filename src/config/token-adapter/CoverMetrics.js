@@ -35,25 +35,25 @@ export const COVER_POSES = {
     'src/config/HumanoidActionCatalog.js':
       'e6407251c1fee5dcd99b8088b1242fcebff112172e1e28d0af31d41734063afa',
     'src/config/WeaponVisualCatalog.js':
-      'ce20c9f6a8558db95afbec937bcaf62f09f6dc968e3783b83c40a741d95eb98a',
+      'f67f9aeb0b4fcde4e9b53b34c6e84a967586469a2d72c094b32a046e19d937a9',
     'src/config/token-adapter/HumanoidMotionDigest.js':
       'febad3cb9693131c3edef460eba22753b577994ccc4c63735206c0389f3b8010',
     'src/config/token-adapter/MannequinConfig.js':
       '32e48e770a7fa010ca54b11b8aadf2a07e9e0996eebbc19e578aacc1212f06e8',
     'src/scene/token-adapter/AnimationController.js':
-      'eafbabe599cc6f55f70b3ddb27a125e918b27d67dace35ce297baee004dd8a34',
+      'a170779da0fd3333ef8366f2bd9e966d365ff1c1f0a1ac2d98a7922f3bd36b6c',
     'src/scene/token-adapter/HumanoidMotionPack.js':
       '098a3c7ccdb08087d6a5268840f9c387c21c223a0fdcfae3e018dce5970c76a9',
     'src/scene/token-adapter/HumanoidRig.js':
       'ce070d51f4202409d3e00a9f30b8f1ba44db9963d0ed726c7e7f483816a13765',
     'src/scene/token-adapter/LocomotionHands.js':
-      '9cf27b50874d6b9a81c5c9babe2d1c6d209adb1a59c2164e43bb58c463a7e0fd',
+      'fcc42b35d999071589a483c3d0134fde9ba5b26f61cc2185f4c7f6449653cb57',
     'src/scene/token-adapter/ManualActionMotion.js':
       '3cd4ff4bb532cbf591caaa485298d19ad37de155082af4a03146575df7e413f7',
     'src/scene/token-adapter/MeshFactory.js':
       '637da661d527aabd4a004def5b04dc16b3356913404c79d6df76518a5a609654',
     'src/scene/token-adapter/WeaponVisuals.js':
-      '3b9998837262e8edfa02f10d094433453b8144571fa2184481e7f9531e9bfb57',
+      '4abecf8979aa735b7eb89c7cbb6af320013bf50a10d360502205e94a24422e7d',
     'src/scene/token-adapter/spatial/RootMotion.js':
       '9979cf7b4115fb76b016e10077127efcde0b5d0a4c55e5f8f47f173afdd71983',
     'tools/measure-cover-poses.js':

@@ -248,9 +248,10 @@ Restart the local host after changing server code or bundled resource manifests.
   square to fly, and **Lower** to land. The dragon is the reviewed forward-flight
   edit. At rest the wolf takes one gentle breath every three seconds. The
   dog also breathes slowly, and both keep their tongues inside the lower lip.
-  Their walking, running and gestures retain their authored motion. These
-  appearances do not grant sheet abilities, humanoid equipment mounts, or
-  humanoid combat animations.
+  Their walking, running and gestures retain their authored motion. The 62
+  Hearthfold characters with hands can carry equipped weapons; the 17 without
+  hands do not display them. Appearance does not grant sheet abilities or
+  additional combat animations.
   Bandit, Cultist and Dark Knight have their own **Hearthfold enemy rig review**
   board with idle, walk and run. Use **Character Sheet → Pace → Run** to try
   the faster gait. **Lich** and **Undead Knight** have a separate
@@ -1909,20 +1910,21 @@ lets you choose a drawable weapon without changing that preference. A lone
 drawable weapon needs no prompt. Choosing a different back-mounted weapon
 plays its supported draw and stow animations just like drawing the default.
 **Stow weapon** puts that weapon away before showing the default again.
-Hip weapons and bows still switch mounts without a carry animation. Reopening
+Hip weapons and bows switch mounts without a carry animation. Hearthfold
+humanoids also switch directly between their own hand and belt or back joints;
+their native movement clips are not replaced. Reopening
 a campaign restores the saved mount without replaying a draw. Only one weapon
 can be in hand.
 
-Sprites use protected, low-poly Hearthfold models, including distinct long and
+All 36 base weapons in the 2014 Compendium and all 38 in 2024 have sprite
+visuals. Sprites use protected Hearthfold models for 26 types, including distinct long and
 short swords, daggers, axes, spears, polearms, hammers, maces, staves, bows and
 crossbows. A stowed dagger sits against the right rear of the belt, behind the
 resting arm, with its tip angled back along the thigh. Enhanced items share
-the base weapon's appearance. Weapons without
-a matching Hearthfold appearance are identified on the sheet rather than shown
-as an unrelated weapon. Local development hosts need authorized Hearthfold
-model access; the app never serves the purchased source packs as a fallback.
-The unmatched families are blowgun, club, dart, greatclub, morningstar,
-rapier, sickle, sling, trident and whip, plus the 2024 musket and pistol.
+the base weapon's appearance. Blowgun, club, dart, greatclub, morningstar,
+rapier, sickle, sling, trident, whip, and the 2024 musket and pistol use
+original low-poly props that do not need a protected art pack. They are not
+fallbacks for protected models; those still require authorized Hearthfold access.
 
 Successful standing, grounded weapon attacks and spells also play the matching
 visual action after their rules and resource costs are committed. Unarmed

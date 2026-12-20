@@ -4095,9 +4095,11 @@ Grouped damage and popout result routing are tracked with the
         starts and stow after the final queued attacks at combat end. The
         host checks the exact drawn item before its attack.
   - [ ] **Equipped Hearthfold weapon models and draw choices** -
-        **Verified locally; integration pending** (`b09c728`). Show equipped
-        models on their sprite and animate the draw choices. Recheck equipment
-        changes and shared draw/stow playback with the shipped carry rules.
+        **Verified locally; integration pending.** All 36 base weapon types
+        in 2014 and all 38 in 2024 have visuals, including 12 original props
+        for families without matching pack art. The 62 Hearthfold characters
+        with hands display held and stowed equipment. Placement, draw/stow,
+        player visibility and save/reopen were verified.
   - [ ] **Additional authored combat entry and exit sequences** -
         Persistent ready guards and the shipped draw/stow flow are implemented.
         Add reviewed, weapon/pose-appropriate

@@ -622,6 +622,14 @@ embedded materials and textures; the bow (`Draw`, `Release`), crossbow
 and animation clips. Other selections are static. Only the game presentation
 frame changes, in memory. No plaintext fallback or production permission.
 
+The 26 weapon families mapped to those models share appearances where appropriate.
+The other 12 compendium families use [original game props](../src/scene/token-adapter/CompendiumWeaponModels.js),
+including the same dart and trident silhouettes used for thrown projectiles.
+They have no protected source assets and do not replace unavailable licensed art.
+On Hearthfold humanoids, wrists and finger joints supply the grip and the
+pelvis and upper spine supply the stow points. Native rigs without hands do not
+display carried equipment.
+
 **Loader contract.** Call `await cache.getModel('hearthfold-weapon-' + slug)`
 on the account-bound `ModelAssetCache`, with `pick` as the war-pick slug. A
 registered selection without access rejects. The result is a deep Object3D
