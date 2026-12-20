@@ -8,6 +8,7 @@ import { addTokenToCollection } from '../../../src/managers/token-manager/intern
 
 // jest does static analysis; mock the 'three' module with minimal API we use.
 jest.mock('three', () => {
+  const actual = jest.requireActual('three');
   class Geometry {
     dispose() {}
   }
@@ -49,7 +50,7 @@ jest.mock('three', () => {
       this.name = '';
       this.userData = {};
       this.rotation = { y: 0 };
-      this.scale = { x: 1, y: 1, z: 1 };
+      this.scale = new actual.Vector3(1, 1, 1);
       this.children = [];
     }
     lookAt() {}
@@ -63,7 +64,7 @@ jest.mock('three', () => {
     }
   }
   return {
-    ...jest.requireActual('three'),
+    ...actual,
     PlaneGeometry,
     RingGeometry,
     MeshBasicMaterial,

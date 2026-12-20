@@ -11,6 +11,7 @@ import CampaignWorld from '../../campaigns/CampaignWorld.js';
 import { changeCampaignView } from '../../campaigns/SceneWorld.js';
 import { groundOverlayHeight } from './MovementRangeOverlay.js';
 import { materialRendersColor } from '../picking/VisibleHits.js';
+import { fitTokenIndicator } from './CreatureIndicatorFootprint.js';
 
 // ── Material Creation ──────────────────────────────────────────────
 
@@ -450,8 +451,8 @@ async function _ensureSelectionIndicator(tokenEntry) {
   if (!three || tokenEntry.__threeMesh !== mesh) return null;
   if (tokenEntry.__ttSelectionIndicator) return tokenEntry.__ttSelectionIndicator;
   try {
-    const inner = 0.34;
-    const outer = 0.47;
+    const inner = 0.355;
+    const outer = 0.43;
     const geometry = new three.RingGeometry(inner, outer, 48);
     const material = new three.MeshBasicMaterial({
       color: this._selectionColor,
@@ -539,18 +540,19 @@ function placeIndicator(tokenEntry, marker) {
   const baseY = marker.userData.__ttBaseY;
   const state = this._movementStates.get(tokenEntry);
   const motion = state?.wallMotion;
+  const tileSize = this.gameManager.spatial?.tileWorldSize ?? 1;
   if (tokenEntry.flightActive) {
     const ground = this.getTokenGroundPosition(tokenEntry);
     if (ground === null) {
       marker.position.set(0, baseY, 0);
-      marker.rotation.set(-Math.PI / 2, 0, 0);
-      return;
+    } else {
+      const position = (marker.userData.__ttFlightProjection ||= marker.position.clone());
+      position.set(ground.x, ground.y + tileSize * 0.015, ground.z);
+      mesh.updateWorldMatrix(true, false);
+      marker.position.copy(mesh.worldToLocal(position));
     }
-    const position = (marker.userData.__ttFlightProjection ||= marker.position.clone());
-    position.set(ground.x, ground.y + this.gameManager.spatial.tileWorldSize * 0.015, ground.z);
-    mesh.updateWorldMatrix(true, false);
-    marker.position.copy(mesh.worldToLocal(position));
     marker.rotation.set(-Math.PI / 2, 0, 0);
+    fitTokenIndicator(marker, mesh, tileSize, true);
     return;
   }
   const onWall =
@@ -560,7 +562,6 @@ function placeIndicator(tokenEntry, marker) {
     const manualOffset = Number.isFinite(mesh.userData?.__ttManualVerticalOffset)
       ? mesh.userData.__ttManualVerticalOffset
       : 0;
-    const tileSize = this.gameManager.spatial?.tileWorldSize || 1;
     const gridOffset = this.gameManager.threeSceneManager?._gridOverlayLineOffset;
     const floorOffset = Number.isFinite(gridOffset) ? gridOffset + tileSize * 0.002 : 0;
     const world = this.getTokenViewPosition(tokenEntry);
@@ -581,8 +582,10 @@ function placeIndicator(tokenEntry, marker) {
     marker.rotation.x = -Math.PI / 2;
     marker.rotation.y = 0;
     marker.rotation.z = 0;
+    fitTokenIndicator(marker, mesh, tileSize, true);
     return;
   }
+  fitTokenIndicator(marker, mesh, tileSize, false);
   const { low, high } = motion.face;
   const nx = low.gridX - high.gridX;
   const nz = low.gridY - high.gridY;

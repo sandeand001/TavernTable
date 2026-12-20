@@ -5,11 +5,13 @@ const { spawn } = require('node:child_process');
 const { test, expect } = require('@playwright/test');
 const { createCanvas, loadImage } = require('canvas');
 const { createCharacter, dragCard } = require('../helpers/browserSavedCharacters.js');
+const { loadProtectedAssetKeys } = require('../../tools/cloud/protected-assets.js');
 const {
   placeCreaturePilot,
   measureRestingCanine,
   sampleSnakeNeck,
   measureSnakeGait,
+  countGownIntersections,
 } = require('../helpers/browserCreaturePilot.js');
 
 const appearancePresets = [
@@ -25,9 +27,13 @@ const appearancePresets = [
 ];
 
 const root = path.resolve(__dirname, '..', '..');
-let child, directory, url, key;
+let child, directory, url, key, characterKeys;
 
 test.beforeAll(async () => {
+  characterKeys = await loadProtectedAssetKeys(
+    root,
+    process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+  );
   directory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-character-menus-'));
   child = spawn(
     process.execPath,
@@ -126,6 +132,783 @@ async function openCreatureWheel(viewer, id, name) {
   return menu;
 }
 
+test('creature rings fit the resting stance and keep that size through movement and turn changes', async ({
+  page,
+}) => {
+  test.skip(
+    process.env.TAVERNTABLE_CREATURE_PILOT !== '1' ||
+      !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+    'Comparing the rendered creature stances requires authorized pilot assets.'
+  );
+  await openCampaign(page, 'Creature ring sizes');
+  const rows = await page.evaluate(async () => {
+    const gm = window.gameManager;
+    const { three } = gm.threeSceneManager;
+    const adapter = gm.token3DAdapter;
+    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+    const radius = (mesh) => {
+      mesh.updateWorldMatrix(true, false);
+      const edge = mesh.localToWorld(new three.Vector3(mesh.geometry.parameters.outerRadius, 0, 0));
+      return edge.distanceTo(mesh.getWorldPosition(new three.Vector3())) / gm.spatial.tileWorldSize;
+    };
+    const sizes = {};
+    for (const [i, type] of [
+      'hearthfold-golem-titan',
+      'hearthfold-chicken',
+      'knight',
+      'hearthfold-giant-snake',
+      'hearthfold-demon-lord',
+      'hearthfold-giant-rat',
+      'hearthfold-dragon',
+    ].entries()) {
+      const sheet = await gm.characterServices.library.create(type, { tokenAppearance: type });
+      await placeSavedCharacter(gm, sheet, 4 + 4 * (i % 5), 10 + 5 * Math.floor(i / 5), {
+        appearance: type,
+      });
+      const token = gm.placedTokens.find((t) => t.characterSheetId === sheet);
+      await adapter.setSelectedToken(token);
+      await adapter.setTurnIndicator(token.id);
+      const ring = token.__ttSelectionIndicator;
+      const data = adapter._tokenAnimationData.get(token);
+      adapter._setAnimation(token, 'idle', { force: true, immediate: true });
+      data.mixer.update(0);
+      adapter._neutralizeRootMotion(token);
+      token.__threeMesh.updateMatrixWorld(true);
+      const center = ring.getWorldPosition(new three.Vector3());
+      const point = new three.Vector3();
+      let foot = 0,
+        tip = 0;
+      token.__threeMesh.traverse((skin) => {
+        if (!skin.isSkinnedMesh) return;
+        const { position, skinIndex, skinWeight } = skin.geometry.attributes;
+        for (let v = 0; v < position.count; v++) {
+          let j = 0;
+          for (let n = 1; n < 4; n++)
+            if (skinWeight.getComponent(v, n) > skinWeight.getComponent(v, j)) j = n;
+          const bone = skin.skeleton.bones[skinIndex.getComponent(v, j)].name;
+          if (!/foot|toe|ball_|wing|tail/i.test(bone)) continue;
+          skin.getVertexPosition(v, point).applyMatrix4(skin.matrixWorld);
+          const distance =
+            Math.hypot(point.x - center.x, point.z - center.z) / gm.spatial.tileWorldSize;
+          if (/wing|tail/i.test(bone)) tip = Math.max(tip, distance);
+          else foot = Math.max(foot, distance);
+        }
+      });
+      const selection = radius(ring);
+      const turn = radius(token.__ttTurnIndicator.children[0]);
+      adapter._setAnimation(token, 'walk', { immediate: true });
+      data.mixer.update(data.actions.walk.getClip().duration / 3);
+      adapter._updateSelectionIndicatorTransform(token);
+      sizes[type] = { selection, turn, walking: radius(ring), foot, tip };
+    }
+    return sizes;
+  });
+  const small = rows['hearthfold-chicken'].selection;
+  const large = rows['hearthfold-golem-titan'].selection;
+  expect(small).toBeLessThan(rows.knight.selection);
+  expect(large).toBeGreaterThan(small * 3);
+  expect(rows['hearthfold-giant-snake'].selection).toBeGreaterThan(small);
+  for (const type of ['hearthfold-giant-rat', 'hearthfold-dragon'])
+    expect(rows[type].selection).toBeLessThan(rows[type].tip * 0.8);
+  for (const [type, { selection, turn, walking, foot }] of Object.entries(rows)) {
+    expect(turn).toBeGreaterThan(selection);
+    expect(turn / selection).toBeCloseTo(rows.knight.turn / rows.knight.selection, 5);
+    expect(walking).toBeCloseTo(selection, 5);
+    if (type !== 'hearthfold-giant-snake') {
+      expect(selection, type).toBeGreaterThan(foot);
+      expect(selection, type).toBeLessThan(foot * 1.8);
+    }
+  }
+});
+
+for (const [review, count] of [
+  ['hands', 31],
+  ['remaining-enemies', 19],
+  ['townsfolk', 14],
+  ['heroes', 10],
+])
+  test(`every humanoid appearance relaxes its visible empty hands and curls the running fingertips: ${review}`, async ({
+    page,
+  }) => {
+    test.skip(
+      process.env.TAVERNTABLE_CREATURE_PILOT !== '1' ||
+        !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+      'The full roster requires authorized pilot assets.'
+    );
+    test.slow();
+    await openCampaign(page, `Humanoid hand postures: ${review}`);
+    await page.evaluate(placeCreaturePilot, review);
+    const rows = await page.evaluate(() => {
+      const gm = window.gameManager,
+        adapter = gm.token3DAdapter,
+        { three } = gm.threeSceneManager;
+      const at = (bone) => bone.getWorldPosition(new three.Vector3());
+      return gm.placedTokens.map((token) => {
+        const mesh = token.__threeMesh,
+          data = adapter._tokenAnimationData.get(token);
+        const hands = ['Left', 'Right'].flatMap((side, s) => {
+          const suffix = s ? 'r' : 'l';
+          const joint = (mix, native) =>
+            mesh.getObjectByName('mixamorig' + side + mix) ??
+            mesh.getObjectByName(native + '_' + suffix);
+          const wrist = joint('Hand', 'hand'),
+            elbow = joint('ForeArm', 'lowerarm');
+          const chains = ['Index', 'Middle', 'Ring', 'Pinky']
+            .map((d) => [1, 2, 3].map((n) => joint(`Hand${d}${n}`, `${d.toLowerCase()}_0${n}`)))
+            .filter((c) => c.every(Boolean));
+          if (!chains.length) return [];
+          const outer = [1, 2, 3].map((n) => joint(`HandOuter${n}`, `outer_0${n}`));
+          const hasOuter = outer.every(Boolean);
+          // On a six-digit hand, measure the extra fingertip itself so a rigid little claw cannot pass.
+          const distal = new Set(
+              (hasOuter ? [outer] : chains).flatMap(([, mid, tip]) => [mid.name, tip.name])
+            ),
+            samples = [];
+          mesh.traverseVisible((skin) => {
+            if (!skin.isSkinnedMesh) return;
+            const bones = skin.skeleton.bones.map((b) => distal.has(b.name));
+            const { skinIndex, skinWeight, position } = skin.geometry.attributes,
+              candidates = [];
+            for (let i = 0; i < position.count; i++) {
+              let influence = 0;
+              for (let k = 0; k < 4; k++)
+                if (bones[skinIndex.getComponent(i, k)]) influence += skinWeight.getComponent(i, k);
+              if (influence > 0.5) candidates.push(i);
+            }
+            for (
+              let i = 0;
+              i < candidates.length;
+              i += Math.max(1, Math.ceil(candidates.length / 24))
+            )
+              samples.push([skin, candidates[i]]);
+          });
+          if (!samples.length) throw new Error(`${token.type} ${side} fingers have no moving skin`);
+          return [{ wrist, elbow, chains, samples, hasOuter }];
+        });
+        const measurements = {};
+        for (const gait of ['idle', 'walk', 'run'].filter((key) => data.actions[key])) {
+          adapter._setAnimation(token, gait, { immediate: true, force: true });
+          const action = data.actions[gait];
+          action.paused = true;
+          const sides = hands.map(() => ({ bend: 0, reach: 0 }));
+          for (let frame = 0; frame < 12; frame++) {
+            action.time = (action.getClip().duration * frame) / 12;
+            data.mixer.update(0);
+            mesh.updateMatrixWorld(true);
+            hands.forEach(({ wrist, elbow, chains, samples }, i) => {
+              const origin = at(wrist);
+              const palm = chains
+                .reduce((v, [base]) => v.add(at(base)), new three.Vector3())
+                .divideScalar(chains.length)
+                .sub(origin);
+              sides[i].bend = Math.max(
+                sides[i].bend,
+                three.MathUtils.radToDeg(origin.clone().sub(at(elbow)).angleTo(palm))
+              );
+              sides[i].reach +=
+                samples.reduce(
+                  (sum, [skin, v]) =>
+                    sum +
+                    skin
+                      .getVertexPosition(v, new three.Vector3())
+                      .applyMatrix4(skin.matrixWorld)
+                      .distanceTo(origin),
+                  0
+                ) /
+                (12 * samples.length * palm.length());
+            });
+          }
+          action.paused = false;
+          measurements[gait] = sides;
+        }
+        return { id: token.type, measurements, outerHands: hands.filter((h) => h.hasOuter).length };
+      });
+    });
+    expect(rows).toHaveLength(count);
+    for (const { id, measurements, outerHands } of rows) {
+      if (id === 'hearthfold-lich') expect(outerHands).toBe(2);
+      // The asymmetric Mutant has one hand; the left limb's skin ends at the forearm.
+      expect(measurements.idle, id).toHaveLength(id === 'mutant' ? 1 : 2);
+      for (const sides of Object.values(measurements))
+        for (const { bend } of sides) expect(bend, id).toBeLessThan(16);
+      measurements.run?.forEach(({ reach }, i) =>
+        expect(reach, id).toBeLessThan(measurements.idle[i].reach - 0.025)
+      );
+    }
+  });
+
+async function checkFittedReview(page, review, expected) {
+  test.skip(
+    process.env.TAVERNTABLE_CREATURE_PILOT !== '1' ||
+      !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+    'Requires the authorized local creature pilot.'
+  );
+  const campaign = `Fitted ${review} review`;
+  await openCampaign(page, campaign);
+  await page.evaluate(placeCreaturePilot, review);
+  const saved = await page.evaluate(async (bosses) => {
+    const gm = window.gameManager,
+      adapter = gm.token3DAdapter,
+      { three } = gm.threeSceneManager;
+    const { setTokenMovementSettings } = await import('/src/entities/creatures/TokenMovement.js');
+    const records = [];
+    for (const token of gm.placedTokens) {
+      await adapter.setSelectedToken(token);
+      const skin = token.__threeMesh.getObjectByProperty('isSkinnedMesh', true);
+      const data = adapter._tokenAnimationData.get(token);
+      const at = (name) =>
+        skin.worldToLocal(skin.skeleton.getBoneByName(name).getWorldPosition(new three.Vector3()));
+      const limbLength = (a, b, c) => at(a).distanceTo(at(b)) + at(b).distanceTo(at(c));
+      const gliding = data.actions.walk.getClip().name === 'Glide';
+      let hoverClearance = null;
+      if (gliding) {
+        const p = skin.geometry.attributes.position;
+        const soles = Array.from({ length: p.count }, (_, i) => i).filter((i) => p.getY(i) < 0.035);
+        if (!soles.length) throw new Error('The Ghost has no visible lower surface to measure');
+        const action = data.actions.idle,
+          point = new three.Vector3(),
+          samples = [];
+        action.paused = true;
+        for (let i = 0; i < 16; i++) {
+          action.time = (action.getClip().duration * i) / 16;
+          data.mixer.update(0);
+          token.__threeMesh.updateMatrixWorld(true);
+          samples.push(
+            soles.reduce((low, j) => Math.min(low, skin.getVertexPosition(j, point).y), Infinity)
+          );
+        }
+        action.paused = false;
+        hoverClearance = {
+          low: Math.min(...samples),
+          travel: Math.max(...samples) - Math.min(...samples),
+        };
+      }
+      const armDrop =
+          (at('upperarm_l').y - at('hand_l').y) / limbLength('upperarm_l', 'lowerarm_l', 'hand_l'),
+        legLength = limbLength('thigh_l', 'calf_l', 'foot_l'),
+        start = token.gridX;
+      let measureRegalia;
+      const fitErrors = { head: 0, hem: 0 };
+      if (bosses) {
+        const p = skin.geometry.attributes.position,
+          indices = Array.from({ length: p.count }, (_, i) => i);
+        const height = indices.reduce((max, i) => Math.max(max, p.getY(i)), 0);
+        const high = indices.filter(
+          (i) => p.getY(i) > height * (token.type === 'hearthfold-lich' ? 0.865 : 0.92)
+        );
+        const hem = indices.filter((i) => p.getY(i) < height * 0.2 && p.getZ(i) < -height * 0.115);
+        const ends = (ids) => {
+          if (ids.length < 2) throw new Error(`Missing costume landmarks on ${token.type}`);
+          return [
+            ids.reduce((a, b) => (p.getX(a) < p.getX(b) ? a : b)),
+            ids.reduce((a, b) => (p.getX(a) > p.getX(b) ? a : b)),
+          ];
+        };
+        const head = skin.skeleton.getBoneByName('Head');
+        const edge = ends(high),
+          bottom = ends(hem);
+        const onSkin = (i) => skin.getVertexPosition(i, new three.Vector3());
+        const atHead = (i) => head.worldToLocal(skin.localToWorld(onSkin(i)));
+        token.__threeMesh.updateMatrixWorld(true);
+        const original = edge.map(atHead),
+          span = onSkin(bottom[0]).distanceTo(onSkin(bottom[1]));
+        measureRegalia = () => {
+          token.__threeMesh.updateMatrixWorld(true);
+          // Neither the high collar/crest nor the shared rear hem should be pulled apart by opposite limbs.
+          edge.forEach((v, i) => {
+            fitErrors.head = Math.max(fitErrors.head, atHead(v).distanceTo(original[i]));
+          });
+          fitErrors.hem = Math.max(
+            fitErrors.hem,
+            Math.abs(onSkin(bottom[0]).distanceTo(onSkin(bottom[1])) / span - 1)
+          );
+        };
+      }
+      const paces = {};
+      for (const mode of ['walk', 'run']) {
+        setTokenMovementSettings(token, { mode });
+        if (!(await adapter.requestMoveToGrid(token, token.gridX + 1, token.gridY)))
+          throw new Error(`Missing ${mode} route for ${token.name}`);
+        const deadline = performance.now() + 15000;
+        let min = Infinity,
+          max = -Infinity,
+          speed = 0,
+          x = token.world.x,
+          time = data.mixer.time;
+        do {
+          if (data.current === mode) {
+            measureRegalia?.();
+            const stride = (at('foot_l').z - at('foot_r').z) / legLength;
+            min = Math.min(min, stride);
+            max = Math.max(max, stride);
+            if (data.mixer.time > time)
+              speed = Math.max(speed, (token.world.x - x) / (data.mixer.time - time));
+          }
+          x = token.world.x;
+          time = data.mixer.time;
+          await new Promise(requestAnimationFrame);
+          if (performance.now() > deadline)
+            throw new Error(`${token.name} failed to finish its ${mode} route`);
+        } while (adapter.isMovementInProgress(token));
+        paces[mode] = { min, max, speed };
+      }
+      setTokenMovementSettings(token, { mode: 'walk' });
+      records.push({
+        id: token.id,
+        sheet: token.characterSheetId,
+        type: token.type,
+        x: token.gridX,
+        y: token.gridY,
+        moved: token.gridX - start,
+        armDrop,
+        paces,
+        gliding,
+        hoverClearance,
+        fitErrors,
+      });
+    }
+    await gm.sceneAutosave.flush();
+    return records;
+  }, review === 'bosses');
+  expect(saved.map((t) => t.type)).toEqual(expected);
+  for (const { type, armDrop, moved, paces, fitErrors, gliding, hoverClearance } of saved) {
+    expect(armDrop, type).toBeGreaterThan(type === 'hearthfold-harpy' ? 0.53 : 0.7);
+    expect(moved).toBe(2);
+    for (const gait of [paces.walk, paces.run]) {
+      if (gliding)
+        expect(gait.max - gait.min, type + ' glides rather than stepping').toBeLessThan(0.18);
+      else {
+        expect(gait.min, type).toBeLessThan(-0.25);
+        expect(gait.max, type).toBeGreaterThan(0.25);
+      }
+    }
+    expect(paces.run.speed / paces.walk.speed, type).toBeCloseTo(2, 1);
+    if (gliding) {
+      expect(hoverClearance.low).toBeGreaterThan(0.07);
+      expect(hoverClearance.travel).toBeGreaterThan(0.025);
+    }
+    if (review === 'bosses') {
+      expect(fitErrors.head).toBeLessThan(0.003);
+      expect(fitErrors.hem).toBeLessThan(0.1);
+    }
+  }
+  await page.reload();
+  await page
+    .getByRole('dialog', { name: 'Choose your campaign' })
+    .locator('article', { hasText: campaign })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  expect(
+    await page.evaluate(() =>
+      window.gameManager.placedTokens.map((t) => [
+        t.id,
+        t.characterSheetId,
+        t.type,
+        t.gridX,
+        t.gridY,
+      ])
+    )
+  ).toEqual(saved.map((t) => [t.id, t.sheet, t.type, t.x, t.y]));
+}
+
+test('the fitted enemy review walks and runs three skinned models and reopens their exact placements', ({
+  page,
+}) =>
+  checkFittedReview(page, 'enemies', [
+    'hearthfold-bandit',
+    'hearthfold-cultist',
+    'hearthfold-dark-knight',
+  ]));
+
+test('the five encounter enemies walk, run and reopen on their own board', async ({ page }) => {
+  await checkFittedReview(page, 'encounter-enemies', [
+    'hearthfold-goblin',
+    'hearthfold-kobold',
+    'hearthfold-skeleton',
+    'hearthfold-necromancer',
+    'hearthfold-ogre',
+  ]);
+  const tail = await page.evaluate(() => {
+    const gm = window.gameManager,
+      adapter = gm.token3DAdapter;
+    const token = gm.placedTokens.find((t) => t.type === 'hearthfold-kobold');
+    const data = adapter._tokenAnimationData.get(token);
+    const skin = token.__threeMesh.getObjectByProperty('isSkinnedMesh', true);
+    const { position, skinIndex, skinWeight } = skin.geometry.attributes;
+    let tip = 0,
+      tailWeight = 0;
+    for (let i = 1; i < position.count; i++) if (position.getZ(i) < position.getZ(tip)) tip = i;
+    for (let j = 0; j < 4; j++)
+      if (skin.skeleton.bones[skinIndex.getComponent(tip, j)].name.startsWith('tail_'))
+        tailWeight += skinWeight.getComponent(tip, j);
+    const pelvis = skin.skeleton.getBoneByName('pelvis');
+    const point = new gm.threeSceneManager.three.Vector3(),
+      swing = {};
+    for (const gait of ['walk', 'run']) {
+      adapter._setAnimation(token, gait, { immediate: true, force: true });
+      const action = data.actions[gait];
+      action.paused = true;
+      const samples = [];
+      for (let i = 0; i < 16; i++) {
+        action.time = (action.getClip().duration * i) / 16;
+        data.mixer.update(0);
+        token.__threeMesh.updateMatrixWorld(true);
+        samples.push(pelvis.worldToLocal(skin.localToWorld(skin.getVertexPosition(tip, point))).x);
+      }
+      action.paused = false;
+      swing[gait] = Math.max(...samples) - Math.min(...samples);
+    }
+    return { tailWeight, swing };
+  });
+  expect(tail.tailWeight).toBeGreaterThan(0.95);
+  expect(tail.swing.walk).toBeGreaterThan(0.03);
+  expect(tail.swing.run).toBeGreaterThan(tail.swing.walk * 1.25);
+});
+
+test('the first boss pair walks and runs at distinct map speeds and reopens the same sheets and placements', ({
+  page,
+}) => checkFittedReview(page, 'bosses', ['hearthfold-lich', 'hearthfold-undead-knight']));
+
+test('the six remaining bosses walk, run and retain their distinct sheets and placements', ({
+  page,
+}) =>
+  checkFittedReview(page, 'remaining-bosses', [
+    'hearthfold-demon-lord',
+    'hearthfold-forest-guardian',
+    'hearthfold-giant',
+    'hearthfold-goblin-warchief',
+    'hearthfold-golem-titan',
+    'hearthfold-vampire-lord',
+  ]));
+
+const fullRoster = require('../../src/config/HearthfoldCharacters.js');
+test('all 79 Hearthfold appearances share one playable map and reopen in place', async ({
+  page,
+}) => {
+  test.skip(
+    process.env.TAVERNTABLE_CREATURE_PILOT !== '1' ||
+      !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+    'Requires the authorized local creature pilot.'
+  );
+  test.slow();
+  const campaign = 'Hearthfold all 79 review';
+  await openCampaign(page, campaign);
+  await page.evaluate(placeCreaturePilot, 'complete-roster');
+  const snapshot = () =>
+    page.evaluate(() => {
+      const gm = window.gameManager,
+        { camera, three, renderer } = gm.threeSceneManager;
+      const rows = [],
+        boxes = [],
+        overlaps = [],
+        offscreen = [];
+      const canvas = renderer.domElement.getBoundingClientRect(),
+        viewport = document.getElementById('game-container').getBoundingClientRect();
+      const point = new three.Vector3(),
+        sheets = gm.characterServices.library;
+      for (const t of gm.placedTokens) {
+        const mesh = t.__threeMesh;
+        if (
+          !mesh?.visible ||
+          !mesh.getObjectByProperty('isSkinnedMesh', true) ||
+          !gm.token3DAdapter._tokenAnimationData.get(t)?.actions.idle
+        )
+          throw new Error(`Missing live character model: ${t.type}`);
+        const sheet = sheets.get(t.characterSheetId);
+        rows.push({
+          type: t.type,
+          placement: t.id,
+          sheet: sheet.id,
+          map: t.mapId ?? 'map-main',
+          cell: `${t.gridX},${t.gridY}`,
+          flySpeed: sheet.fallTraits.flySpeed,
+          hover: sheet.fallTraits.hover,
+        });
+        mesh.updateMatrixWorld(true);
+        const bounds = new three.Box3().setFromObject(mesh.children[0], true);
+        for (const other of boxes)
+          if (
+            bounds.min.x < other.bounds.max.x &&
+            bounds.max.x > other.bounds.min.x &&
+            bounds.min.z < other.bounds.max.z &&
+            bounds.max.z > other.bounds.min.z
+          )
+            overlaps.push([other.type, t.type]);
+        boxes.push({ type: t.type, bounds });
+        let visible = true;
+        for (const x of [bounds.min.x, bounds.max.x])
+          for (const y of [bounds.min.y, bounds.max.y])
+            for (const z of [bounds.min.z, bounds.max.z]) {
+              point.set(x, y, z).project(camera);
+              const px = canvas.left + ((point.x + 1) * canvas.width) / 2,
+                py = canvas.top + ((1 - point.y) * canvas.height) / 2;
+              if (
+                px < viewport.left ||
+                px > viewport.right ||
+                py < viewport.top ||
+                py > viewport.bottom ||
+                Math.abs(point.z) > 1 ||
+                document.elementFromPoint(px, py) !== renderer.domElement
+              )
+                visible = false;
+            }
+        if (!visible) offscreen.push(t.type);
+      }
+      return {
+        rows,
+        overlaps,
+        offscreen,
+        sheetCount: sheets.list().length,
+        view: gm.threeSceneManager.snapshotView(),
+      };
+    });
+  const initial = await snapshot();
+  expect(initial.rows.map(({ type }) => type).sort()).toEqual(
+    fullRoster.HEARTHFOLD_CHARACTERS.map(({ id }) => id).sort()
+  );
+  expect(initial.sheetCount).toBe(79);
+  expect(new Set(initial.rows.map(({ sheet }) => sheet)).size).toBe(79);
+  expect(new Set(initial.rows.map(({ map }) => map)).size).toBe(1);
+  expect(new Set(initial.rows.map(({ cell }) => cell)).size).toBe(79);
+  expect(initial.overlaps).toEqual([]);
+  expect(initial.offscreen).toEqual([]);
+  expect(
+    Object.fromEntries(
+      initial.rows
+        .filter(({ flySpeed }) => flySpeed > 0)
+        .map(({ type, flySpeed }) => [type, flySpeed])
+    )
+  ).toEqual({
+    'hearthfold-bat': 30,
+    'hearthfold-dragon': 60,
+    'hearthfold-demon-lord': 60,
+    'hearthfold-vampire-lord': 60,
+    'hearthfold-gargoyle': 60,
+    'hearthfold-ghost': 40,
+    'hearthfold-harpy': 40,
+    'hearthfold-imp': 40,
+  });
+  expect(initial.rows.find(({ type }) => type === 'hearthfold-ghost').hover).toBe(true);
+  await page.screenshot({ path: test.info().outputPath('all-79-board.png') });
+  await page.reload();
+  await page
+    .getByRole('dialog', { name: 'Choose your campaign' })
+    .locator('article', { hasText: campaign })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready, undefined, {
+    timeout: 120000,
+  });
+  await expect(page.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden({
+    timeout: 120000,
+  });
+  expect(await snapshot()).toEqual(initial);
+});
+
+for (const [review, entries] of [
+  ['remaining-enemies', fullRoster.HEARTHFOLD_REMAINING_ENEMIES],
+  ['townsfolk', fullRoster.HEARTHFOLD_TOWNSFOLK],
+  ['heroes', fullRoster.HEARTHFOLD_HEROES],
+])
+  test(`complete roster: ${review} move at both paces and reopen the same sheets and placements`, async ({
+    page,
+  }) => {
+    test.slow();
+    await checkFittedReview(
+      page,
+      review,
+      entries.map(({ id }) => id)
+    );
+    if (review === 'townsfolk')
+      for (const id of ['hearthfold-queen', 'hearthfold-peasant-woman'])
+        expect(
+          await page.evaluate(countGownIntersections, id),
+          id + ' leg triangles crossing the moving skirt'
+        ).toBe(0);
+  });
+
+for (const [board, flyers] of [
+  ['remaining-bosses', ['hearthfold-demon-lord', 'hearthfold-vampire-lord']],
+  [
+    'remaining-enemies',
+    ['hearthfold-gargoyle', 'hearthfold-ghost', 'hearthfold-harpy', 'hearthfold-imp'],
+  ],
+])
+  test(`native flight: ${board} take off, hover, fly forward, land and reopen aloft`, async ({
+    page,
+  }) => {
+    test.skip(
+      process.env.TAVERNTABLE_CREATURE_PILOT !== '1' ||
+        !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+      'Requires the authorized boss pilot.'
+    );
+    test.slow();
+    const campaign = `Native flight ${board}`;
+    await openCampaign(page, campaign);
+    await page.evaluate(placeCreaturePilot, board);
+    const flights = await page.evaluate(async () => {
+      const gm = window.gameManager,
+        ad = gm.token3DAdapter,
+        library = gm.characterServices.library,
+        { three } = gm.threeSceneManager;
+      const rows = [];
+      for (const t of gm.placedTokens) {
+        await ad.setSelectedToken(t);
+        const data = ad._tokenAnimationData.get(t),
+          sheet = library.get(t.characterSheetId);
+        const available = ad.getFlightCommandAvailability(t, 'takeoff');
+        if (!available.visible) {
+          rows.push({
+            type: t.type,
+            visible: false,
+            fly: !!data.actions.fly,
+            speed: sheet.fallTraits.flySpeed,
+          });
+          continue;
+        }
+        const traits = { ...sheet.fallTraits };
+        await library.edit(sheet.id, { fallTraits: { ...traits, flySpeed: 0 } });
+        const withoutSpeed = ad.getFlightCommandAvailability(t, 'takeoff').visible;
+        await library.edit(sheet.id, { fallTraits: traits });
+        const skin = t.__threeMesh.getObjectByProperty('isSkinnedMesh', true),
+          chest = skin.skeleton.getBoneByName('spine_03');
+        const { position, skinWeight, skinIndex } = skin.geometry.attributes;
+        const harpy = t.type === 'hearthfold-harpy',
+          ghost = t.type === 'hearthfold-ghost';
+        const height = skin.geometry.boundingBox.max.y - skin.geometry.boundingBox.min.y;
+        const tips = (ghost ? [] : ['l', 'r']).map((s) => {
+          const index = skin.skeleton.bones.findIndex(
+            (b) => b.name === (harpy ? 'hand_' : 'wing_fan_') + s
+          );
+          let best = -1;
+          for (let i = 0; i < position.count; i++)
+            for (let k = 0; k < 4; k++)
+              if (
+                skinIndex.getComponent(i, k) === index &&
+                skinWeight.getComponent(i, k) > 0.7 &&
+                (!harpy || position.getY(i) < height * 0.66) &&
+                (best < 0 || Math.abs(position.getX(i)) > Math.abs(position.getX(best)))
+              )
+                best = i;
+          if (best < 0) throw new Error(`${t.name} has no moving ${s} wing membrane`);
+          return best;
+        });
+        const clips = new Set(),
+          ranges = {},
+          lean = {};
+        const localBone = (name) =>
+          skin.worldToLocal(
+            skin.skeleton.getBoneByName(name).getWorldPosition(new three.Vector3())
+          );
+        const watch = async (linger = 0) => {
+          const start = performance.now(),
+            until = start + 15000;
+          do {
+            t.__threeMesh.updateMatrixWorld(true);
+            const role = data.current,
+              name = data.actions[role].getClip().name;
+            clips.add(name);
+            if (role === 'fly' || role === 'hover') {
+              if (data.actions[role].getEffectiveWeight() > 0.95)
+                lean[role] = localBone('neck_01').sub(localBone('pelvis')).normalize().z;
+              ranges[role] ??= tips.map(() => [Infinity, -Infinity]);
+              tips.forEach((v, i) => {
+                const h = chest.worldToLocal(
+                  skin.localToWorld(skin.getVertexPosition(v, new three.Vector3()))
+                ).y;
+                const r = ranges[role][i];
+                r[0] = Math.min(r[0], h);
+                r[1] = Math.max(r[1], h);
+              });
+            }
+            await new Promise(requestAnimationFrame);
+            if (performance.now() > until)
+              throw new Error(`Boss flight stalled: ${t.name} / ${role}`);
+          } while (ad.isMovementInProgress(t) || performance.now() - start < linger);
+        };
+        const origin = { ...t.world };
+        await ad.applyFlightCommand(t, 'takeoff');
+        await watch();
+        const up = t.world.y - origin.y;
+        await watch(data.actions.hover.getClip().duration * 1000 + 100);
+        if (!t.flightActive || !(await ad.requestMoveToGrid(t, t.gridX + 2, t.gridY)))
+          throw new Error(`No airborne route for ${t.name}`);
+        await watch();
+        const levelTravel = t.world.y - origin.y;
+        await ad.applyFlightCommand(t, 'lower', 5);
+        await watch();
+        const landed = !t.flightActive && Math.abs(t.world.y - origin.y) < 1e-6;
+        const forwardLean = lean.fly - lean.hover;
+        await ad.applyFlightCommand(t, 'takeoff');
+        await watch();
+        rows.push({
+          type: t.type,
+          visible: available.visible,
+          withoutSpeed,
+          clips: [...clips],
+          up,
+          levelTravel,
+          dx: t.world.x - origin.x,
+          landed,
+          forwardLean,
+          height,
+          savedAir: [t.id, t.characterSheetId, t.world.y],
+          wings: Object.fromEntries(
+            Object.entries(ranges).map(([k, v]) => [k, v.map(([a, b]) => b - a)])
+          ),
+        });
+      }
+      await gm.sceneAutosave.flush();
+      return rows;
+    });
+    expect(flights.filter((x) => x.visible).map((x) => x.type)).toEqual(flyers);
+    for (const f of flights) {
+      if (!f.visible) {
+        expect(f.fly).toBe(false);
+        expect(f.speed).toBe(0);
+        continue;
+      }
+      expect(f.withoutSpeed).toBe(false);
+      expect(f.up).toBeGreaterThan(0);
+      expect(f.levelTravel).toBeCloseTo(f.up);
+      expect(f.dx).toBeCloseTo(2);
+      expect(f.landed).toBe(true);
+      expect(f.forwardLean, f.type + ' forward flight vs hover').toBeGreaterThan(0.2);
+      expect(f.clips).toEqual(
+        expect.arrayContaining(['TakeOff', 'Fly_Hover', 'Fly_Forward', 'Land'])
+      );
+      for (const role of ['hover', 'fly'])
+        if (f.type !== 'hearthfold-ghost') {
+          expect(f.wings[role]).toHaveLength(2);
+          for (const excursion of f.wings[role])
+            expect(excursion, f.type + ' ' + role).toBeGreaterThan(
+              board === 'remaining-bosses' ? 0.18 : f.height * 0.06
+            );
+        }
+    }
+    await page.reload();
+    await page
+      .getByRole('dialog', { name: 'Choose your campaign' })
+      .locator('article', { hasText: campaign })
+      .getByRole('button', { name: 'Open', exact: true })
+      .click();
+    await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+    expect(
+      await page.evaluate(() => {
+        const gm = window.gameManager;
+        return gm.placedTokens
+          .filter((t) => t.flightActive)
+          .map((t) => [
+            t.id,
+            t.characterSheetId,
+            t.world.y,
+            gm.token3DAdapter._tokenAnimationData.get(t).current,
+          ]);
+      })
+    ).toEqual(flights.filter((f) => f.visible).map((f) => [...f.savedAir, 'hover']));
+  });
+
 test('all twenty animated Hearthfold creatures play their own gaits and reopen with the same sheets and placements', async ({
   page,
 }) => {
@@ -139,11 +922,14 @@ test('all twenty animated Hearthfold creatures play their own gaits and reopen w
   await openCampaign(page, campaign);
   await page.getByRole('button', { name: 'Create Character', exact: true }).click();
   const picker = page.getByRole('combobox', { name: 'Creature type', exact: true });
-  await expect(picker.locator('option[value^="hearthfold-"]')).toHaveCount(20);
-  await expect(picker.locator('option[value="hearthfold-zombie"]')).toHaveText(
-    'Zombie (Hearthfold)'
-  );
-  await expect(picker.locator('option[value="monk"]')).toHaveText('Zombie');
+  await picker.click();
+  await expect(page.getByRole('listbox').locator('[data-id^="hearthfold-"]')).toHaveCount(79);
+  await picker.fill('Zombie');
+  await expect(
+    page.getByRole('option', { name: 'Zombie (Hearthfold)', exact: true })
+  ).toBeVisible();
+  await expect(page.getByRole('option', { name: 'Zombie', exact: true })).toBeVisible();
+  await picker.press('Escape');
   await page.keyboard.press('Escape');
   await page.evaluate(placeCreaturePilot);
   const takes = [
@@ -1393,6 +2179,89 @@ test('DM cards create, drag, transfer and reopen the same character, with simpli
   ).toEqual({ appearance: 'knight', placedType: 'knight' });
 });
 
+test.describe('searchable character appearances', () => {
+  test.use({ hasTouch: true });
+  test('ordinary creation searches grouped labels without fetching art and reopens the selected boss', async ({
+    page,
+  }) => {
+    test.skip(!characterKeys?.get('hearthfold-v1'), 'Requires authorized Hearthfold art.');
+    const campaign = 'Searchable creature appearances';
+    await openCampaign(page, campaign);
+    const art = [];
+    page.on('request', (req) => {
+      const { pathname } = new URL(req.url());
+      if (pathname.includes('/assets/protected/') || pathname.endsWith('/protected-asset-key'))
+        art.push(pathname);
+    });
+    await page.getByRole('button', { name: 'Create Character', exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 720 });
+    const dialog = page.getByRole('dialog', { name: 'Create Character', exact: true });
+    await dialog.getByLabel('New saved character name').fill('Gallery boss');
+    await dialog.getByLabel('Character type', { exact: true }).selectOption('npc');
+    const picker = dialog.getByRole('combobox', { name: 'Creature type', exact: true }),
+      list = dialog.getByRole('listbox');
+    await picker.tap();
+    await expect(list.getByRole('group')).toHaveCount(5);
+    await picker.fill('Knight');
+    await expect(list.getByRole('option', { name: 'Knight', exact: true })).toBeVisible();
+    await expect(
+      list.getByRole('option', { name: 'Knight (Hearthfold)', exact: true })
+    ).toBeVisible();
+    await dialog
+      .locator('.character-create-dialog')
+      .screenshot({ path: test.info().outputPath('searchable-appearances.png') });
+    await list.getByRole('option', { name: 'Knight (Hearthfold)', exact: true }).tap();
+    await expect(picker).toHaveValue('Knight (Hearthfold)');
+    await picker.fill('BOSS');
+    await expect(list.getByRole('option')).toHaveCount(10);
+    const box = await list.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    expect(box.y + box.height).toBeLessThanOrEqual(720);
+    await picker.fill('not a known model');
+    await expect(dialog.getByText('No matching appearances.')).toBeVisible();
+    await picker.press('Escape');
+    await expect(picker).toHaveValue('Knight (Hearthfold)');
+    await picker.fill('spider queen');
+    await picker.press('ArrowDown');
+    await picker.press('Enter');
+    await expect(picker).toHaveValue('Spider Queen');
+    await expect(dialog).toBeVisible();
+    expect(art).toEqual([]);
+    await dialog.getByRole('button', { name: 'Create', exact: true }).tap();
+    await expect(dialog).toBeHidden();
+    expect(art.some((path) => path.endsWith('/hearthfold-spider-queen.ttasset'))).toBe(true);
+    expect(art.some((path) => path.endsWith('/hearthfold-knight.ttasset'))).toBe(false);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const card = page.locator('[data-roster-character]').filter({ hasText: 'Gallery boss' });
+    const id = await card.getAttribute('data-roster-character');
+    await dragCard(page, card, await floorPoint(page, 12, 12));
+    const loaded = (id) => {
+      const gm = window.gameManager,
+        t = gm?.placedTokens.find((t) => t.characterSheetId === id);
+      return (
+        t?.type === 'hearthfold-spider-queen' &&
+        !!t.__threeMesh?.getObjectByProperty('isSkinnedMesh', true)
+      );
+    };
+    await page.waitForFunction(loaded, id);
+    await page.evaluate(() => window.gameManager.sceneAutosave.flush());
+    await page.reload();
+    await page
+      .getByRole('dialog', { name: 'Choose your campaign' })
+      .locator('article', { hasText: campaign })
+      .getByRole('button', { name: 'Open', exact: true })
+      .click();
+    await page.waitForFunction(loaded, id);
+    expect(
+      await page.evaluate(
+        (id) => window.gameManager.characterServices.library.get(id).tokenAppearance,
+        id
+      )
+    ).toBe('hearthfold-spider-queen');
+  });
+});
+
 test('character groups collapse, creation uses a dialog, and map removal keeps the saved record', async ({
   page,
 }) => {
@@ -1404,18 +2273,14 @@ test('character groups collapse, creation uses a dialog, and map removal keeps t
   const dialog = page.getByRole('dialog', { name: 'Create Character', exact: true });
   await expect(dialog.getByLabel('New saved character name')).toBeFocused();
   const creatureType = dialog.getByRole('combobox', { name: 'Creature type', exact: true });
-  await expect(creatureType).toHaveValue('mannequin');
-  await expect(creatureType.locator('option:not(:disabled)')).toHaveText([
-    'Mannequin',
-    'Knight',
-    'Mutant',
-    'Female Archer',
-    'Armored Knight',
-    'Zombie',
-    ...(process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
-      ? ['Elf (female)', 'Elf (male)', 'Orc (female)', 'Orc (male)', 'Imp', 'Puglin']
-      : []),
-  ]);
+  await expect(creatureType).toHaveValue('Mannequin');
+  await creatureType.click();
+  await expect(dialog.getByRole('listbox').getByRole('option')).toHaveCount(
+    6 +
+      (characterKeys?.get('quaternius-character-v1') ? 6 : 0) +
+      (characterKeys?.get('hearthfold-v1') ? 79 : 0)
+  );
+  await creatureType.press('Escape');
   await expect(dialog.getByLabel('NPC disposition')).toBeHidden();
   await dialog.getByLabel('Character type').selectOption('npc');
   await expect(dialog.getByLabel('NPC disposition')).toBeVisible();
@@ -1526,7 +2391,8 @@ test('assigned player cards place through the host without showing unassigned ch
   browser,
 }) => {
   await openCampaign(page, 'Assigned character menu acceptance');
-  const card = await createCharacter(page, 'Assigned knight');
+  const creatureType = characterKeys?.get('hearthfold-v1') ? 'Knight (Hearthfold)' : 'Knight';
+  const card = await createCharacter(page, 'Assigned knight', 'pc', creatureType);
   await createCharacter(page, 'Private NPC', 'npc');
   const id = await card.getAttribute('data-roster-character');
   const invitation = await page.evaluate(async () => {

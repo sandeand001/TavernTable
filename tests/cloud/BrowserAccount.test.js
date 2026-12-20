@@ -209,7 +209,13 @@ test(
       resources,
       objects: new ImmutableCloudObjects({ bucket: runtime.bucket }),
     });
-    const api = await cloudApi({ access, store: backend });
+    const api = await cloudApi({
+      access,
+      store: backend,
+      protectedAssetKeys: {
+        get: (id) => (id === 'hearthfold-v1' ? 'configured' : null),
+      },
+    });
     t.after(() => api.close());
     const commands = [];
     const connection = new CloudAccountConnection({
@@ -244,6 +250,10 @@ test(
       packIds: [],
     });
     const state = await store.readCharacters(campaign.id);
+    assert.deepEqual(await store.getCharacterModelPacks(campaign.id), {
+      version: 1,
+      packs: ['hearthfold-v1'],
+    });
     const library = new CampaignCharacters({
       ...state,
       store,

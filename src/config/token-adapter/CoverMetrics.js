@@ -31,9 +31,9 @@ export const COVER_POSES = {
     'assets/protected/quaternius-puglin.ttasset':
       'b805bb008f1791a96673f3876b05019a8b5bceab66b56f26814ac01845be779f',
     'src/config/CharacterCatalog.js':
-      '5a4e01e3cb70e648fbab2a750b771a9fc000d8c605cf3485770e9a7edfcbfa50',
+      '18e271f478623f391a7b02e5247cf98a431e6015062460fd1ad8c66235cf7085',
     'src/config/HumanoidActionCatalog.js':
-      'e7e34019510c9e9b1e741455c3faeaf6bc2d77d3ad433d3653232815de4ab9e8',
+      'e6407251c1fee5dcd99b8088b1242fcebff112172e1e28d0af31d41734063afa',
     'src/config/WeaponVisualCatalog.js':
       'ce20c9f6a8558db95afbec937bcaf62f09f6dc968e3783b83c40a741d95eb98a',
     'src/config/token-adapter/HumanoidMotionDigest.js':
@@ -41,21 +41,23 @@ export const COVER_POSES = {
     'src/config/token-adapter/MannequinConfig.js':
       '32e48e770a7fa010ca54b11b8aadf2a07e9e0996eebbc19e578aacc1212f06e8',
     'src/scene/token-adapter/AnimationController.js':
-      '436575da2c7fd51c7e6c37745bdacce312d7dd7f8b6045e7fbd8215ef1fe2919',
+      'eafbabe599cc6f55f70b3ddb27a125e918b27d67dace35ce297baee004dd8a34',
     'src/scene/token-adapter/HumanoidMotionPack.js':
       '098a3c7ccdb08087d6a5268840f9c387c21c223a0fdcfae3e018dce5970c76a9',
     'src/scene/token-adapter/HumanoidRig.js':
       'ce070d51f4202409d3e00a9f30b8f1ba44db9963d0ed726c7e7f483816a13765',
+    'src/scene/token-adapter/LocomotionHands.js':
+      '9cf27b50874d6b9a81c5c9babe2d1c6d209adb1a59c2164e43bb58c463a7e0fd',
     'src/scene/token-adapter/ManualActionMotion.js':
       '3cd4ff4bb532cbf591caaa485298d19ad37de155082af4a03146575df7e413f7',
     'src/scene/token-adapter/MeshFactory.js':
-      '3f3083196959f4c996d440fe41f8fa79fa6c7d37fd153ee994319f8bf035bd9e',
+      '637da661d527aabd4a004def5b04dc16b3356913404c79d6df76518a5a609654',
     'src/scene/token-adapter/WeaponVisuals.js':
       '3b9998837262e8edfa02f10d094433453b8144571fa2184481e7f9531e9bfb57',
     'src/scene/token-adapter/spatial/RootMotion.js':
       '9979cf7b4115fb76b016e10077127efcde0b5d0a4c55e5f8f47f173afdd71983',
     'tools/measure-cover-poses.js':
-      '5c5d01fc68e1f05ffd4e84cc3517c2efa4628d61adc1d56d18d4afb08bf71e12',
+      '678ec336bd2de75d144a4c4d47d0be251a2807c01a3e928278d0778d9b89ce89',
   },
   metrics: {
     mannequin: {

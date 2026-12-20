@@ -1,11 +1,14 @@
-import { HEARTHFOLD_CREATURE_PILOT } from './HearthfoldCreaturePilot.js';
+import { HEARTHFOLD_CHARACTERS } from './HearthfoldCharacters.js';
+import { QUATERNIUS_CHARACTER_PACK } from './CharacterAppearancePacks.js';
 
 export const DEFAULT_CHARACTER_ID = 'mannequin';
+export const CHARACTER_CATEGORIES = ['Heroes', 'Townsfolk', 'Enemies', 'Bosses', 'Creatures'];
 
 export const HUMANOID_CHARACTER_DEFINITIONS = [
   {
     id: 'mannequin',
     label: 'Mannequin',
+    category: 'Heroes',
     icon: '\uD83E\uDDDD\u200D\u2640\uFE0F',
     color: 0xcb99ff,
     scale: 0.06,
@@ -19,6 +22,7 @@ export const HUMANOID_CHARACTER_DEFINITIONS = [
   {
     id: 'knight',
     label: 'Knight',
+    category: 'Heroes',
     icon: '\uD83D\uDEE1\uFE0F',
     color: 0xb7b2c8,
     scale: 0.06,
@@ -33,6 +37,7 @@ export const HUMANOID_CHARACTER_DEFINITIONS = [
   {
     id: 'mutant',
     label: 'Mutant',
+    category: 'Enemies',
     icon: '\uD83D\uDC79',
     color: 0x708d4b,
     scale: 0.06,
@@ -47,6 +52,7 @@ export const HUMANOID_CHARACTER_DEFINITIONS = [
   {
     id: 'female-archer',
     label: 'Female Archer',
+    category: 'Heroes',
     icon: '\uD83C\uDFF9',
     color: 0x8eb66a,
     scale: 0.06,
@@ -61,6 +67,7 @@ export const HUMANOID_CHARACTER_DEFINITIONS = [
   {
     id: 'armored-knight',
     label: 'Armored Knight',
+    category: 'Heroes',
     icon: '\uD83D\uDEE1\uFE0F',
     color: 0x8797b4,
     scale: 0.06,
@@ -76,6 +83,7 @@ export const HUMANOID_CHARACTER_DEFINITIONS = [
     // Retain the legacy appearance ID so saved boards keep the same model.
     id: 'monk',
     label: 'Zombie',
+    category: 'Enemies',
     icon: '\uD83E\uDDDF',
     color: 0xb88b67,
     scale: 0.06,
@@ -115,18 +123,21 @@ export const HUMANOID_CHARACTER_DEFINITIONS = [
     {
       id: 'quaternius-imp',
       label: 'Imp',
+      category: 'Enemies',
       color: 0xbb7067,
       path: 'assets/protected/quaternius-imp.ttasset',
     },
     {
       id: 'quaternius-puglin',
       label: 'Puglin',
+      category: 'Creatures',
       color: 0xb18a73,
       path: 'assets/protected/quaternius-puglin.ttasset',
     },
-  ].map(({ id, label, color, path }) => ({
+  ].map(({ id, label, color, path, category = 'Heroes' }) => ({
     id,
     label,
+    category,
     icon: '\uD83E\uDDD9',
     color,
     scale: 0.06,
@@ -134,7 +145,7 @@ export const HUMANOID_CHARACTER_DEFINITIONS = [
     model: {
       path,
       format: 'GLB',
-      protectedKeyId: 'quaternius-character-v1',
+      protectedKeyId: QUATERNIUS_CHARACTER_PACK,
       rig: 'quaternius',
       motionRootName: 'mixamorigHips',
       normalization: 'height',
@@ -143,10 +154,7 @@ export const HUMANOID_CHARACTER_DEFINITIONS = [
   })),
 ];
 
-export const CHARACTER_DEFINITIONS = [
-  ...HUMANOID_CHARACTER_DEFINITIONS,
-  ...HEARTHFOLD_CREATURE_PILOT,
-];
+export const CHARACTER_DEFINITIONS = [...HUMANOID_CHARACTER_DEFINITIONS, ...HEARTHFOLD_CHARACTERS];
 
 const characters = new Map(CHARACTER_DEFINITIONS.map((entry) => [entry.id, entry]));
 const aliases = new Map(
@@ -174,7 +182,7 @@ export function hasCharacterAppearanceProvider(type, modelAssetCache) {
   const definition = getCharacterDefinition(type);
   return (
     !!definition &&
-    (definition.model.rig !== 'native-creature' || modelAssetCache?.creaturePilot === true) &&
-    (!definition.model.protectedKeyId || modelAssetCache?.hasProtectedAssetKeyProvider?.() === true)
+    (!definition.model.protectedKeyId ||
+      modelAssetCache?.hasCharacterModelPack?.(definition.model.protectedKeyId) === true)
   );
 }

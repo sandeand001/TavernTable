@@ -15,6 +15,7 @@ const IMPLEMENTATION = [
   'src/config/token-adapter/MannequinConfig.js',
   'src/config/token-adapter/HumanoidMotionDigest.js',
   'src/scene/token-adapter/AnimationController.js',
+  'src/scene/token-adapter/LocomotionHands.js',
   'src/scene/token-adapter/HumanoidMotionPack.js',
   HUMANOID_MOTION_FILE,
   'src/scene/token-adapter/HumanoidRig.js',

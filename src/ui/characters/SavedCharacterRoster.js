@@ -1,6 +1,5 @@
 import {
   CHARACTER_DEFINITIONS,
-  DEFAULT_CHARACTER_ID,
   getCharacterDefinition,
   hasCharacterAppearanceProvider,
 } from '../../config/CharacterCatalog.js';
@@ -11,6 +10,7 @@ import { CHARACTER_BACKUP_LIMIT } from '../../config/characters/CharacterImages.
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { reconcileContent } from './reconcileContent.js';
 import { showConfirmation } from '../components/ConfirmationDialog.js';
+import AppearancePicker from './AppearancePicker.js';
 import {
   SAVED_CHARACTER_DRAG_MIME,
   renderCharacterGroups,
@@ -52,7 +52,7 @@ export default class SavedCharacterRoster {
     this.createForm.setAttribute('aria-label', 'Create character');
     this.createForm.innerHTML = `
           <label>Name<input name="name" aria-label="New saved character name" maxlength="160" required autocomplete="off"></label>
-          <label>Creature type<select name="tokenAppearance" aria-label="Creature type" required></select></label>
+          <div data-create-appearance></div>
           <label>Character<select name="characterKind" aria-label="Character type">
             <option value="pc">Player character</option><option value="npc">NPC</option>
           </select></label>
@@ -68,6 +68,9 @@ export default class SavedCharacterRoster {
     this.search = this.root.querySelector('[type="search"]');
     this.importFile = this.root.querySelector('[type="file"]');
     this.createStatus = this.createForm.querySelector('output');
+    this.appearancePicker = new AppearancePicker(
+      this.createForm.querySelector('[data-create-appearance]')
+    );
     this.search.addEventListener('input', () => this._refresh());
     this.createForm.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -314,6 +317,7 @@ export default class SavedCharacterRoster {
     modal.root.querySelector('[data-character-create-form]').append(this.createForm);
     void modal.pending.then(() => {
       if (this.creationDialog !== modal) return;
+      this.appearancePicker.cancel();
       this.createForm.remove();
       this.creationDialog = null;
     });
@@ -367,12 +371,14 @@ export default class SavedCharacterRoster {
   }
 
   async _prepareAppearance(choice) {
-    const definition =
-      getCharacterDefinition(choice) ||
-      CHARACTER_DEFINITIONS.find((entry) => entry.label.toLowerCase() === choice.toLowerCase());
+    const definition = getCharacterDefinition(choice);
     if (!definition || !hasCharacterAppearanceProvider(definition.id, this.gm.modelAssetCache))
       throw new Error('Choose an available creature type');
+    if (definition.model.protectedKeyId && !this.gm.token3DAdapter?.prepareTokenAppearance)
+      throw new Error('Protected character model loading is unavailable');
     await this.gm.token3DAdapter?.prepareTokenAppearance?.(definition.id);
+    if (!hasCharacterAppearanceProvider(definition.id, this.gm.modelAssetCache))
+      throw new Error('The selected creature type is no longer available');
     return definition.id;
   }
 
@@ -573,15 +579,7 @@ export default class SavedCharacterRoster {
       );
       reconcileContent(this.list, markup, focused);
     }
-    const picker = this.createForm.elements.namedItem('tokenAppearance');
-    if (picker.dataset.choices !== choiceSignature) {
-      const current = picker.dataset.choices === undefined ? DEFAULT_CHARACTER_ID : picker.value;
-      picker.innerHTML = `<option value="" disabled hidden>Choose a creature type</option>${choices
-        .map((entry) => `<option value="${escape(entry.id)}">${escape(entry.label)}</option>`)
-        .join('')}`;
-      picker.value = choices.some((entry) => entry.id === current) ? current : '';
-      picker.dataset.choices = choiceSignature;
-    }
+    this.appearancePicker.setChoices(choices, this.gm.modelAssetCache?.characterPackError);
     const playersMarkup =
       this.players
         .filter((player) => !player.revoked)

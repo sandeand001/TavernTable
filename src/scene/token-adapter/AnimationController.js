@@ -44,6 +44,8 @@ import { usesCarriedWeaponVisual } from './WeaponCarryMotion.js';
 import { prepareMagicMissiles } from './MagicMissiles.js';
 import { prepareSpellPlayback } from './SpellImpactPlayback.js';
 import { nativeCreatureClip } from './NativeCreatureClip.js';
+import { prepareLocomotionHands } from './LocomotionHands.js';
+import { measureIndicatorFootprint } from './CreatureIndicatorFootprint.js';
 
 const EAGER_ANIMATION_BATCH_SIZE = 4;
 const GROUND_LOCOMOTION_KEYS = new Set([
@@ -80,6 +82,7 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
         step.restoreAttackStep = null;
       }
       adapter._restoreWeaponGrip(tokenEntry);
+      hands?.restore();
       const manual = adapter._manualAnimationStates.get(tokenEntry);
       const preparation = manual?.preparation;
       const result = super.update(delta);
@@ -93,8 +96,9 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
           manual.preparation = null;
         }
       }
-      adapter._applyWeaponGrip(tokenEntry);
       const data = adapter._tokenAnimationData.get(tokenEntry);
+      if (!manual && !step && !tokenEntry.openingHold && !tokenEntry.surfaceHold) hands?.apply();
+      adapter._applyWeaponGrip(tokenEntry);
       const recovery = data?.pendingHitRecovery;
       if (recovery && recovery.action.getEffectiveWeight() <= 1e-6) {
         data.pendingHitRecovery = null;
@@ -133,6 +137,14 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
     const fallback = this._selectPrimaryClip(templateBundle?.animations);
     if (fallback) loaded.idle = this._cloneClip(fallback);
   }
+  container.userData.__ttIndicatorFootprint = templateBundle.indicatorFootprint ??=
+    measureIndicatorFootprint(
+      templateBundle.template,
+      loaded.idle,
+      templateBundle.tileWorldSize,
+      this._rootBones.get(tokenEntry)
+    );
+  this._updateSelectionIndicatorTransform(tokenEntry);
   const rawTraversalClimb = loaded.climb;
   const preparedClimbs = this._prepareClimbRootMotion(tokenEntry, loaded);
   for (const key of ['climb', 'climbWall', 'climbWallDown', 'climbRecover', 'ledgeHang']) {
@@ -147,6 +159,7 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
     actions[key] = action;
     clips[key] = clip.duration;
   }
+  const hands = prepareLocomotionHands(container, actions);
   const landingContactTimes = {};
   for (const key of ['fall', 'hardLanding', 'fallToRoll', 'proneLanding', 'prone']) {
     const contactTime = animationsConfig[key]?.contactTime;

@@ -324,8 +324,6 @@ async function _loadModelTemplate(typeKey, config) {
   if (!type) return null;
   const tileSize = this.gameManager?.spatial?.tileWorldSize || 1;
   const protectedCache = config.protectedKeyId ? this.gameManager?.modelAssetCache : null;
-  if (config.rig === 'native-creature' && !protectedCache?.creaturePilot)
-    throw new Error('Open this creature on the local Hearthfold pilot host.');
   if (config.protectedKeyId && !protectedCache?.hasProtectedAssetKeyProvider?.())
     throw new Error('Protected character models are unavailable for this account');
   const accessVersion = protectedCache?.protectedAccessVersion;
@@ -475,6 +473,7 @@ function _syncTokenSize(tokenEntry) {
   this._refreshLocomotionTimeScales(tokenEntry);
   mesh.updateMatrixWorld?.(true);
   this._updateSelectionIndicatorTransform(tokenEntry);
+  this._positionBurrowMarker(tokenEntry);
 }
 
 function _applyCommonMetadata(mesh, tokenEntry, options = {}) {

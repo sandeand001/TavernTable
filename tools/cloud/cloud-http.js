@@ -7,6 +7,7 @@ const { CloudUsageLimits } = require('./usage-limits.js');
 const { acquireLargeFileWork } = require('./large-file-work.js');
 const { readLimitedBody, RequestBodyLimitError } = require('../http-body.js');
 const { isProtectedAssetId } = require('../../src/core/ProtectedAsset.js');
+const { characterPackAvailability } = require('../../src/config/CharacterAppearancePacks.js');
 const {
   isCloudUUID,
   isCloudAccessGeneration,
@@ -282,7 +283,7 @@ function createCloudHttpHandler({
       url.pathname
     );
     const campaign =
-      /^\/api\/cloud\/campaigns\/([^/]+)(?:\/(characters|assigned-characters|participant-state|participant-assets\/[a-f0-9]{64}|protected-asset-key|events|owner-events|owner-state|world-commands|scene|settings|trash|live(?:\/(?:access|status|presence\/(?:ack|close)))?|backup|backups(?:\/(?:status|work|[a-f0-9-]{36}))?|assets(?:\/(?:[a-f0-9]{64}|manifest))?|access|participant-access|seats|invitations(?:\/revoke)?|members\/remove|assignments|arrivals))?$/.exec(
+      /^\/api\/cloud\/campaigns\/([^/]+)(?:\/(characters|assigned-characters|participant-state|participant-assets\/[a-f0-9]{64}|protected-asset-key|character-model-packs|events|owner-events|owner-state|world-commands|scene|settings|trash|live(?:\/(?:access|status|presence\/(?:ack|close)))?|backup|backups(?:\/(?:status|work|[a-f0-9-]{36}))?|assets(?:\/(?:[a-f0-9]{64}|manifest))?|access|participant-access|seats|invitations(?:\/revoke)?|members\/remove|assignments|arrivals))?$/.exec(
         url.pathname
       );
     if (
@@ -469,6 +470,7 @@ function createCloudHttpHandler({
         snapshot !== 'assigned-characters' &&
         snapshot !== 'participant-state' &&
         snapshot !== 'protected-asset-key' &&
+        snapshot !== 'character-model-packs' &&
         snapshot !== 'events' &&
         snapshot !== 'world-commands' &&
         snapshot !== 'owner-events' &&
@@ -543,6 +545,15 @@ function createCloudHttpHandler({
           result = await store.getAccess(principal, campaign[1]);
         } else if (snapshot === 'participant-access') {
           result = await store.getParticipantAccess(principal, campaign[1], expectedAccess);
+        } else if (snapshot === 'character-model-packs') {
+          if (expectedAccess === null)
+            throw new CloudError(
+              400,
+              'invalid-access-scope',
+              'Character model availability needs current campaign access'
+            );
+          await store.getParticipantAccess(principal, campaign[1], expectedAccess);
+          result = characterPackAvailability(protectedAssetKeys);
         } else if (snapshot === 'protected-asset-key') {
           const input = await requestJSON(request, 1024);
           if (

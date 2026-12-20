@@ -112,6 +112,18 @@ test('native burrowing uses an explicit marker, charges travel and restores norm
   expect(f.token.world.y).toBeCloseTo(-entry.cost / 5, 6);
   expect(f.skins.every((skin) => !skin.visible)).toBe(true);
   expect(f.data.mediumMarker.visible).toBe(true);
+  const marker = f.data.mediumMarker;
+  const before = marker.getWorldPosition(marker.position.clone());
+  expect(before.y).toBeCloseTo(start.y + 0.012, 5);
+  const radius = () =>
+    marker.getWorldScale(marker.scale.clone()).x * marker.geometry.parameters.outerRadius;
+  const originalRadius = radius();
+  f.token.publicSizeMultiplier = 2;
+  f.adapter._syncTokenSize(f.token);
+  expect(radius()).toBeCloseTo(originalRadius * 2);
+  expect(marker.getWorldPosition(marker.position.clone()).y).toBeCloseTo(before.y);
+  delete f.token.publicSizeMultiplier;
+  f.adapter._syncTokenSize(f.token);
   await f.adapter.requestMoveInMedium(f.token, { ...f.token.world, x: start.x + 1 });
   expect(finish(f).has('crawl')).toBe(true);
   await f.adapter.requestMediumAction(f.token, 'exit');

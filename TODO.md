@@ -3336,10 +3336,10 @@ and the Hearthfold cave cases in
       again with the same appearance.
       Biome Families uses the blade scrollbar rather than a nested scroll area.
 - [ ] **Show every available Creature type in Create Character** -
-      **Verified locally; integration pending.** The isolated picker fix uses a
-      native dropdown with Mannequin as the default, not a filter. Reverify all
-      standard and authorized protected appearances and a non-default save and
-      re-place on the integration baseline.
+      **Verified locally; integration pending.** The creation-only picker
+      searches names and categories and keeps Mannequin as the default. With
+      both packs configured it offers 91 appearances in five groups. Local and
+      cloud-emulator creation, placement and reopening were verified.
 - [ ] **Right-click Remove from map** - Add the character-card removal action
       to the creature context menu, with the same permissions and saved-record
       preservation. Card removal is available; context-menu removal is follow-up.
@@ -3867,7 +3867,35 @@ Grouped damage and popout result routing are tracked with the
       Snake's green back, corrected slither and faster run. Native movement,
       available gestures, and saved placements were verified. The original
       four-creature campaign remains unchanged.
-      The 59 static-only designs and production release are separate.
+      The 59 designs supplied as static originals are tracked in the fitted batches below.
+      Production release is separate.
+- [ ] **Hearthfold enemy rig pilot (needs visual review)** - Bandit, Cultist
+      and Dark Knight are fitted from the static originals. Idle, walk, run,
+      visible footfalls and saved placements have been checked on a separate
+      keyless board. The original three-enemy board remains available for review.
+- [ ] **Humanoid hand posture (needs visual review)** - All 74 humanoid
+      appearances use relaxed empty hands during idle and walking, and a
+      looser fist during available runs. Check the hand and three full-roster review boards;
+      held grips, gestures and climbing retain their authored poses.
+- [x] **Hearthfold first boss pair** - Lich and Undead Knight were accepted
+      on their keyless review board, including idle, walk, run, moving hands
+      and costume fit. The saved first-pair board remains available.
+- [ ] **Remaining six Hearthfold bosses (needs visual review)** - Demon Lord,
+      Forest Guardian, Giant, Goblin Warchief, Golem Titan and Vampire Lord
+      are playable on their own keyless board. Idle, walk, run, hand poses
+      and saved placements were verified. The two winged sample sheets also
+      take off, hover, fly forward, land and reopen aloft.
+- [ ] **Hearthfold encounter enemies (needs visual review)** - Goblin, Kobold,
+      Skeleton, Necromancer and Ogre have a separate keyless review board.
+      Compare the ordinary Goblin with the Warchief, the Kobold's raised heels
+      and tail, the Necromancer's robe and the Ogre's heavier walk and run.
+- [ ] **Complete Hearthfold roster (needs visual review)** - The final 19 enemies,
+      14 townsfolk and 10 heroes are fitted from the static originals. Try both
+      paces on the combined all-79 board or the three smaller boards, the Gargoyle's and Imp's back wings,
+      the Harpy's feathered arms and the Ghost's gliding and airborne movement.
+      All 79 distinct designs are selectable in authorized local and cloud campaigns.
+      Create Character groups the original and new appearances in five searchable
+      categories. The local review boards remain separate from deployment.
 - [ ] **Character pack variants and expanded source models** - The downloaded
       Standard packs include three color variants per model, which are not yet
       selectable. The creators list additional species in their paid Source

@@ -8,15 +8,20 @@ variation must also follow [BUILDING-STANDARDS.md](./BUILDING-STANDARDS.md).
 ### Local native creature pilot
 
 The [source record](../assets/animated-sprites/source-packs/characters/HEARTHFOLD-PILOT.json)
-pins all 20 rigged designs: 18 original GLBs, the approved forward-flight
-dragon, and the edited Giant Snake. The snake retains its green back and
+pins all 20 pack-animated designs: 16 original GLBs, the forward-flight
+dragon, the edited Giant Snake, and finger-weight repairs for the mummy and
+zombie. Their existing finger joints now move the actual hand surfaces; their
+mesh positions, textures and animation curves are unchanged. The snake retains its green back and
 yellow belly. A corrective shape straightens the tight part of the resting
 coil only during locomotion. `Slither_Fast` reuses that gait at 1.7 times the
 cadence and map speed of `Slither`; neither changes the sheet's movement
 allowance. The coiled idle and threat display use the original shape.
-All use their own skeletons and embedded clips; the pack and unencrypted GLBs
-stay outside the served tree. The ordinary picker and production release do not
-enable this pilot.
+All use their own skeletons and embedded clips. Ordinary authorized local and
+cloud campaigns can select these appearances in Create Character without the
+review flag. The releasable frontend includes the registered, hash-checked
+encrypted envelopes only. The archive, fitting data, source record, raw GLBs
+and keys stay out of the public package. In-game packaging approval is not
+deployment approval.
 
 With the project's existing authorized Hearthfold keyring configured through
 `TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE`, run
@@ -29,6 +34,87 @@ An existing four-creature campaign is not changed.
 Closing that browser stops its host; rerunning the launcher reopens the saved
 board without replacing placements. This pilot covers board movement, native
 flight and expressions, not qualification for humanoid combat or traversal.
+
+For **Bandit, Cultist and Dark Knight**, run
+`node tools\manual\open-creature-pilot.js "C:\Private\TavernTable-enemy-review" enemies`.
+This opens a different campaign and never reseeds the original 20. Each
+enemy uses a fitted skeleton with individually weighted fingers and three in-place Quaternius CC0
+motions: `Idle_Loop`, `Walk_Loop`, and `Sprint_Loop`. The meshes and textures
+retain their Hearthfold license. These are locomotion pilots, not statblocks.
+
+To reproduce the three fitted GLBs, put the original `HF_Chr_Bandit_01.glb`,
+`HF_Chr_Cultist_01.glb`, `HF_Chr_DarkKnight_01.glb` and `UAL1_Standard.glb`
+in a private directory outside the checkout. Run
+`node tools\animations\prepare-hearthfold-enemies.js "C:\Private\EnemySources"`.
+The tool checks the original fingerprints and produces private `_PilotRig.glb`
+files. Only their registered `.ttasset` envelopes belong in the repository.
+For the mummy and zombie, run the same tool on a private directory containing
+the two original animated GLBs with `--existing-hands`.
+
+For **Goblin, Kobold, Skeleton, Necromancer and Ogre**, use the five originals
+in `Static/GLB/Enemies` listed in the source record and the same motion donor.
+Run the authoring tool with `--encounter-enemies`. The fits retain the sculpt
+sizes, including the Goblin's angled arms and the Kobold's raised heels and
+articulated tail. Cloth is bound separately from the legs on the other four.
+Open their separate saved board with
+`node tools\manual\open-creature-pilot.js "C:\Private\TavernTable-encounter-enemies" encounter-enemies`.
+
+For **Lich and Undead Knight**, use a private directory containing
+`HF_Chr_BossLich_01.glb`, `HF_Chr_BossUndeadKnight_01.glb` and the same
+`UAL1_Standard.glb`. Run `prepare-hearthfold-enemies.js` as above with
+`--bosses`. The fitted variants preserve the original mesh sizes. Their
+crowns, collar and armor use bindings fitted to the sculpt; continuous
+garment panels follow the stride without being split between the calves.
+The Lich's extra outer fingers have their own joints and visible skin weights.
+Open the saved review with
+`node tools\manual\open-creature-pilot.js "C:\Private\TavernTable-boss-review" bosses`.
+This is a locomotion review, not a boss statblock or combat-action import.
+
+For the other six bosses, prepare the six `Static/GLB/Bosses` originals
+listed in the source record with `UAL1_Standard.glb` in a private directory.
+Use `--remaining-bosses` instead of `--bosses` when running the authoring tool.
+Open their separate board with
+`node tools\manual\open-creature-pilot.js "C:\Private\TavernTable-six-bosses" remaining-bosses`.
+Forest Guardian, Giant and Golem Titan have slower, weighted gaits; the
+Demon Lord and Vampire Lord have independently bound wings and native
+takeoff, hover, forward-flight and landing clips. Only those two sample
+sheets are given a fly speed (60 ft). Existing campaigns are not reseeded.
+
+The complete local pilot now covers all 79 archive designs. To reproduce the final
+43 fitted variants, place the 19 remaining `Static/GLB/Enemies`, 14 `Townsfolk`
+and 10 `Heroes` originals listed in the source record in one private directory,
+alongside `UAL1_Standard.glb`. Keep their original filenames. Run
+`node tools\animations\prepare-hearthfold-enemies.js "C:\Private\RosterSources" --complete-roster`.
+The [fit data](../tools/animations/hearthfold-roster-fits.json) records source
+fingerprints and per-sculpt bone and finger landmarks; it is authoring input,
+not part of the runtime. Fitted hems follow the leading and trailing legs;
+the long gowns have a shorter stride, and the Priest's trouser layers move
+with the legs underneath the robe.
+
+Open **all 79 on one map** on a keyless local host with
+`node tools\manual\open-creature-pilot.js "C:\Private\TavernTable-full-roster" complete-roster`.
+This creates or reopens **Hearthfold all 79 review**. In the opening view,
+bosses are at the back, enemies in the middle, creatures and townsfolk on
+opposite sides, and heroes in front. Scroll to zoom in. No campaign switching
+is needed. The smaller saved boards are unchanged; their individual launcher
+keys include `remaining-enemies`, `townsfolk` and `heroes`.
+Existing campaigns are reopened without replacing placements. Gargoyle and Imp
+have independently weighted back wings; the Harpy flies with its feathered arms.
+The Ghost uses an airborne idle and two gliding paces instead of footsteps.
+On their bestiary and combined review sheets, Gargoyle has a 60 ft fly speed; Harpy, Imp
+and Ghost have 40 ft, and Ghost has Hover. These are sample settings, not imported
+statblocks or abilities attached to an appearance.
+
+The review flag is for seeding those sample boards, not a permission to see
+or use the artwork. At campaign open the client requests available character
+pack IDs, not model files or keys. `hearthfold-v1` adds 79 appearances and
+`quaternius-character-v1` adds six; the six built-ins need neither. On Create
+or placement the selected protected model still requires the existing authorized
+delivery path. Search is confined to Create Character; it does not change the
+native control for repairing a saved character without an appearance.
+
+The `hands` board retains the earlier 31 humanoid appearances. The three
+new boards exercise the other 43 with the same shared hand renderer.
 
 ## 1. Source record
 
@@ -639,9 +725,8 @@ development host may explicitly load a private keyring using
 direct loopback requests only, not forwarded or public-origin requests. This is
 for local development, not a substitute for the central online key service.
 Without a configured keyring the built-in scenery remains available, protected
-scenery and the protected Elf, Orc, Imp and Puglin appearances are disabled,
-and no plaintext fallback is used. Those six character models require the
-`quaternius-character-v1` key in the configured keyring. Local servers already
+scenery and protected character appearances are unavailable, and no plaintext
+fallback is used. Each character pack requires its own configured key. Local servers already
 running before this change must be restarted to load keys and enforce the latest
 static-file restrictions.
 

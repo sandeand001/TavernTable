@@ -346,6 +346,7 @@ function _neutralizeProneRoot(token, roots) {
     mesh.userData.__ttProneClearanceOffset = previousOffset;
   }
   mesh.updateMatrixWorld(true);
+  if (data.mediumMarker) this._positionBurrowMarker(token, world);
   return true;
 }
 

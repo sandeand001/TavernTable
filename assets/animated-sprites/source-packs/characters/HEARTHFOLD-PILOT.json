@@ -8,9 +8,20 @@
   "noticeFiles": ["assets/FRONTEND-NOTICES.txt"],
   "archive": "Hearthfold_Characters_Pack_v1.0.zip",
   "archiveSha256": "b673af647c7e39993df0911bb570c6e10d491ef715b69bb0a12cb0f3d6591402",
-  "status": "local-animated-creature-pilot",
+  "status": "protected-in-game",
   "thirdParty": "The ghoul, mummy and zombie use Mesh2Motion skeletons and clips (CC0 1.0); their models and textures remain subject to the Hearthfold license.",
-  "productionApproved": false,
+  "fittedEnemyMotions": {
+    "creator": "Quaternius",
+    "source": "UAL1_Standard.glb",
+    "sourceURL": "https://quaternius.itch.io/universal-animation-library",
+    "license": "CC0-1.0",
+    "sourceSha256": "69591853d817488edaa8fd9bf8fc1d821eaeaf789f8627b3cd23b41c4ed67997",
+    "clips": { "Idle": "Idle_Loop", "Walk": "Walk_Loop", "Run": "Sprint_Loop" },
+    "preparation": "tools/animations/prepare-hearthfold-enemies.js"
+  },
+  "wingedBossMotion": "Demon Lord and Vampire Lord use locally authored wing and air poses over the adapted CC0 idle. Their fitted models include TakeOff, Fly_Hover, Fly_Forward and Land. Appearance alone grants no fly speed.",
+  "inGamePackagingApproved": true,
+  "deploymentApproved": false,
   "keyId": "hearthfold-v1",
   "assets": [
     "hearthfold-wolf",
@@ -32,7 +43,66 @@
     "hearthfold-giant-rat",
     "hearthfold-giant-snake",
     "hearthfold-giant-spider",
-    "hearthfold-slime"
+    "hearthfold-slime",
+    "hearthfold-bandit",
+    "hearthfold-cultist",
+    "hearthfold-dark-knight",
+    "hearthfold-lich",
+    "hearthfold-undead-knight",
+    "hearthfold-demon-lord",
+    "hearthfold-forest-guardian",
+    "hearthfold-giant",
+    "hearthfold-goblin-warchief",
+    "hearthfold-golem-titan",
+    "hearthfold-vampire-lord",
+    "hearthfold-goblin",
+    "hearthfold-kobold",
+    "hearthfold-skeleton",
+    "hearthfold-necromancer",
+    "hearthfold-ogre",
+    "hearthfold-animated-armour",
+    "hearthfold-demon",
+    "hearthfold-drowned-pirate",
+    "hearthfold-fishman",
+    "hearthfold-gargoyle",
+    "hearthfold-ghost",
+    "hearthfold-harpy",
+    "hearthfold-imp",
+    "hearthfold-lizardman",
+    "hearthfold-minotaur",
+    "hearthfold-mushroom-man",
+    "hearthfold-orc",
+    "hearthfold-ratman",
+    "hearthfold-scarecrow",
+    "hearthfold-stone-golem",
+    "hearthfold-troll",
+    "hearthfold-vampire",
+    "hearthfold-werewolf",
+    "hearthfold-witch",
+    "hearthfold-blacksmith",
+    "hearthfold-child",
+    "hearthfold-craftswoman",
+    "hearthfold-fisherman",
+    "hearthfold-guard",
+    "hearthfold-innkeeper",
+    "hearthfold-king",
+    "hearthfold-lumberjack",
+    "hearthfold-merchant",
+    "hearthfold-miner",
+    "hearthfold-peasant-man",
+    "hearthfold-peasant-woman",
+    "hearthfold-priest",
+    "hearthfold-queen",
+    "hearthfold-barbarian",
+    "hearthfold-cleric",
+    "hearthfold-druid",
+    "hearthfold-knight",
+    "hearthfold-mage",
+    "hearthfold-monk",
+    "hearthfold-paladin",
+    "hearthfold-ranger",
+    "hearthfold-rogue",
+    "hearthfold-sorceress"
   ],
   "files": [
     {
@@ -125,13 +195,17 @@
       "assetId": "hearthfold-mummy",
       "source": "HF_Chr_Mummy_01_Anim.glb",
       "sourceSha256": "f33d8cde1c3cfcfd83b96f3b5f81f15d8f38823f5b5ea2508ebfbd37a63c7c93",
-      "encryptedSha256": "d59403aa2e0f2317f53545a351418fdc821ef54bf442e141e385ececd9507991"
+      "variant": "HF_Chr_Mummy_01_FingerFit.glb",
+      "variantSha256": "8e226c5c4a92df067cf7d5462fcd01535849c3565149d27a178e71329476fb40",
+      "encryptedSha256": "4ae9f7b850fe5079a0a9962adafe990155f74384540dd849e0cbbb4f47b3e5bc"
     },
     {
       "assetId": "hearthfold-zombie",
       "source": "HF_Chr_Zombie_01_Anim.glb",
       "sourceSha256": "c7e59a72ef120f256d99a023bf0e955dde6d6e46239b7e66dbefac702b30d3c1",
-      "encryptedSha256": "b519b9297a89edb4e3ae176fb4bc01fac3005be54fe61e51dc575f115fb1c455"
+      "variant": "HF_Chr_Zombie_01_FingerFit.glb",
+      "variantSha256": "3bc69e655e94f9c1e2384d13e42a20098eed1a89b0b41175c12b751de5f90037",
+      "encryptedSha256": "c730c7079bc274d62ad88c7728232cb5e4c9ece69e25f91d86dbf838a09c2900"
     },
     {
       "assetId": "hearthfold-giant-rat",
@@ -158,6 +232,479 @@
       "source": "HF_Enm_Slime_01_Anim.glb",
       "sourceSha256": "59bebb04ad9e97a1b49f09cd0152f1d6f2f35f370f5624c02eb4ee067dd98748",
       "encryptedSha256": "05a8fad31f80e8a2cbfa2f6e22b047c51684d0fcd59a512b9ed2998277402980"
+    },
+    {
+      "assetId": "hearthfold-bandit",
+      "source": "Static/GLB/Enemies/HF_Chr_Bandit_01.glb",
+      "sourceSha256": "bcc689cb360d3e5665da0ce03a8dbb078f88b24431eec857d6010ebb03908932",
+      "variant": "HF_Chr_Bandit_01_PilotRig.glb",
+      "variantSha256": "4862f8b7fef79308e998169018613ed6864635c8e0251ac02da1904774ba6c50",
+      "encryptedSha256": "50028712d69c3cc4914641bff995fba79a5a361ef5ca3dd4e0801ec47b9069be"
+    },
+    {
+      "assetId": "hearthfold-cultist",
+      "source": "Static/GLB/Enemies/HF_Chr_Cultist_01.glb",
+      "sourceSha256": "e0d980c5d90eb2af88190c21add3cd11af012f6751751725176336bc177c2430",
+      "variant": "HF_Chr_Cultist_01_PilotRig.glb",
+      "variantSha256": "65faa3dcca581ae7ad9b31c1f2fa049a1bfc8649a8cf09867fcd562822e27d70",
+      "encryptedSha256": "bd1e59a746177e89bba14b4e2985813ee8213d813ace29ec5c694dd1231f368d"
+    },
+    {
+      "assetId": "hearthfold-dark-knight",
+      "source": "Static/GLB/Enemies/HF_Chr_DarkKnight_01.glb",
+      "sourceSha256": "3f2850b308058ea9316d9e49f1f2e3603326fa4779715dbc9c1f766c994e0684",
+      "variant": "HF_Chr_DarkKnight_01_PilotRig.glb",
+      "variantSha256": "946389612274cb9b5085740e68054c88b07199d835edb31c3d7c8baa3cda85b2",
+      "encryptedSha256": "a63f0b0d2abd5e269b948a6881cd4384fdb8c59dddf6e9334031adad21898494"
+    },
+    {
+      "assetId": "hearthfold-lich",
+      "source": "Static/GLB/Bosses/HF_Chr_BossLich_01.glb",
+      "sourceSha256": "66f3583f4d3c3ef28564b04da05b9564528e3cd29d912d00309162d92fb3504c",
+      "variant": "HF_Chr_BossLich_01_PilotRig.glb",
+      "variantSha256": "fdda44fe37bbabd7bebcfefb0ec2a19940cad2b56ddc063ef8785f2bceb6f0a6",
+      "encryptedSha256": "c030d3ba19255a8acdb2c68423da158b0ce86eff8bd7fab75a7be93ab3667ea1"
+    },
+    {
+      "assetId": "hearthfold-undead-knight",
+      "source": "Static/GLB/Bosses/HF_Chr_BossUndeadKnight_01.glb",
+      "sourceSha256": "3b84c4624da10a0c320f1b284b5ca3dfc6d3b8a555bc4637cf66c55932ba64bf",
+      "variant": "HF_Chr_BossUndeadKnight_01_PilotRig.glb",
+      "variantSha256": "234eb9188ead6753d8753c8a72730de580c28b8ab718847941ca8bb9128faddc",
+      "encryptedSha256": "729f1b9fd053b7471b404b3d76c840d71e462877509086117ceb8b7134d7d24a"
+    },
+    {
+      "assetId": "hearthfold-demon-lord",
+      "source": "Static/GLB/Bosses/HF_Chr_BossDemonLord_01.glb",
+      "sourceSha256": "266ad7b4885e292dbcfe62b59a02acbf1581c20d89fd256f683b785e18902599",
+      "variant": "HF_Chr_BossDemonLord_01_PilotRig.glb",
+      "variantSha256": "1d301b7c6d2736cdb1a5cbd9a3c69b0ebca19f83d7705c95b41a5b56104e725f",
+      "encryptedSha256": "0595b1f7920f8b3b2c93303378f127e80d11ab740933ce5de419baa64606f439"
+    },
+    {
+      "assetId": "hearthfold-forest-guardian",
+      "source": "Static/GLB/Bosses/HF_Chr_BossForestGuardian_01.glb",
+      "sourceSha256": "6a53636f1a4ec456d39a8424217edc7967e79b555f8e9ad9588fcd6a0a4d19ae",
+      "variant": "HF_Chr_BossForestGuardian_01_PilotRig.glb",
+      "variantSha256": "2267e2b59fa7fef8adf55570e0f52fc776619fd1df8468954f19dca9c5e3bad5",
+      "encryptedSha256": "2a6fdd1728ddce7c95a307fa0cea4c863a03e1e69dcd21df5713845f8934445e"
+    },
+    {
+      "assetId": "hearthfold-giant",
+      "source": "Static/GLB/Bosses/HF_Chr_BossGiant_01.glb",
+      "sourceSha256": "b677e887fb7d763ca52b2f9cb11bb4b933fcbc244e1666a0e0abfcb47286ba39",
+      "variant": "HF_Chr_BossGiant_01_PilotRig.glb",
+      "variantSha256": "544683c6e29a7a307ab0dee982e4b5ae9a06ae1e7dd810c23ce05c1ea46a80d8",
+      "encryptedSha256": "1e3cde10b0714b01dcb121e75b108e35f89164c17b2a25a653bddc35c5378d18"
+    },
+    {
+      "assetId": "hearthfold-goblin-warchief",
+      "source": "Static/GLB/Bosses/HF_Chr_BossGoblinWarchief_01.glb",
+      "sourceSha256": "962851abb7cd290de751883b48cf425c291479237dcb6fa998c70b6f52684ee2",
+      "variant": "HF_Chr_BossGoblinWarchief_01_PilotRig.glb",
+      "variantSha256": "079eb9d9502caac6c63adf435e90b1d32fd1a8f2592fd0d00f05478f87156a10",
+      "encryptedSha256": "09e5c75067612343b1aa919c9e6832e1d5616a38cc5b6052fff0d8f08f7800ca"
+    },
+    {
+      "assetId": "hearthfold-golem-titan",
+      "source": "Static/GLB/Bosses/HF_Chr_BossGolemTitan_01.glb",
+      "sourceSha256": "2fea82fcc68cf9f275c1caba0cb3cf9481d6d7722099d9034cd8e6629e812fc1",
+      "variant": "HF_Chr_BossGolemTitan_01_PilotRig.glb",
+      "variantSha256": "c5740281a941577ceb33d8a9d10f6c36cf9dbced2decea3dfaa2ff83f21a33a8",
+      "encryptedSha256": "b54bfbd9835d9b84f3ddbf90dde4867152add0c7d613e3458812836f46a325a0"
+    },
+    {
+      "assetId": "hearthfold-vampire-lord",
+      "source": "Static/GLB/Bosses/HF_Chr_BossVampireLord_01.glb",
+      "sourceSha256": "3127c2ac1612bca5cc64a0052c7549108eece2eb97e3885ba54a40825cfac248",
+      "variant": "HF_Chr_BossVampireLord_01_PilotRig.glb",
+      "variantSha256": "39d7627f9b60f46baa9d724e4735e86c7d488fa634591c15d94676fde158cea6",
+      "encryptedSha256": "5810fd90d8184b28adbd40c5e3fc1faee8f8753503e2dac9ae32721c3cb02c15"
+    },
+    {
+      "assetId": "hearthfold-goblin",
+      "source": "Static/GLB/Enemies/HF_Chr_Goblin_01.glb",
+      "sourceSha256": "1b2a5ccb65c8cd65108ee9a5650324c777497b71a2c96a976c2a74fc4528591f",
+      "variant": "HF_Chr_Goblin_01_PilotRig.glb",
+      "variantSha256": "20f575eabe2413145ee1faccb09ef2cf07acafe7b61d3e3118b9f82f41b458fc",
+      "encryptedSha256": "c384b360cdcfbf3af1353247f5edae9f531a31c9e613aa184a3f7437a9c60b39"
+    },
+    {
+      "assetId": "hearthfold-kobold",
+      "source": "Static/GLB/Enemies/HF_Chr_Kobold_01.glb",
+      "sourceSha256": "68eca9ec718e3f22260d116c3756bb02fc4ea19320ed71e576aecfb316606e06",
+      "variant": "HF_Chr_Kobold_01_PilotRig.glb",
+      "variantSha256": "8e193be93f328b470e6096be2019bfaabf16fe33dc13f1766484d200d137dc06",
+      "encryptedSha256": "f5905210761b9940cfffd40840be149637d975b9da5f229d4521e5d2c4637135"
+    },
+    {
+      "assetId": "hearthfold-skeleton",
+      "source": "Static/GLB/Enemies/HF_Chr_Skeleton_01.glb",
+      "sourceSha256": "41627976394780b198399bb1d0aaa94a022dd04113d780f73d070080e9026534",
+      "variant": "HF_Chr_Skeleton_01_PilotRig.glb",
+      "variantSha256": "0103a8cf280a0e34975ee66b2e8013cfcf3f8989bc84e2de3dfd3104d23c66a8",
+      "encryptedSha256": "03ac4a701362126374c5592915e19f153514ed656eedce7601b08e4e97885188"
+    },
+    {
+      "assetId": "hearthfold-necromancer",
+      "source": "Static/GLB/Enemies/HF_Chr_Necromancer_01.glb",
+      "sourceSha256": "1d946e125c0e808ab094dd15000fb20cb4eb6d1863088f11536ab7f761c27a59",
+      "variant": "HF_Chr_Necromancer_01_PilotRig.glb",
+      "variantSha256": "bbc9ac3738183cee8068a47e1c77cf11ec2520fda7fed9cb095db54cfb599ed2",
+      "encryptedSha256": "fb640498fa45f5dd0e8c09f9a9e5f622cf73d619749140de84e15d0dcc924870"
+    },
+    {
+      "assetId": "hearthfold-ogre",
+      "source": "Static/GLB/Enemies/HF_Chr_Ogre_01.glb",
+      "sourceSha256": "f7c7335a7a89301ef008314e06be9cf36a075f0533661ad340a94bd5837972e4",
+      "variant": "HF_Chr_Ogre_01_PilotRig.glb",
+      "variantSha256": "ce8f10748e4bcefbc000794011fe6b85459c80997847ccef02fb7d419cecbc03",
+      "encryptedSha256": "31906225c85a723886c9c2c1d94ba36a94332c63a12f73db9f503f5ed538374f"
+    },
+    {
+      "assetId": "hearthfold-animated-armour",
+      "source": "Static/GLB/Enemies/HF_Chr_AnimatedArmour_01.glb",
+      "sourceSha256": "2c352b2036c86384371c8b66e78aef2a752b0838a3d231e6e5c0b99f772e1534",
+      "variant": "HF_Chr_AnimatedArmour_01_PilotRig.glb",
+      "variantSha256": "3b4e25641661f3dfd33ab3b0eb0b327fcbe4193555b87f0245df6b509d6b3f2f",
+      "encryptedSha256": "b12115b4c7cc9038e83d08e280671925d2d9a3a13ba96d477d360f7bf4300edd"
+    },
+    {
+      "assetId": "hearthfold-demon",
+      "source": "Static/GLB/Enemies/HF_Chr_Demon_01.glb",
+      "sourceSha256": "ff9bfad8e2304e933de2b7aa99cf241acdc565c8ab860a707d12b964a6454b67",
+      "variant": "HF_Chr_Demon_01_PilotRig.glb",
+      "variantSha256": "0632f4e7b9add88bbc3b73f8c410d1c1826f6652c7cd0cc70d6e6b7a8a884a96",
+      "encryptedSha256": "7ad9e0d998a7bb5e7e41096e1d63c4fea7776fecc01b663f49e591532433eb76"
+    },
+    {
+      "assetId": "hearthfold-drowned-pirate",
+      "source": "Static/GLB/Enemies/HF_Chr_DrownedPirate_01.glb",
+      "sourceSha256": "529f0a8cd9bfb0eed5af74855b8b5a672c368d5b2f3127a28da1f948b2de8b60",
+      "variant": "HF_Chr_DrownedPirate_01_PilotRig.glb",
+      "variantSha256": "a7d28c234da0e1dc4b467de9f16288ce960c8de4ab411ab72c49f85bbda2ca51",
+      "encryptedSha256": "2fc2da75b7f3c9a45269f730deaa0013267295a8214dbada1f750f92243a52bf"
+    },
+    {
+      "assetId": "hearthfold-fishman",
+      "source": "Static/GLB/Enemies/HF_Chr_Fishman_01.glb",
+      "sourceSha256": "d5ea102e0803858c1b74ec918f3f9dbb29edf0e5331d9de22bad33d3984e1e32",
+      "variant": "HF_Chr_Fishman_01_PilotRig.glb",
+      "variantSha256": "314e917a586ae1f15206cb7e8c7e5eae1edbb1692c6d95b9e0c9c3f1aaad020f",
+      "encryptedSha256": "42559f75c6a35bcdcfbec5dac1c4613ced12dc6fd462f97499cfe02fc018b483"
+    },
+    {
+      "assetId": "hearthfold-gargoyle",
+      "source": "Static/GLB/Enemies/HF_Chr_Gargoyle_01.glb",
+      "sourceSha256": "502eb70ff48926fecdd63afc472be14c7e6d12950aa54f0e17d552d28905fee2",
+      "variant": "HF_Chr_Gargoyle_01_PilotRig.glb",
+      "variantSha256": "5a6b47838a95c26436f5068437ebc5ab5621ea51fda6d1ae3462dd7b157e5bae",
+      "encryptedSha256": "d5aba0f78eb29154ec6bb7a1541e655b62a4ddf48e573d29ce9453379397a4a7"
+    },
+    {
+      "assetId": "hearthfold-ghost",
+      "source": "Static/GLB/Enemies/HF_Chr_Ghost_01.glb",
+      "sourceSha256": "f14285aebf15b7c234e884129b7f495a0fa0ed1956cd020dc32985ef903c2c22",
+      "variant": "HF_Chr_Ghost_01_PilotRig.glb",
+      "variantSha256": "6501dd37fa412badad7e4829c91552a3711b68907c3860cdfd78900fd5368057",
+      "encryptedSha256": "97c6fe30f60ded39159dc86426e446e36a00503d35ed798442d2630ac578a47a"
+    },
+    {
+      "assetId": "hearthfold-harpy",
+      "source": "Static/GLB/Enemies/HF_Chr_Harpy_01.glb",
+      "sourceSha256": "633d7832537764be0325e551dbfd383eba3e40877ef8dfb24dacda3eed5f97ea",
+      "variant": "HF_Chr_Harpy_01_PilotRig.glb",
+      "variantSha256": "f72003e25030e7cf1e601550d5042f4b2b39f8fb32725cac93e10eb2736ffa9d",
+      "encryptedSha256": "d4c4792115b55a4b27e8b1f9d7b032a57584feaf7ecd909e4b5849c8725f7591"
+    },
+    {
+      "assetId": "hearthfold-imp",
+      "source": "Static/GLB/Enemies/HF_Chr_Imp_01.glb",
+      "sourceSha256": "dc867b99fb9d688345ad8e7ef4550e16007922393685215a1fc836b8368558b3",
+      "variant": "HF_Chr_Imp_01_PilotRig.glb",
+      "variantSha256": "4985d0521e4c14a1016da9ce2c247de2fcf869baf51e3d619d5aeafb724be14d",
+      "encryptedSha256": "a7863ac7f45ed3411dcaac07d4c8b2d3fe032aff9a259b2b3ea92741f2fc5f5c"
+    },
+    {
+      "assetId": "hearthfold-lizardman",
+      "source": "Static/GLB/Enemies/HF_Chr_Lizardman_01.glb",
+      "sourceSha256": "d9afac1883743f67cea2fb68c9768f504969b078864a6e451ce7b5d94bcc91b8",
+      "variant": "HF_Chr_Lizardman_01_PilotRig.glb",
+      "variantSha256": "4ca730baa7b26fbfbd4bec0e787f128064f74bbf2e0e442bab1d1f54e19219e5",
+      "encryptedSha256": "69a11a19156fe3ee6489f8b1693b745eb264d54dff50fae5d73ceb1a5618f183"
+    },
+    {
+      "assetId": "hearthfold-minotaur",
+      "source": "Static/GLB/Enemies/HF_Chr_Minotaur_01.glb",
+      "sourceSha256": "f194974ed3f4762635a416a17ff577978e2069305c642eea2e33706023808c37",
+      "variant": "HF_Chr_Minotaur_01_PilotRig.glb",
+      "variantSha256": "48cb49a0207347cbf66ac05a34a8a55e2840119bb154fb84ee89657bc29635a6",
+      "encryptedSha256": "953cefad04ef6be77a9363175907390be8c7286c14980dbf3da55ac9e2c5cea5"
+    },
+    {
+      "assetId": "hearthfold-mushroom-man",
+      "source": "Static/GLB/Enemies/HF_Chr_MushroomMan_01.glb",
+      "sourceSha256": "d78f24d3644a6817ca5b3e4bd5cd8b93d5245ba457b0c208b602f14789bbc1dc",
+      "variant": "HF_Chr_MushroomMan_01_PilotRig.glb",
+      "variantSha256": "126b1f64d83740a1e155e6c1bcf95ed0fc79ff195156e0432c6d533c5396754b",
+      "encryptedSha256": "b30e99e4fe74338f0e71e415cb2873b4caed999e03f2d4cc0d87dc5e9275b5d7"
+    },
+    {
+      "assetId": "hearthfold-orc",
+      "source": "Static/GLB/Enemies/HF_Chr_Orc_01.glb",
+      "sourceSha256": "ecc0275b4d021cbb4bfe0b1d2576fb9a0bf6bee748657bcf0f6fafeea0f2a549",
+      "variant": "HF_Chr_Orc_01_PilotRig.glb",
+      "variantSha256": "740acd0fafd555fcd8abf4957e5d628e38dc74599aef3f9a7cb15f5de51430b4",
+      "encryptedSha256": "fbeb217d739e698a9d43347c43a419095a0f8deae1da12c00126a1ca0898fbe2"
+    },
+    {
+      "assetId": "hearthfold-ratman",
+      "source": "Static/GLB/Enemies/HF_Chr_Ratman_01.glb",
+      "sourceSha256": "da2a57066e911d964f3a0b2e921ee0b57085dc1dd839675a6156e75ff5754bac",
+      "variant": "HF_Chr_Ratman_01_PilotRig.glb",
+      "variantSha256": "d3918adc0a9f5a0db11bf01daa7fe4d3391b546c2b39f804f7236d944644241e",
+      "encryptedSha256": "ddb89207155ecb44a80a4ceb348a21b08eea9d6c38ed76e2df8437d46116097c"
+    },
+    {
+      "assetId": "hearthfold-scarecrow",
+      "source": "Static/GLB/Enemies/HF_Chr_Scarecrow_01.glb",
+      "sourceSha256": "9fb8898722d6dd82e602f4bde93b419582823e98e81e4df01a79960e28016058",
+      "variant": "HF_Chr_Scarecrow_01_PilotRig.glb",
+      "variantSha256": "28992ab692c1f6b4d7bfeb74185b760f01fda0e3a0a493d0075256e6bb2168fa",
+      "encryptedSha256": "5b455457998e983fcde2e23336b6cea2da64026852bc28209b42d53d6760c0d1"
+    },
+    {
+      "assetId": "hearthfold-stone-golem",
+      "source": "Static/GLB/Enemies/HF_Chr_StoneGolem_01.glb",
+      "sourceSha256": "34be1401c7b197b850831727c727f015e86f6ac0981ec0711fbd07bdf1fc5126",
+      "variant": "HF_Chr_StoneGolem_01_PilotRig.glb",
+      "variantSha256": "fb089f41b78d83ec713fc1d9eff2e3c507dcdd0e3bb40f8f1150160db56e4972",
+      "encryptedSha256": "c5e85f93bdf35aaf4cb34e483789c159c2157ac003c903aeb9633a44c6d7c4b6"
+    },
+    {
+      "assetId": "hearthfold-troll",
+      "source": "Static/GLB/Enemies/HF_Chr_Troll_01.glb",
+      "sourceSha256": "1a497783c353d3106df1ec7f558af971e5e5f70e7d7625b604b50cd9dadfb786",
+      "variant": "HF_Chr_Troll_01_PilotRig.glb",
+      "variantSha256": "54e453c7c44aeeada5aaccc8394d9f1af7ac4ed95e011215d64b3e514de6a638",
+      "encryptedSha256": "ce561aedba0efe6616096a6883a70e92f5dfa2222b9f81af7afe0376f04be621"
+    },
+    {
+      "assetId": "hearthfold-vampire",
+      "source": "Static/GLB/Enemies/HF_Chr_Vampire_01.glb",
+      "sourceSha256": "5f8f6ba42f187d3a588c50be00dfe92028168c899dd3994d24ed771a3791f5cd",
+      "variant": "HF_Chr_Vampire_01_PilotRig.glb",
+      "variantSha256": "f475ee6d67f355f3527f601c2ee167492700110a04df7ba90a044431cb9c16bf",
+      "encryptedSha256": "5e9da02dfc22806eb4f8584edc60eeed276032eb10822663b2ecd67f4c953681"
+    },
+    {
+      "assetId": "hearthfold-werewolf",
+      "source": "Static/GLB/Enemies/HF_Chr_Werewolf_01.glb",
+      "sourceSha256": "64fc5abd2aef91f4d29dccceb755edf0d3f7da378f379dee9ff96bf351d8eaf3",
+      "variant": "HF_Chr_Werewolf_01_PilotRig.glb",
+      "variantSha256": "9a26c50c860265de62f1a2c4c5e42d6fc9ba5858f22a8f25b8cc3de01e5d1ff7",
+      "encryptedSha256": "f3de45aee584ae4e72f15f2f8e482252cdfd1a463fb1907a009a3f8e660db197"
+    },
+    {
+      "assetId": "hearthfold-witch",
+      "source": "Static/GLB/Enemies/HF_Chr_Witch_01.glb",
+      "sourceSha256": "d0d31b7bc78a409894fb440fabdbbf1e3e36d5fc0e87d0564ca9e33e74503898",
+      "variant": "HF_Chr_Witch_01_PilotRig.glb",
+      "variantSha256": "4788e2e93fe325b44453ba9182e471546f43e0e6a02f958928118add07a6cfe6",
+      "encryptedSha256": "99fcfcd8b4c7e321f053e3564f4fd6165ff185f3b45efc0191df1fc36a4331f7"
+    },
+    {
+      "assetId": "hearthfold-blacksmith",
+      "source": "Static/GLB/Townsfolk/HF_Chr_Blacksmith_01.glb",
+      "sourceSha256": "482c0f9f13a4e0551d28d7a3dcdf28359e648adc6b6c58c256e6a054212c39f6",
+      "variant": "HF_Chr_Blacksmith_01_PilotRig.glb",
+      "variantSha256": "78445cdaaf863c976ae60bc4d259c60d1630ca3010dc488f5c57e429c5cd2eab",
+      "encryptedSha256": "2bc7d8c6a9f29ab966afbf136def07f79288102293313abf814981f2612005e0"
+    },
+    {
+      "assetId": "hearthfold-child",
+      "source": "Static/GLB/Townsfolk/HF_Chr_Child_01.glb",
+      "sourceSha256": "27c973d02a69093166290c2caaf17e3a43e17608c52719f5c8ce19cf96616afe",
+      "variant": "HF_Chr_Child_01_PilotRig.glb",
+      "variantSha256": "839200d78baa62252cf2c4ea0fd7354f89dba663adaaae60528567caf51ff207",
+      "encryptedSha256": "5dad5cabbeb1d1444fda6d28f577072c0c0bec593511b466e3b5b225bd755388"
+    },
+    {
+      "assetId": "hearthfold-craftswoman",
+      "source": "Static/GLB/Townsfolk/HF_Chr_Craftswoman_01.glb",
+      "sourceSha256": "c0eb7da059666a727023057ad421d66518e9b7088759e3c515e6133dabda50fb",
+      "variant": "HF_Chr_Craftswoman_01_PilotRig.glb",
+      "variantSha256": "41e9987be4448c8ff572a7e5f4068dff8423aa42da6cb210abf1c625f49674d2",
+      "encryptedSha256": "20d6a7d95997e036a72980a9ac19a28ffa3347eb0abc301e758b0d8df66d830b"
+    },
+    {
+      "assetId": "hearthfold-fisherman",
+      "source": "Static/GLB/Townsfolk/HF_Chr_Fisherman_01.glb",
+      "sourceSha256": "505179fecccbfae471247906f14bc48c4b0507c207ed2c59394c9a86a52e22fe",
+      "variant": "HF_Chr_Fisherman_01_PilotRig.glb",
+      "variantSha256": "62831dabe9242d551e1ed2b05e9236ceb5d0afe3d9bfc7e2a5fa52e03d680aee",
+      "encryptedSha256": "b1c18b18b9b19396c99d6816a3a5c05a6154b97bdeef368f47195cb8e7195dd2"
+    },
+    {
+      "assetId": "hearthfold-guard",
+      "source": "Static/GLB/Townsfolk/HF_Chr_Guard_01.glb",
+      "sourceSha256": "4fde5fcc113c2f1c4d68b1a2edda770dbce012d0e23ae9de989e0e9154e45711",
+      "variant": "HF_Chr_Guard_01_PilotRig.glb",
+      "variantSha256": "6139e464a0e2514bc3bb1954985690d58b202a47e5f588cc0bf939b5e6fc0364",
+      "encryptedSha256": "b230310111a3d997f7b22ce786c52ba4fe8bdd3cfa72009bf2b699bcf0c529cc"
+    },
+    {
+      "assetId": "hearthfold-innkeeper",
+      "source": "Static/GLB/Townsfolk/HF_Chr_Innkeeper_01.glb",
+      "sourceSha256": "95aee0acb617406c585be12b53f3d60dcc101032f55c030cc1bcb1ec880d78dc",
+      "variant": "HF_Chr_Innkeeper_01_PilotRig.glb",
+      "variantSha256": "f9fc1c7c6cef0afd04fa2bb4676e0890105ad9679a4d29b2fa796c9c2f6df1d4",
+      "encryptedSha256": "ab87c03c34a43027dc18a3fcd8be2cfaaa6fa7b2f35085a822009b19b1ce47b6"
+    },
+    {
+      "assetId": "hearthfold-king",
+      "source": "Static/GLB/Townsfolk/HF_Chr_King_01.glb",
+      "sourceSha256": "9740405222e7b828598077302b072711e336b788d101071d438f48f2a956f1f3",
+      "variant": "HF_Chr_King_01_PilotRig.glb",
+      "variantSha256": "297eaae0da5044bd141efd976188de48ab09bd9d9d699fd389e20c33e96ab0c6",
+      "encryptedSha256": "462950912a60f4542308681ac1464bc745cbb6d850f406ddbcaa8205014cda2e"
+    },
+    {
+      "assetId": "hearthfold-lumberjack",
+      "source": "Static/GLB/Townsfolk/HF_Chr_Lumberjack_01.glb",
+      "sourceSha256": "90d086b94cf394d1983b9da099464933e9aef2658bc7fe35187cc0fbd0928aa7",
+      "variant": "HF_Chr_Lumberjack_01_PilotRig.glb",
+      "variantSha256": "513ef64af7445c05bd87e9c38c0c04e74d9b0aa24cd5feb61f1c64920d83aaaa",
+      "encryptedSha256": "e229818e5f595f6ec949c20dbdbf91ce1c3511b71e7887254b25fb2e461f6bdd"
+    },
+    {
+      "assetId": "hearthfold-merchant",
+      "source": "Static/GLB/Townsfolk/HF_Chr_Merchant_01.glb",
+      "sourceSha256": "d5835884ef905f45f4f02f64c8ea76a36401fdc687e7e94ca95e48de407b27c7",
+      "variant": "HF_Chr_Merchant_01_PilotRig.glb",
+      "variantSha256": "9f55ec3898a69088c4cc282d44daf776304c6ebebe57ae07340ae7eb7bb792ab",
+      "encryptedSha256": "2aec3dbe1b49b4b506e3bf95d5e35dd06c5caf2f99a44abe90f608df99202dd6"
+    },
+    {
+      "assetId": "hearthfold-miner",
+      "source": "Static/GLB/Townsfolk/HF_Chr_Miner_01.glb",
+      "sourceSha256": "1517da669a7fd50750c88584682a7483875e1658e55d56b00614adc48c09f893",
+      "variant": "HF_Chr_Miner_01_PilotRig.glb",
+      "variantSha256": "3e5e4792d9753c73ef0f44e42fc5a2fa2c16ff7571d5aec8494ab66438b77ca0",
+      "encryptedSha256": "913cfa761d34335b2e4ac83e5eb2060162eb20507821d7e06f918b8405e7fc01"
+    },
+    {
+      "assetId": "hearthfold-peasant-man",
+      "source": "Static/GLB/Townsfolk/HF_Chr_PeasantMan_01.glb",
+      "sourceSha256": "0126ffcc0c2e7cc514c6ab751f5d62b4b0f8d7975d0247fcc62c05e6024b3579",
+      "variant": "HF_Chr_PeasantMan_01_PilotRig.glb",
+      "variantSha256": "367e1f5688167f662162588ecef70956279dc564ed4e5d2ef3ae2d289c95d0ec",
+      "encryptedSha256": "bbbb0b7c8385e1951a529782ecee048a59924d96cff7361b7218df7056cfb0e6"
+    },
+    {
+      "assetId": "hearthfold-peasant-woman",
+      "source": "Static/GLB/Townsfolk/HF_Chr_PeasantWoman_01.glb",
+      "sourceSha256": "0896bdfa171f58f90fd1ccb1838fc24fc9c414afa4d794db10954e9c2d05a5d1",
+      "variant": "HF_Chr_PeasantWoman_01_PilotRig.glb",
+      "variantSha256": "8f3e5d23cda3a713da7bd467288e0fbf443d659af02ad9b6a19042d06b69fe10",
+      "encryptedSha256": "593db507a787585fbe40b7fddee1531edcf4444391661ef4d9440e0359db5f8d"
+    },
+    {
+      "assetId": "hearthfold-priest",
+      "source": "Static/GLB/Townsfolk/HF_Chr_Priest_01.glb",
+      "sourceSha256": "c5f66e47c72ade5c61f130677a6d2d9b8ef9d3913e52365ed6c62f1df363311f",
+      "variant": "HF_Chr_Priest_01_PilotRig.glb",
+      "variantSha256": "a859f898d63c50087a17a3f0f2b822971c518d2fd1e3addbec8c269afee2ded0",
+      "encryptedSha256": "ae956bee6a6df0b379cda2487b93dc07ca6f9f51c90c1d36bf411e8bb3ccd456"
+    },
+    {
+      "assetId": "hearthfold-queen",
+      "source": "Static/GLB/Townsfolk/HF_Chr_Queen_01.glb",
+      "sourceSha256": "74e43f5e19626dc3fb224da6e7e784a08549243d2ad0301739bde31f3d0c6895",
+      "variant": "HF_Chr_Queen_01_PilotRig.glb",
+      "variantSha256": "a0c0d301fb3de2e3b95458026747d85df6982d8bdf8a14f020cd4d881eb360c5",
+      "encryptedSha256": "5114f0156921f439916fe8669ee00ecdc08b052cd7122115ab96fb209b65d276"
+    },
+    {
+      "assetId": "hearthfold-barbarian",
+      "source": "Static/GLB/Heroes/HF_Chr_Barbarian_01.glb",
+      "sourceSha256": "da0fa26a84f48d4a4b7432104a9273abe470b9b5f67d5b2258e890d92260a130",
+      "variant": "HF_Chr_Barbarian_01_PilotRig.glb",
+      "variantSha256": "afa459a74662af95003546425eceaf01e45273700e393e8d91b81cbb5e7af7ca",
+      "encryptedSha256": "d309687659d3e83900fa62580671bfafc7e06b791209415e7469a4c1ace9bb27"
+    },
+    {
+      "assetId": "hearthfold-cleric",
+      "source": "Static/GLB/Heroes/HF_Chr_Cleric_01.glb",
+      "sourceSha256": "23eb430ceb03f5cc0e40f9bd26da1ad2d57febf7ec98616259caba66c455eaa2",
+      "variant": "HF_Chr_Cleric_01_PilotRig.glb",
+      "variantSha256": "74746094bc4436d04205ad470a7f8ac5aaba5d534edc5f66c0b69dd842ba2929",
+      "encryptedSha256": "8da487300e0ff7aa2e46f138ba64778f14f2b979eb4ff43198ef00c424242ccb"
+    },
+    {
+      "assetId": "hearthfold-druid",
+      "source": "Static/GLB/Heroes/HF_Chr_Druid_01.glb",
+      "sourceSha256": "519feed893821950412d49e16afc82a79b65d65a52e18039c98d8b809fbae922",
+      "variant": "HF_Chr_Druid_01_PilotRig.glb",
+      "variantSha256": "0cf9a4ad90da6547097090d62097d7533e8e687b7e9586567f0a0287e79c1504",
+      "encryptedSha256": "c0d5840780e5955c7f6fb8a8963cc0b8e771a052e0247c24c78ca69943cfbe16"
+    },
+    {
+      "assetId": "hearthfold-knight",
+      "source": "Static/GLB/Heroes/HF_Chr_Knight_01.glb",
+      "sourceSha256": "a4fb392b93789cfe7360be57899a23acdd923468f39177f6eae5ce3663e2cba3",
+      "variant": "HF_Chr_Knight_01_PilotRig.glb",
+      "variantSha256": "2f105111af4a7ff5bb4cfc85549a0f471f8f6993df9b17dcbc18df4690b6140d",
+      "encryptedSha256": "f30d7f70b7cd47f4cc4a68979d8760e1a2df61f0bf16287a77297a04c2f6edab"
+    },
+    {
+      "assetId": "hearthfold-mage",
+      "source": "Static/GLB/Heroes/HF_Chr_Mage_01.glb",
+      "sourceSha256": "f967138ad14e5c004442e9a3abae6b2a8a1b27a591ab83ac5956cc2276060092",
+      "variant": "HF_Chr_Mage_01_PilotRig.glb",
+      "variantSha256": "d99f1951008089e9daae26ee137eba6cf6d35a0bdcc605ec68f3a132ce48e360",
+      "encryptedSha256": "d4e229693e3e16dbac56e4203369ef8f882cfbd93e2724f2b76acb2404ac7f88"
+    },
+    {
+      "assetId": "hearthfold-monk",
+      "source": "Static/GLB/Heroes/HF_Chr_Monk_01.glb",
+      "sourceSha256": "787705258049d26dd255f42c17e57ac01ca671e75351ca9c97bc5a15a89404b6",
+      "variant": "HF_Chr_Monk_01_PilotRig.glb",
+      "variantSha256": "ee9fd10930bfce0fe4722603bc0955eda154d2e6cc27d14ddb1d6183570d5faa",
+      "encryptedSha256": "9518d6a9c55e1eded7856a4f4e7c911cc076c018695116f44ada98e6c541bbcc"
+    },
+    {
+      "assetId": "hearthfold-paladin",
+      "source": "Static/GLB/Heroes/HF_Chr_Paladin_01.glb",
+      "sourceSha256": "db8f2142234d4a9049c50d90c7d69797bb8090f20cc5193d4386f0330bfad6ba",
+      "variant": "HF_Chr_Paladin_01_PilotRig.glb",
+      "variantSha256": "85862113a8136deb482b7a75066bb7767c2ec0d4d57167481239ca69a2a5c6aa",
+      "encryptedSha256": "333d3219b4c291c2d737f19afb6892f91c2f7d2642ff5a92f55bb12844ba7408"
+    },
+    {
+      "assetId": "hearthfold-ranger",
+      "source": "Static/GLB/Heroes/HF_Chr_Ranger_01.glb",
+      "sourceSha256": "4f1dedee23d36c9f53dec27de6b5c218ca53de6706b4a628acb803543df59144",
+      "variant": "HF_Chr_Ranger_01_PilotRig.glb",
+      "variantSha256": "4d364ccceca218cc037f49cf6e82525c491e1a4d6c21ab3bb323f197def4a93b",
+      "encryptedSha256": "a6b6de71ddddc9ce02b79a10059f8feef57cff3742b47973bbceae9ebc82656d"
+    },
+    {
+      "assetId": "hearthfold-rogue",
+      "source": "Static/GLB/Heroes/HF_Chr_Rogue_01.glb",
+      "sourceSha256": "8186966d3581c4358e00fc2573653c91ca4ef9ac4cf150891ac1038ca21186ce",
+      "variant": "HF_Chr_Rogue_01_PilotRig.glb",
+      "variantSha256": "85d93025917cb151d3ac7786c1917a842658d22ec67b3bd7561ca892f3ce88e7",
+      "encryptedSha256": "3ff566bd18fc072229682800fa127bcfd308eb5241c272ea8a72abc6f5017581"
+    },
+    {
+      "assetId": "hearthfold-sorceress",
+      "source": "Static/GLB/Heroes/HF_Chr_Sorceress_01.glb",
+      "sourceSha256": "49c4288c11ffa4c47166d40cd30b21279f351e1d5403d216dcd035f9e7e98ba1",
+      "variant": "HF_Chr_Sorceress_01_PilotRig.glb",
+      "variantSha256": "b5f1351da121b6720589e8707d455c1a529a017b5f282aff3bc7f61a2d534429",
+      "encryptedSha256": "5b17eebc1ea683be4173c48cf908a8fbff436d7ead942b9a9bb554a2b532d333"
     }
-  ]
+  ],
+  "fittedRosterMotion": "The remaining static designs use sculpt-specific landmarks in tools/animations/hearthfold-roster-fits.json. Gargoyle and Imp have articulated back wings; Harpy flies with its feathered arms. Ghost uses floating Spectral_Idle, Glide and Glide_Fast instead of footfalls. Only designated review sheets are granted flight."
 }

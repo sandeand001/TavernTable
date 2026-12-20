@@ -17,6 +17,7 @@ const PROTECTED_COVER_IMPLEMENTATION = [
   'src/config/token-adapter/MannequinConfig.js',
   'src/config/token-adapter/HumanoidMotionDigest.js',
   'src/scene/token-adapter/AnimationController.js',
+  'src/scene/token-adapter/LocomotionHands.js',
   'src/scene/token-adapter/HumanoidMotionPack.js',
   'src/scene/token-adapter/HumanoidRig.js',
   HUMANOID_MOTION_FILE,

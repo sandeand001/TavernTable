@@ -165,7 +165,7 @@ test('protected saved appearances are unavailable without their access provider'
     library,
     gameManager: {
       campaignMapId: 'main',
-      modelAssetCache: { hasProtectedAssetKeyProvider: () => available },
+      modelAssetCache: { hasCharacterModelPack: () => available },
     },
   });
   controls.update(state);

@@ -581,6 +581,58 @@ test('sprite equipment packaging selects the real registered envelopes, not arbi
   assert.deepEqual(packaged, expected);
 });
 
+test('a reachable Hearthfold catalog packages its approved envelopes, not its sources or unregistered models', async (t) => {
+  const f = await fixture(t);
+  const catalog = 'src/config/HearthfoldCharacters.js';
+  await f.write(catalog, await fs.readFile(path.resolve(catalog)));
+  const packs = 'src/config/CharacterAppearancePacks.js';
+  await f.write(packs, await fs.readFile(path.resolve(packs)));
+  await fs.appendFile(
+    disk(f.root, 'src/main.js'),
+    "\nimport './config/HearthfoldCharacters.js';\n"
+  );
+  const { HEARTHFOLD_CHARACTERS } = require('../../src/config/HearthfoldCharacters.js');
+  const key = randomBytes(32);
+  const entries = [];
+  for (const { id, model } of HEARTHFOLD_CHARACTERS) {
+    const bytes = encryptProtectedAsset(syntheticGlb(), {
+      key,
+      keyId: model.protectedKeyId,
+      assetId: id,
+    });
+    await f.write(model.path, bytes);
+    entries.push({ assetId: id, encryptedSha256: hash(bytes) });
+  }
+  const record = 'assets/animated-sprites/source-packs/characters/HEARTHFOLD-PILOT.json';
+  await f.write(
+    record,
+    JSON.stringify({
+      id: 'hearthfold-characters',
+      keyId: 'hearthfold-v1',
+      inGamePackagingApproved: true,
+      files: entries,
+    })
+  );
+  await f.write(
+    'assets/protected/unregistered.ttasset',
+    await fs.readFile(disk(f.root, HEARTHFOLD_CHARACTERS[0].model.path))
+  );
+  const result = await f.build('with-characters');
+  assert.deepEqual(
+    result.files
+      .filter((f) => f.source.startsWith('assets/protected/'))
+      .map((f) => f.source)
+      .sort(),
+    HEARTHFOLD_CHARACTERS.map((c) => c.model.path).sort()
+  );
+  assert.ok(!result.files.some((f) => f.source === record));
+  const first = disk(f.root, HEARTHFOLD_CHARACTERS[0].model.path);
+  await fs.copyFile(disk(f.root, HEARTHFOLD_CHARACTERS[1].model.path), first);
+  await assert.rejects(f.build('mismatched'), /recorded integrity check/);
+  await fs.unlink(first);
+  await assert.rejects(f.build('missing'), /protected model is missing/);
+});
+
 test('a referenced protected model must exist before a frontend release can be built', async (t) => {
   const f = await fixture(t);
   await fs.appendFile(

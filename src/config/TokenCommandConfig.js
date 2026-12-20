@@ -1,5 +1,5 @@
 import { MANUAL_ACTIONS, RADIAL_EMOTES } from './HumanoidActionCatalog.js';
-import { HEARTHFOLD_CREATURE_PILOT, NATIVE_CREATURE_ACTIONS } from './HearthfoldCreaturePilot.js';
+import { HEARTHFOLD_CHARACTERS, NATIVE_CREATURE_ACTIONS } from './HearthfoldCharacters.js';
 import { CONDITION_ICONS, conditionLabel } from './ConditionAppearance.js';
 import {
   FLIGHT_ELEVATION_STEPS,
@@ -90,7 +90,7 @@ const DEFAULT_COMMANDS = [
 export const TOKEN_COMMANDS = DEFAULT_COMMANDS;
 
 const nativeCommands = new Map(
-  HEARTHFOLD_CREATURE_PILOT.map(({ id, emotes }) => [
+  HEARTHFOLD_CHARACTERS.map(({ id, emotes }) => [
     id,
     TOKEN_COMMANDS.filter((action) => action.id !== 'emotes' || emotes.length).map((action) =>
       action.id === 'emotes' ? { ...action, subActions: emotes } : action

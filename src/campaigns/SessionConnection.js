@@ -48,28 +48,43 @@ export async function sessionJSON(fetch, url, options = {}) {
   return data;
 }
 
-export async function getLocalProtectedAssetKey(
+async function localAssetRequest(
   identity,
   campaignId,
-  keyId,
+  endpoint,
+  fields,
   { fetch = globalThis.fetch, baseURL = globalThis.location.href } = {}
 ) {
   if (
     identity?.localProtectedAssets !== true ||
     typeof identity.csrf !== 'string' ||
     typeof campaignId !== 'string' ||
-    !campaignId ||
-    !isProtectedAssetId(keyId)
+    !campaignId
   )
     throw new Error('Local protected-asset access is unavailable');
-  const result = await sessionJSON(fetch, new URL('api/protected-asset-key', baseURL).href, {
+  return sessionJSON(fetch, new URL(endpoint, baseURL).href, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'X-TavernTable-Host': identity.csrf,
     },
-    body: JSON.stringify({ campaignId, keyId }),
+    body: JSON.stringify({ campaignId, ...fields }),
   });
+}
+
+export function getLocalCharacterModelPacks(identity, campaignId, options) {
+  return localAssetRequest(identity, campaignId, 'api/character-model-packs', {}, options);
+}
+
+export async function getLocalProtectedAssetKey(identity, campaignId, keyId, options) {
+  if (!isProtectedAssetId(keyId)) throw new Error('Local protected-asset access is unavailable');
+  const result = await localAssetRequest(
+    identity,
+    campaignId,
+    'api/protected-asset-key',
+    { keyId },
+    options
+  );
   if (
     !result ||
     typeof result !== 'object' ||

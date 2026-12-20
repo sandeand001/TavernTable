@@ -211,19 +211,31 @@ Restart the local host after changing server code or bundled resource manifests.
   only record of the creature type, the DM roster saves it before removal.
   If that save fails, the token stays on the map.
   Create a character with a name, a sprite from the **Creature type** dropdown,
-  and a PC/NPC type. Mannequin is selected by default; open the dropdown to
-  see all available appearances.
-  The available appearances include Mannequin, Knight, Mutant, Female Archer,
-  Armored Knight, Zombie, female and male Elves and Orcs, Imp, and Puglin,
-  using one shared humanoid animation and movement pipeline. The six Quaternius
-  appearances require configured protected-model access.
+  and a PC/NPC type. Mannequin is selected by default. Browse **Heroes,
+  Townsfolk, Enemies, Bosses, or Creatures**, or type part of a name or
+  category. Use the arrow keys and **Enter** to choose, or **Escape** to
+  cancel the search. For example, `knight` finds both Knight and Knight
+  (Hearthfold). A category is a browsing aid, not a class or allegiance.
+  With both protected art packs available there are **91 appearances**:
+  the six built-ins, six Quaternius models and all 79 Hearthfold designs.
+  Only available packs are listed; browsing does not load their models.
   NPCs are grouped as Friendly, Neutral or Hostile. The appearance is saved
   before placement and survives reopening and JSON backups.
   The picker shows public appearance names, including **Zombie**, rather than
   exposing legacy internal IDs.
 
-  **Local animated creature pilot:** an explicitly enabled test host offers
-  all 20 rigged Hearthfold appearances. The review board includes farm animals,
+  Humanoids keep empty wrists aligned with the forearm and fingers gently
+  curled at rest and at a walk. Running uses a loose fist. This is shared
+  across appearances and does not replace gestures, climbing poses or the
+  grip of a hand holding equipment.
+
+  **Hearthfold appearances** are available in ordinary authorized local and cloud
+  campaigns, without enabling a review host. The 79 designs include 15 creatures,
+  30 enemies, 10 bosses, 14 townsfolk and 10 heroes. The local sample campaign
+  **Hearthfold all 79 review** puts the entire roster on one saved map:
+  bosses at the back, enemies in the middle, creatures on the left,
+  townsfolk on the right, and heroes in front. The smaller boards remain available.
+  The original review board includes farm animals,
   wild creatures, three undead models, the mimic, slime and bosses. **Zombie
   (Hearthfold)** is separate from the existing Zombie. Click a creature, then
   a free square to move. The giant rat scurries, and the mimic and slime hop.
@@ -239,7 +251,24 @@ Restart the local host after changing server code or bundled resource manifests.
   Their walking, running and gestures retain their authored motion. These
   appearances do not grant sheet abilities, humanoid equipment mounts, or
   humanoid combat animations.
-  The 59 static-only models are not enabled.
+  Bandit, Cultist and Dark Knight have their own **Hearthfold enemy rig review**
+  board with idle, walk and run. Use **Character Sheet → Pace → Run** to try
+  the faster gait. **Lich** and **Undead Knight** have a separate
+  **Hearthfold boss rig review** board with the same controls. They retain
+  their larger model sizes. **Hearthfold remaining boss review** contains
+  Demon Lord, Forest Guardian, Giant, Goblin Warchief, Golem Titan and
+  Vampire Lord. The Demon Lord and Vampire Lord sample sheets have a 60 ft
+  fly speed: right-click for **Take flight**, click an empty square to fly
+  forward, then **Lower** to land. Picking either appearance on another
+  sheet does not grant flight. **Hearthfold encounter enemy review** contains the
+  Goblin, Kobold, Skeleton, Necromancer and Ogre. All five can walk and run;
+  the Kobold's tail follows its stride and the Ogre has a heavier gait.
+  The **Hearthfold bestiary review**, **Hearthfold townsfolk review**, and
+  **Hearthfold hero review** boards contain the final 19 enemies, 14 townsfolk,
+  and 10 heroes. Gargoyle, Harpy and Imp can flap, fly forward, and land.
+  The Ghost drifts above the floor at both paces and can also fly. Only their
+  review sheets are granted flight; a hero appearance does not choose a class
+  or add equipment.
   See [pilot setup and provenance](docs/ASSET-INGESTION.md#local-native-creature-pilot).
 - The DM can assign PCs or NPCs to several players, at creation or afterward.
   Players see only assigned roster records. A DM-designated placement area
@@ -2301,7 +2330,11 @@ header and read-only check/save buttons instead of editable ability boxes.
   ties and adds or removes combatants; **Take turn now** on a sheet starts a turn
   out of order. On the board, the creature whose turn it is stands in a slowly turning
   white segmented ring, outside the gold selection ring, so the active creature is
-  easy to spot even when another creature is selected. The tracker's **-** button
+  easy to spot even when another creature is selected. Both rings fit the creature's
+  resting feet or body base, not its wingspan, tail, or equipment. Target, spell-recipient,
+  flight, and burrow markers use the same fit. The rings stay steady during animation
+  and resize with the creature; occupied squares, reach, and spell areas do not change.
+  The tracker's **-** button
   minimizes it to the round, whose turn it is and **Next turn**; the choice is
   remembered. When the side panels leave little
   room, the order moves to a second row and **Manage** and **End combat** fold

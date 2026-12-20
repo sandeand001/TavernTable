@@ -116,7 +116,12 @@ describe('Selection ring support-surface alignment', () => {
       adapter.gameManager.token3DAdapter = adapter;
       adapter.gameManager.getTerrainHeight = jest.fn(() => 4);
       token.flightActive = true;
-      const overlay = new TargetingOverlay(three, new three.Scene());
+      mesh.userData.__ttIndicatorFootprint = {
+        x: 0.12 * tileSize,
+        z: -0.3 * tileSize,
+        scale: 1.6 * tileSize,
+      };
+      const overlay = new TargetingOverlay(three, new three.Scene(), adapter.gameManager);
       const update = async () => {
         await adapter._showSelectionIndicator(token);
         const positions = targetingPositions(adapter.gameManager, [token.id]);
@@ -376,9 +381,16 @@ describe('Selection ring support-surface alignment', () => {
 describe('Combat turn ring', () => {
   test('shares the selection ring wall placement and moves to the next creature', async () => {
     const { adapter, token, mesh } = fixture();
+    mesh.userData.__ttIndicatorFootprint = { x: 0.2, z: 0, scale: 2 };
     await adapter._showSelectionIndicator(token);
     await adapter.setTurnIndicator(token.id);
     const turn = token.__ttTurnIndicator;
+    const backing = turn.children[0].geometry.parameters;
+    const selectionRing = token.__ttSelectionIndicator;
+    expect(backing.innerRadius * turn.scale.x).toBeGreaterThan(
+      selectionRing.geometry.parameters.outerRadius * selectionRing.scale.x
+    );
+    const largeRadius = backing.outerRadius * turn.scale.x;
     expect(turn.parent).toBe(mesh);
     expect(turn.visible).toBe(true);
     turn.updateWorldMatrix(true, false);
@@ -392,11 +404,13 @@ describe('Combat turn ring', () => {
     expect(normal.angleTo(selection.normal)).toBeLessThan(1e-6);
     const next = { id: 'next', world: { x: 0, y: 0, z: 0 }, __threeMesh: new three.Group() };
     next.__threeMesh.userData.__tt3DToken = true;
+    next.__threeMesh.userData.__ttIndicatorFootprint = { x: 0, z: 0, scale: 0.5 };
     adapter.gameManager.placedTokens.push(next);
     await adapter.setTurnIndicator('next');
     expect(token.__ttTurnIndicator).toBeUndefined();
     expect(mesh.children).not.toContain(turn);
     expect(next.__ttTurnIndicator).toBe(turn);
+    expect(backing.outerRadius * turn.scale.x).toBeCloseTo(largeRadius / 4);
     await adapter.setTurnIndicator(null);
     expect(turn.parent).toBeNull();
     expect(next.__ttTurnIndicator).toBeUndefined();

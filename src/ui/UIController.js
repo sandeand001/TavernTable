@@ -47,6 +47,7 @@ import CloudSaveFeedback from './campaigns/CloudSaveFeedback.js';
 import { ensureSession } from './sessions/SessionLogin.js';
 import SessionConnection, {
   createLocalProtectedAssetKeyProvider,
+  getLocalCharacterModelPacks,
 } from '../campaigns/SessionConnection.js';
 import CloudAccountLogin, {
   consumeCloudInvitation,
@@ -1228,9 +1229,11 @@ async function startCampaignApplication() {
         services.saveFeedback.bindAutosave(autosave);
       }
     }
+    let loadCharacterPacks;
     if (cloudMode) {
       const store = workspace.store;
       const campaignId = manager.campaign.id;
+      loadCharacterPacks = () => store.getCharacterModelPacks(campaignId);
       manager.modelAssetCache.setProtectedAssetKeyProvider((keyId) =>
         store.getProtectedAssetKey(campaignId, keyId)
       );
@@ -1243,9 +1246,20 @@ async function startCampaignApplication() {
         }
       });
     } else if (identity?.localProtectedAssets === true) {
+      loadCharacterPacks = () => getLocalCharacterModelPacks(identity, manager.campaign.id);
       manager.modelAssetCache.setProtectedAssetKeyProvider(
         createLocalProtectedAssetKeyProvider(identity, manager.campaign.id)
       );
+    }
+    if (loadCharacterPacks) {
+      try {
+        await manager.modelAssetCache.refreshCharacterModelPacks(loadCharacterPacks);
+      } catch (error) {
+        new ErrorHandler().handle(error, ERROR_SEVERITY.WARNING, ERROR_CATEGORY.INITIALIZATION, {
+          component: 'CharacterAppearances',
+          operation: 'loadAvailability',
+        });
+      }
     }
     syncCharacterModelAvailability(manager);
     pauseControls();

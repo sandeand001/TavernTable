@@ -3,6 +3,48 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as three from 'three';
 import { LoadingManager } from 'three';
+import {
+  CHARACTER_DEFINITIONS,
+  hasCharacterAppearanceProvider,
+  CHARACTER_CATEGORIES,
+} from '../../../src/config/CharacterCatalog.js';
+
+test('character appearances use only confirmed packs; late availability cannot restore revoked art', async () => {
+  const cache = new ModelAssetCache(),
+    provider = jest.fn();
+  cache.setProtectedAssetKeyProvider(provider);
+  const choices = () =>
+    CHARACTER_DEFINITIONS.filter((x) => hasCharacterAppearanceProvider(x.id, cache));
+  for (const [packs, count] of [
+    [[], 6],
+    [['hearthfold-v1'], 85],
+    [['quaternius-character-v1'], 12],
+    [['hearthfold-v1', 'quaternius-character-v1'], 91],
+  ]) {
+    await cache.refreshCharacterModelPacks(async () => ({ version: 1, packs }));
+    expect(choices()).toHaveLength(count);
+  }
+  expect(CHARACTER_CATEGORIES.map((c) => choices().filter((x) => x.category === c).length)).toEqual(
+    [18, 14, 33, 10, 16]
+  );
+  expect(provider).not.toHaveBeenCalled();
+  await expect(
+    cache.refreshCharacterModelPacks(async () => ({ version: 1, packs: ['unknown'] }))
+  ).rejects.toThrow('invalid');
+  expect(cache.characterPackError).toContain('Could not check');
+  expect(choices()).toHaveLength(6);
+  let resolve;
+  const pending = cache.refreshCharacterModelPacks(
+    () =>
+      new Promise((r) => {
+        resolve = r;
+      })
+  );
+  cache.setProtectedAssetKeyProvider(null);
+  resolve({ version: 1, packs: ['hearthfold-v1'] });
+  await pending;
+  expect(choices()).toHaveLength(6);
+});
 
 test('a rejected in-flight model load is retired so the next request retries', async () => {
   const cache = new ModelAssetCache();

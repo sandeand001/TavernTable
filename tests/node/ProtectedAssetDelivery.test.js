@@ -2404,7 +2404,8 @@ test('key delivery requires a current authenticated owner or joined member', asy
     store,
     allowedOrigins: ['http://127.0.0.1:4300'],
     protectedAssetKeys: {
-      get: (id) => (id === 'fixture-pack-v1' || /^batch-[0-9]+$/.test(id) ? key : null),
+      get: (id) =>
+        ['fixture-pack-v1', 'hearthfold-v1'].includes(id) || /^batch-[0-9]+$/.test(id) ? key : null,
     },
   });
   const server = http.createServer((request, response) => {
@@ -2419,6 +2420,14 @@ test('key delivery requires a current authenticated owner or joined member', asy
   await once(server, 'listening');
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const url = `http://127.0.0.1:${server.address().port}/api/cloud/campaigns/${campaignId}/protected-asset-key`;
+  const packs = (uid, seat, generation) =>
+    fetch(new URL('character-model-packs', url), {
+      headers: {
+        Authorization: `Bearer ${uid}`,
+        [CLOUD_ACCESS_SEAT_HEADER]: seat,
+        [CLOUD_ACCESS_GENERATION_HEADER]: String(generation),
+      },
+    });
   const request = (uid, seat, generation, keyId = 'fixture-pack-v1') =>
     fetch(url, {
       method: 'POST',
@@ -2439,6 +2448,10 @@ test('key delivery requires a current authenticated owner or joined member', asy
     assert.equal(response.status, 200);
     assert.match(response.headers.get('cache-control'), /no-store/);
     assert.deepEqual((await response.json()).result, { version: 1, keyId: 'fixture-pack-v1', key });
+    const availability = await packs(uid, seat, generation);
+    assert.equal(availability.status, 200);
+    assert.match(availability.headers.get('cache-control'), /no-store/);
+    assert.deepEqual((await availability.json()).result, { version: 1, packs: ['hearthfold-v1'] });
   }
   assert.equal((await request('stranger', seatId, 1)).status, 404);
   assert.equal((await request('invalid', seatId, 1)).status, 401);
@@ -2466,10 +2479,15 @@ test('key delivery requires a current authenticated owner or joined member', asy
   slowAccess = false;
   members.delete('player');
   const revoked = await request('player', seatId, 1);
+  assert.equal((await packs('player', seatId, 1)).status, 404);
   assert.equal(revoked.status, 404);
   assert.equal(JSON.stringify(await revoked.json()).includes(key), false);
   handler = createCloudHttpHandler({ access, store, allowedOrigins: ['http://127.0.0.1:4300'] });
   const unavailable = await request('owner', 'owner', 0);
+  assert.deepEqual((await (await packs('owner', 'owner', 0)).json()).result, {
+    version: 1,
+    packs: [],
+  });
   assert.equal(unavailable.status, 503);
   assert.equal((await unavailable.json()).code, 'protected-assets-unavailable');
 });

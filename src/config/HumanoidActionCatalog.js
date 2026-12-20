@@ -1,5 +1,5 @@
 import { HEAVY_BLADE_VISUALS } from './WeaponVisualCatalog.js';
-import { NATIVE_CREATURE_ACTIONS } from './HearthfoldCreaturePilot.js';
+import { NATIVE_CREATURE_ACTIONS } from './HearthfoldCharacters.js';
 
 function clip(file, loop = 'repeat', metadata = {}) {
   return {

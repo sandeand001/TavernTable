@@ -1,40 +1,170 @@
 // Runs inside a real, empty local campaign in both the pilot and its browser test.
-async function placeCreaturePilot() {
+async function placeCreaturePilot(review = 'animated') {
   const gm = window.gameManager;
   const { library } = gm.characterServices;
   if (!gm.modelAssetCache.creaturePilot || gm.placedTokens.length || library.list().length)
     throw new Error('The creature pilot requires an empty, opted-in local campaign.');
   const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-  const { HEARTHFOLD_CREATURE_PILOT } = await import('/src/config/HearthfoldCreaturePilot.js');
+  const {
+    HEARTHFOLD_CHARACTERS,
+    HEARTHFOLD_PACK_CREATURES,
+    HEARTHFOLD_FITTED_ENEMIES,
+    HEARTHFOLD_FIRST_BOSS_PAIR,
+    HEARTHFOLD_REMAINING_BOSSES,
+    HEARTHFOLD_ENCOUNTER_ENEMIES,
+    HEARTHFOLD_REMAINING_ENEMIES,
+    HEARTHFOLD_TOWNSFOLK,
+    HEARTHFOLD_HEROES,
+  } = await import('/src/config/HearthfoldCharacters.js');
+  const { HUMANOID_CHARACTER_DEFINITIONS } = await import('/src/config/CharacterCatalog.js');
   const rows = [
     ['dragon', 'giant-rat', 'giant-spider', 'giant-snake', 'spider-queen'],
     ['bear', 'boar', 'cow', 'horse', 'sheep'],
     ['ghoul', 'mummy', 'zombie', 'mimic', 'slime'],
     ['wolf', 'dog', 'pig', 'chicken', 'bat'],
   ];
-  const cells = new Map(
-    rows.flatMap((row, z) => row.map((slug, x) => [`hearthfold-${slug}`, [4 + 4 * x, 5 + 4 * z]]))
-  );
+  const undead = HEARTHFOLD_PACK_CREATURES.filter(({ category }) => category === 'Enemies');
+  const handCast = [
+    ...HUMANOID_CHARACTER_DEFINITIONS,
+    ...undead,
+    ...HEARTHFOLD_FITTED_ENEMIES,
+    ...HEARTHFOLD_FIRST_BOSS_PAIR,
+    ...HEARTHFOLD_REMAINING_BOSSES,
+    ...HEARTHFOLD_ENCOUNTER_ENEMIES,
+  ];
+  const layouts = {
+    'complete-roster': { cast: HEARTHFOLD_CHARACTERS, zoom: 1.15 },
+    animated: { cast: HEARTHFOLD_PACK_CREATURES, zoom: 1.25 },
+    enemies: { cast: HEARTHFOLD_FITTED_ENEMIES, zoom: 2.8, cell: (i) => [9 + 3 * i, 12] },
+    'encounter-enemies': {
+      cast: HEARTHFOLD_ENCOUNTER_ENEMIES,
+      zoom: 1.95,
+      cell: (i) => [8 + 4 * (i % 3) + 2 * Math.floor(i / 3), 10 + 5 * Math.floor(i / 3)],
+    },
+    bosses: { cast: HEARTHFOLD_FIRST_BOSS_PAIR, zoom: 2.65, cell: (i) => [10 + 4 * i, 12] },
+    'remaining-bosses': {
+      cast: HEARTHFOLD_REMAINING_BOSSES,
+      zoom: 1.55,
+      cell: (i) => [6 + 6 * (i % 3), 8 + 7 * Math.floor(i / 3)],
+    },
+    'remaining-enemies': {
+      cast: HEARTHFOLD_REMAINING_ENEMIES,
+      zoom: 1.28,
+      cell: (i) => [4 + 4 * (i % 5), 6 + 4 * Math.floor(i / 5)],
+    },
+    townsfolk: {
+      cast: HEARTHFOLD_TOWNSFOLK,
+      zoom: 1.5,
+      cell: (i) => [4 + 4 * (i % 5), 8 + 4 * Math.floor(i / 5)],
+    },
+    heroes: {
+      cast: HEARTHFOLD_HEROES,
+      zoom: 1.7,
+      cell: (i) => [6 + 3 * (i % 5), 10 + 4 * Math.floor(i / 5)],
+    },
+    hands: {
+      cast: handCast,
+      zoom: 1.55,
+      cell: (i) => [3 + 3 * (i % 7), 4 + 4 * Math.floor(i / 7)],
+    },
+  };
+  if (!Object.hasOwn(layouts, review)) throw new Error('Unknown creature review set.');
+  const { cast, zoom, cell } = layouts[review];
+  const combined = review === 'complete-roster';
+  const cells = new Map();
+  if (combined) {
+    gm.resizeGrid(38, 36);
+    const packBosses = HEARTHFOLD_PACK_CREATURES.filter(({ category }) => category === 'Bosses');
+    const beasts = HEARTHFOLD_CHARACTERS.filter(({ category }) => category === 'Creatures');
+    // Keep the dragon's wings towards the middle, clear of the dice panel.
+    const bosses = [
+      ...HEARTHFOLD_FIRST_BOSS_PAIR,
+      ...packBosses.reverse(),
+      ...HEARTHFOLD_REMAINING_BOSSES,
+    ];
+    const enemies = [
+      ...undead,
+      ...HEARTHFOLD_FITTED_ENEMIES,
+      ...HEARTHFOLD_ENCOUNTER_ENEMIES,
+      ...HEARTHFOLD_REMAINING_ENEMIES,
+    ];
+    // At the opening camera angle, increasing X comes forward and decreasing Z goes right.
+    const section = (entries, x, z, columns, rowGap, columnGap) =>
+      entries.forEach(({ id }, i) =>
+        cells.set(id, [x + rowGap * Math.floor(i / columns), z - columnGap * (i % columns)])
+      );
+    section(bosses, 4, 31, 5, 6, 7);
+    section(enemies, 15, 31, 10, 3, 3);
+    section(beasts, 25, 32, 5, 3, 3);
+    section(HEARTHFOLD_TOWNSFOLK, 25, 15, 5, 3, 3);
+    section(HEARTHFOLD_HEROES, 35, 31, 10, 3, 3);
+  } else if (cell) cast.forEach(({ id }, i) => cells.set(id, cell(i)));
+  else
+    rows.forEach((row, z) =>
+      row.forEach((slug, x) => cells.set(`hearthfold-${slug}`, [4 + 4 * x, 5 + 4 * z]))
+    );
+  const occupied = new Set([...cells.values()].map(([x, z]) => `${x},${z}`));
   if (
-    cells.size !== HEARTHFOLD_CREATURE_PILOT.length ||
-    HEARTHFOLD_CREATURE_PILOT.some(({ id }) => !cells.has(id))
+    cells.size !== cast.length ||
+    occupied.size !== cast.length ||
+    cast.some(({ id }) => !cells.has(id))
   )
     throw new Error('Each pilot appearance needs its own review cell.');
-  for (const { id: appearance, label } of HEARTHFOLD_CREATURE_PILOT) {
+  for (const { id: appearance, label } of cast) {
     const [x, z] = cells.get(appearance);
     const id = await library.create(label, { tokenAppearance: appearance, characterKind: 'npc' });
-    const flySpeed = { 'hearthfold-bat': 30, 'hearthfold-dragon': 60 }[appearance];
+    const flySpeed = {
+      'hearthfold-bat': 30,
+      'hearthfold-dragon': 60,
+      ...(combined || review === 'remaining-bosses'
+        ? { 'hearthfold-demon-lord': 60, 'hearthfold-vampire-lord': 60 }
+        : {}),
+      ...(combined || review === 'remaining-enemies'
+        ? {
+            'hearthfold-gargoyle': 60,
+            'hearthfold-harpy': 40,
+            'hearthfold-imp': 40,
+            'hearthfold-ghost': 40,
+          }
+        : {}),
+    }[appearance];
     if (flySpeed) {
       const { fallTraits } = library.get(id);
-      await library.edit(id, { fallTraits: { ...fallTraits, flySpeed } });
+      await library.edit(id, {
+        fallTraits: {
+          ...fallTraits,
+          flySpeed,
+          ...(appearance === 'hearthfold-ghost' ? { hover: true } : {}),
+        },
+      });
     }
     await placeSavedCharacter(gm, id, x, z, { appearance });
   }
-  await gm.token3DAdapter.setSelectedToken(
-    gm.placedTokens.find((t) => t.type === 'hearthfold-bear')
-  );
-  gm.threeSceneManager.setCameraTarget(12.5, 11.5, 0);
-  gm.threeSceneManager.setZoom(1.25);
+  if (combined) {
+    gm.campaignView?.focus(null);
+    await gm.token3DAdapter.setSelectedToken(null);
+    const manager = gm.threeSceneManager,
+      tile = gm.spatial.tileWorldSize;
+    manager.restoreView({
+      ...manager.snapshotView(),
+      target: { x: 17 * tile, y: 0.6 * tile, z: 18 * tile },
+      yaw: 0.09,
+      pitch: Math.PI * 0.275,
+      zoom,
+      isometric: true,
+      topDown: false,
+      manualLock: true,
+    });
+    gm.sceneAutosave.changed('camera');
+  } else {
+    await gm.token3DAdapter.setSelectedToken(
+      gm.placedTokens.find(
+        (t) => t.type === (review === 'animated' ? 'hearthfold-bear' : cast[0].id)
+      )
+    );
+    gm.threeSceneManager.setCameraTarget(12.5, review === 'animated' ? 11.5 : 12.5, 0);
+    gm.threeSceneManager.setZoom(zoom);
+  }
   await gm.sceneAutosave.flush();
 }
 
@@ -282,4 +412,82 @@ async function measureSnakeGait(role) {
   return { maxOffset, minWidth, maxWidth, wave: maxX - minX, duration: clip.duration };
 }
 
-module.exports = { placeCreaturePilot, measureRestingCanine, sampleSnakeNeck, measureSnakeGait };
+function countGownIntersections(id) {
+  const gm = window.gameManager,
+    ad = gm.token3DAdapter,
+    { three } = gm.threeSceneManager;
+  const t = gm.placedTokens.find((t) => t.type === id),
+    skin = t.__threeMesh.getObjectByProperty('isSkinnedMesh', true);
+  const { position, skinWeight, skinIndex } = skin.geometry.attributes,
+    ix = skin.geometry.index.array;
+  const bones = skin.skeleton.bones,
+    count = position.count;
+  const influence = (i, accept) => {
+    let sum = 0;
+    for (let k = 0; k < 4; k++)
+      if (accept(bones[skinIndex.getComponent(i, k)].name)) sum += skinWeight.getComponent(i, k);
+    return sum;
+  };
+  const height = skin.geometry.boundingBox.max.y - skin.geometry.boundingBox.min.y;
+  const legs = [],
+    fabric = [],
+    used = new Set();
+  const posed = Array.from({ length: count }, () => new three.Vector3());
+  const parts = posed.map((_, i) => {
+    if (position.getY(i) > height * 0.34 || position.getY(i) < height * 0.11) return null;
+    if (influence(i, (n) => n.startsWith('drape_')) > 0.25) return fabric;
+    if (influence(i, (n) => /^(thigh|calf)_/.test(n)) > 0.8) return legs;
+    return null;
+  });
+  for (let i = 0; i < ix.length; i += 3) {
+    const ids = Array.from(ix.subarray(i, i + 3)),
+      part = parts[ids[0]];
+    if (!part || !ids.every((j) => parts[j] === part)) continue;
+    ids.forEach((j) => used.add(j));
+    part.push({ points: ids.map((j) => posed[j]), box: new three.Box3() });
+  }
+  if (!legs.length || !fabric.length)
+    throw new Error(`Missing separate leg or skirt surfaces on ${id}`);
+  const ray = new three.Ray(),
+    hit = new three.Vector3();
+  const cuts = (edges, [a, b, c]) =>
+    edges.some((p, i) => {
+      ray.origin.copy(p);
+      ray.direction.subVectors(edges[(i + 1) % 3], p);
+      const length = ray.direction.length();
+      if (!length) return false;
+      ray.direction.divideScalar(length);
+      return ray.intersectTriangle(a, b, c, false, hit) && hit.distanceTo(p) < length;
+    });
+  const data = ad._tokenAnimationData.get(t);
+  ad._setAnimation(t, 'run', { immediate: true, force: true });
+  const action = data.actions.run;
+  let crossings = 0;
+  action.paused = true;
+  for (let i = 0; i < 16; i++) {
+    action.time = (action.getClip().duration * i) / 16;
+    data.mixer.update(0);
+    t.__threeMesh.updateMatrixWorld(true);
+    for (const j of used) skin.getVertexPosition(j, posed[j]);
+    for (const face of [...legs, ...fabric]) face.box.setFromPoints(face.points);
+    for (const leg of legs)
+      if (
+        fabric.some(
+          (skirt) =>
+            skirt.box.intersectsBox(leg.box) &&
+            (cuts(leg.points, skirt.points) || cuts(skirt.points, leg.points))
+        )
+      )
+        crossings++;
+  }
+  action.paused = false;
+  return crossings;
+}
+
+module.exports = {
+  placeCreaturePilot,
+  measureRestingCanine,
+  sampleSnakeNeck,
+  measureSnakeGait,
+  countGownIntersections,
+};

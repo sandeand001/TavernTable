@@ -240,7 +240,7 @@ test('protected character appearances match their encrypted provenance records',
   }
 });
 
-test('all twenty animated pilot appearances match their recorded protected models', () => {
+test('all animated pilot appearances match their recorded protected models', () => {
   const record = JSON.parse(
     fs.readFileSync(
       path.resolve(
@@ -254,7 +254,16 @@ test('all twenty animated pilot appearances match their recorded protected model
   );
   const source = normalizeAssetSource(record);
   const native = CHARACTER_DEFINITIONS.filter(({ model }) => model.rig === 'native-creature');
-  expect(native).toHaveLength(20);
+  expect(native).toHaveLength(79);
+  const originals = record.files.map(({ source }) =>
+    path.basename(source).replace('_Anim.glb', '.glb')
+  );
+  expect(new Set(originals).size).toBe(79);
+  const fits = require('../../../tools/animations/hearthfold-roster-fits.json');
+  for (const [name, fit] of Object.entries(fits)) {
+    const index = originals.indexOf(`HF_Chr_${name}_01.glb`);
+    expect(record.files[index]?.sourceSha256).toBe(fit.hash);
+  }
   expect(native.map(({ id }) => id)).toEqual(source.assets);
   expect(record.files.map(({ assetId }) => assetId)).toEqual(source.assets);
   for (const { id, model } of native) {

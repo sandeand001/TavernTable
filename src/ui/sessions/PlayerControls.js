@@ -368,7 +368,8 @@ export default class PlayerControls {
                 : !appearance
                   ? 'This character needs a saved token type.'
                   : !appearanceAvailable
-                    ? 'Protected character models require account or local access.'
+                    ? this.gameManager?.modelAssetCache?.characterPackError ||
+                      'Protected character models require account or local access.'
                     : 'Open the designated area.');
           return renderCharacterCard(character, {
             attributes: `data-player-character="${escape(character.id)}" data-sheet-key="player-character:${escape(character.id)}" title="${ready ? 'Drag onto the map' : escape(reason)}"`,
