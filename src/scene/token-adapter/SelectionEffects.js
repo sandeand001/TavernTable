@@ -7,11 +7,15 @@
  */
 
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
+import { FEET_PER_GRID_SQUARE } from '../../config/TokenMovementConfig.js';
 import CampaignWorld from '../../campaigns/CampaignWorld.js';
 import { changeCampaignView } from '../../campaigns/SceneWorld.js';
 import { groundOverlayHeight } from './MovementRangeOverlay.js';
 import { materialRendersColor } from '../picking/VisibleHits.js';
 import { fitTokenIndicator } from './CreatureIndicatorFootprint.js';
+
+const SELECTION_OUTER_RADIUS = 0.43;
+const STRUCTURE_MIN_RADIUS = 0.47;
 
 // ── Material Creation ──────────────────────────────────────────────
 
@@ -451,9 +455,7 @@ async function _ensureSelectionIndicator(tokenEntry) {
   if (!three || tokenEntry.__threeMesh !== mesh) return null;
   if (tokenEntry.__ttSelectionIndicator) return tokenEntry.__ttSelectionIndicator;
   try {
-    const inner = 0.355;
-    const outer = 0.43;
-    const geometry = new three.RingGeometry(inner, outer, 48);
+    const geometry = new three.RingGeometry(0.355, SELECTION_OUTER_RADIUS, 48);
     const material = new three.MeshBasicMaterial({
       color: this._selectionColor,
       transparent: true,
@@ -534,6 +536,17 @@ function _updateSelectionIndicatorTransform(tokenEntry) {
   if (turn && turn.parent === tokenEntry.__threeMesh) placeIndicator.call(this, tokenEntry, turn);
 }
 
+function onStructure(geometry, world, tileSize) {
+  if (!geometry?.hasVolumes) return false;
+  const scale = FEET_PER_GRID_SQUARE / tileSize;
+  const x = world.x * scale;
+  const z = world.z * scale;
+  if (x < 0 || z < 0 || x >= geometry.widthFeet || z >= geometry.depthFeet) return false;
+  return geometry
+    .getSolidSpansAt(x, z)
+    .some(({ structureId, top }) => structureId && Math.abs(top - world.y * scale) <= 1e-6);
+}
+
 function placeIndicator(tokenEntry, marker) {
   const mesh = tokenEntry?.__threeMesh;
   if (!mesh || !marker) return;
@@ -583,6 +596,14 @@ function placeIndicator(tokenEntry, marker) {
     marker.rotation.y = 0;
     marker.rotation.z = 0;
     fitTokenIndicator(marker, mesh, tileSize, true);
+    // Narrow stances can disappear behind masonry. Keep the original rim reach on
+    // structural supports, scaling the turn ring with it without moving the stance.
+    const minimum = (tileSize * STRUCTURE_MIN_RADIUS) / SELECTION_OUTER_RADIUS;
+    if (
+      marker.scale.x < minimum &&
+      onStructure(this.gameManager.terrainEngine?.geometry, world, tileSize)
+    )
+      marker.scale.setScalar(minimum);
     return;
   }
   fitTokenIndicator(marker, mesh, tileSize, false);

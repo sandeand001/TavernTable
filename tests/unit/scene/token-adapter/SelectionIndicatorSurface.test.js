@@ -76,6 +76,45 @@ afterEach(() => {
 });
 
 describe('Selection ring support-surface alignment', () => {
+  test('keeps small stances readable on a structure without resizing them beneath it', async () => {
+    const { adapter, token, mesh, state, spatial } = fixture(1, 0, 0, 2);
+    state.wallMotion = null;
+    state.phase = 'idle';
+    mesh.rotation.set(0, 0, 0);
+    mesh.scale.setScalar(1);
+    mesh.userData.__ttIndicatorFootprint = { x: 0.08, z: -0.1, scale: 0.75 };
+    adapter.gameManager.terrainEngine = {
+      geometry: {
+        hasVolumes: true,
+        widthFeet: 100,
+        depthFeet: 100,
+        getSolidSpansAt: () => [
+          { id: 'terrain', top: 0 },
+          { structureId: 'tower', top: 7.5 },
+        ],
+      },
+    };
+    await adapter._showSelectionIndicator(token);
+    await adapter.setTurnIndicator(token.id);
+    const ring = token.__ttSelectionIndicator;
+    const turn = token.__ttTurnIndicator;
+    const radius = () => ring.scale.x * ring.geometry.parameters.outerRadius;
+    expect(radius()).toBeCloseTo(0.47 * spatial.tileWorldSize);
+    expect(ringPose(token).center.x).toBeCloseTo(token.world.x + 0.08);
+    expect(turn.children[0].geometry.parameters.innerRadius * turn.scale.x).toBeGreaterThan(
+      radius()
+    );
+    token.world.y = mesh.position.y = 0;
+    adapter._updateSelectionIndicatorTransform(token);
+    expect(ring.scale.x).toBeCloseTo(0.75);
+    expect(turn.scale.x).toBeCloseTo(0.75);
+    mesh.userData.__ttIndicatorFootprint.scale = 3;
+    token.world.y = mesh.position.y = 3;
+    adapter._updateSelectionIndicatorTransform(token);
+    expect(ring.scale.x).toBeCloseTo(3);
+    expect(turn.scale.x).toBeCloseTo(3);
+  });
+
   test('stays above a raised visual floor when the grid uses extra clearance', async () => {
     const { adapter, token, mesh, state } = fixture();
     mesh.rotation.set(0, 0.6, 0);

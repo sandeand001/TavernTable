@@ -17,6 +17,7 @@ jest.mock('../../../src/core/GameManager.js', () => ({
     initialize: jest.fn(async () => {}),
     enableHybridRender: jest.fn(async () => {}),
     is3DModeActive: () => true,
+    modelAssetCache: { hasCharacterModelPack: () => false },
     token3DAdapter: { setSelectedToken: jest.fn(async () => {}) },
     threeSceneManager: { restoreView: jest.fn() },
     placedTokens: [],

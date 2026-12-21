@@ -61,15 +61,9 @@ async function prepareWeaponGrip(adapter, token, hand, three) {
     });
   }
   if (!pose.length) throw new Error('This character rig has no compatible weapon-grip fingers');
-  // Fit the left-hand socket on the neutral rig, not against a torso the resting hand may cross.
-  const fitRoot = left ? data.templateRoot : token.__threeMesh;
-  const fitHand = left ? fitRoot.getObjectByName(side) : hand;
-  const fitPose = left
-    ? pose.map(({ bone, grip }) => ({ bone: fitHand.getObjectByName(bone.name), grip }))
-    : pose;
   const grip = {
     pose,
-    socket: fitWeaponGrip(fitRoot, fitHand, fitPose, data.templateRoot, three),
+    socket: fitWeaponGrip(data.templateRoot, side, pose, three),
   };
   data.weaponGrips.set(side, grip);
   return grip;

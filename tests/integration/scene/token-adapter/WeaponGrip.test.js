@@ -16,6 +16,20 @@ afterEach(() => {
 });
 afterAll(() => restoreFiles());
 
+test('a right hand crossing the torso during first equip still fits the weapon', async () => {
+  const f = await createHumanoidFixture({ animationKeys: ['idle'] });
+  fixtures.push(f);
+  // Force a fresh fit rather than reusing a socket from an earlier pose.
+  f.data.templateRoot = await f.adapter._cloneTemplate(f.data.templateRoot);
+  const hand = f.mesh.getObjectByName('mixamorigRightHand');
+  const chest = f.mesh.getObjectByName('mixamorigSpine2').getWorldPosition(new three.Vector3());
+  hand.position.copy(hand.parent.worldToLocal(chest.clone()));
+  f.token.publicWeaponVisual = 'sword';
+  await f.adapter.refreshTokenWeapon(f.token);
+  expect(f.mesh.getObjectByName('EquippedWeapon').parent).toBe(hand);
+  expect(hand.getWorldPosition(new three.Vector3()).distanceTo(chest)).toBeLessThan(1e-6);
+});
+
 test('illustrated compendium weapons render at their fitted size and move between real carry sockets without a protected pack', async () => {
   const f = await createHumanoidFixture({ animationKeys: ['idle'] });
   fixtures.push(f);

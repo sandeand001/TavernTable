@@ -214,9 +214,12 @@ function solveWeaponGrip(root, hand, pose, three) {
   }
 }
 
-export function fitWeaponGrip(root, hand, pose, template, three) {
+export function fitWeaponGrip(template, side, pose, three) {
+  // Either animated hand can cross the torso. Fit the shared socket on the neutral rig.
+  const hand = template.getObjectByName(side);
+  const fitPose = pose.map(({ bone, grip }) => ({ bone: hand.getObjectByName(bone.name), grip }));
   const authored = pose.map(({ grip }) => grip.clone());
-  const rest = pose.map(({ bone }) => template.getObjectByName(bone.name).quaternion);
+  const rest = fitPose.map(({ bone }) => bone.quaternion);
   const apply = (amount) =>
     pose.forEach(({ grip }, index) => grip.copy(authored[index]).slerp(rest[index], amount));
   if (!fits.has(template)) fits.set(template, new Map());
@@ -230,7 +233,7 @@ export function fitWeaponGrip(root, hand, pose, template, three) {
   for (const relaxation of [0, 0.15, 0.3, 0.45, 0.6, 0.7]) {
     apply(relaxation);
     try {
-      const result = { ...solveWeaponGrip(root, hand, pose, three), relaxation };
+      const result = { ...solveWeaponGrip(template, hand, fitPose, three), relaxation };
       sockets.set(hand.name, result);
       return result;
     } catch (error) {

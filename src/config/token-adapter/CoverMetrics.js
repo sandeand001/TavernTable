@@ -53,7 +53,7 @@ export const COVER_POSES = {
     'src/scene/token-adapter/MeshFactory.js':
       '637da661d527aabd4a004def5b04dc16b3356913404c79d6df76518a5a609654',
     'src/scene/token-adapter/WeaponVisuals.js':
-      '4abecf8979aa735b7eb89c7cbb6af320013bf50a10d360502205e94a24422e7d',
+      '6a33891264f5aa31da16915ebca2a7a85fb851ae8d7e381a2386da6091b2a9bf',
     'src/scene/token-adapter/spatial/RootMotion.js':
       '9979cf7b4115fb76b016e10077127efcde0b5d0a4c55e5f8f47f173afdd71983',
     'tools/measure-cover-poses.js':
