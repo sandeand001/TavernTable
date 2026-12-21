@@ -5,7 +5,11 @@ const { spawn } = require('node:child_process');
 const { test, expect } = require('@playwright/test');
 const { createCanvas, loadImage } = require('canvas');
 const { createCharacter, dragCard } = require('../helpers/browserSavedCharacters.js');
-const { createBrowserContext, openPlayerPage } = require('../helpers/localHostBrowserFixtures.js');
+const {
+  createBrowserContext,
+  modelOpeningTimeout,
+  openPlayerPage,
+} = require('../helpers/localHostBrowserFixtures.js');
 const { loadProtectedAssetKeys } = require('../../tools/cloud/protected-assets.js');
 const {
   placeCreaturePilot,
@@ -2661,27 +2665,31 @@ test('DM, owner and peer agree on carry slots while one equipped weapon is drawn
       join(contexts[1], peerInvite),
     ]);
     const allMounted = async (bone, id = tokenId, prop = 'EquippedWeapon', appearance = null) => {
+      const expected = process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+        ? { bone, appearance: appearance ?? expect.stringMatching(/.+/) }
+        : null;
       await Promise.all(
-        [page, player, peer].map((viewer) =>
-          viewer.waitForFunction(
-            ({ id, bone, prop, appearance, hasArt }) => {
-              const mesh = window.gameManager?.placedTokens.find((t) => t.id === id)?.__threeMesh;
-              if (!mesh) return false;
-              const weapon = mesh.getObjectByName(prop);
-              return hasArt
-                ? !!weapon?.userData.weaponAppearance &&
-                    (!appearance || weapon.userData.weaponAppearance === appearance) &&
-                    weapon.parent?.name === bone
-                : !weapon;
-            },
-            {
-              id,
-              bone,
-              prop,
-              appearance,
-              hasArt: !!process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
-            }
-          )
+        [page, player, peer].map((viewer, index) =>
+          expect
+            .poll(
+              () =>
+                viewer.evaluate(
+                  ({ id, prop }) => {
+                    const token = window.gameManager.placedTokens.find((t) => t.id === id);
+                    if (!token?.__threeMesh) return 'missing mesh';
+                    const weapon = token.__threeMesh.getObjectByName(prop);
+                    return weapon
+                      ? { bone: weapon.parent?.name, appearance: weapon.userData.weaponAppearance }
+                      : null;
+                  },
+                  { id, prop }
+                ),
+              {
+                message: `${['DM', 'owner', 'peer'][index]}: ${id === tokenId ? 'knight' : 'archer'} ${prop}`,
+                timeout: modelOpeningTimeout,
+              }
+            )
+            .toEqual(expected)
         )
       );
     };
