@@ -5,6 +5,7 @@ const { spawn } = require('node:child_process');
 const { test, expect } = require('@playwright/test');
 const { createCanvas, loadImage } = require('canvas');
 const { createCharacter, dragCard } = require('../helpers/browserSavedCharacters.js');
+const { createBrowserContext, openPlayerPage } = require('../helpers/localHostBrowserFixtures.js');
 const { loadProtectedAssetKeys } = require('../../tools/cloud/protected-assets.js');
 const {
   placeCreaturePilot,
@@ -2645,12 +2646,14 @@ test('DM, owner and peer agree on carry slots while one equipped weapon is drawn
       archerId: archer.tokenId,
     };
   });
-  const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
+  const contexts = await Promise.all([
+    createBrowserContext(browser),
+    createBrowserContext(browser),
+  ]);
   try {
     const join = async (context, invite) => {
       const viewer = await context.newPage();
-      await viewer.goto(`${url}/player.html#invite=${encodeURIComponent(invite)}`);
-      await viewer.waitForFunction(() => window.gameManager?.playerApplication);
+      await openPlayerPage(viewer, `${url}/player.html#invite=${encodeURIComponent(invite)}`);
       return viewer;
     };
     const [player, peer] = await Promise.all([
