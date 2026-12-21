@@ -8,7 +8,7 @@ import { escapeHtml } from './escapeHtml.js';
 
 export function weaponChoiceLabel(entry) {
   const slot = weaponCarrySlot(entry);
-  return `${entry.name}${slot ? ` (${slot})` : ''}${weaponAppearanceForEntry(entry) ? '' : ' — no matching Hearthfold model'}`;
+  return `${entry.name}${slot ? ` (${slot})` : ''}${weaponAppearanceForEntry(entry) ? '' : ' — no matching weapon model'}`;
 }
 
 export function openWeaponDrawChoice(ownerDocument, character, catalog, items) {

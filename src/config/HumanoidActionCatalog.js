@@ -1,4 +1,5 @@
 import { HEAVY_BLADE_VISUALS } from './WeaponVisualCatalog.js';
+import { NATIVE_CREATURE_ACTIONS } from './HearthfoldCharacters.js';
 
 function clip(file, loop = 'repeat', metadata = {}) {
   return {
@@ -957,7 +958,9 @@ export const HUMANOID_MOTION_PATHS = new Set(
     .map(({ path }) => path)
 );
 
-const manualActions = new Map(MANUAL_ACTIONS.map((action) => [action.id, action]));
+const manualActions = new Map(
+  [...MANUAL_ACTIONS, ...NATIVE_CREATURE_ACTIONS].map((action) => [action.id, action])
+);
 
 export const RADIAL_EMOTES = Object.freeze([
   ...['action-wave', 'emote-rumba', 'emote-fancy-pose', 'emote-dynamic-pose', 'emote-defeated'].map(

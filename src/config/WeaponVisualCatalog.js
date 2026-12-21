@@ -19,6 +19,8 @@ export const HEAVY_BLADE_VISUALS = Object.freeze(['greatsword', 'greataxe']);
 // Appearance identifies the model; style identifies compatible combat animations.
 const family = (asset, style, slot, length) =>
   Object.freeze({ asset: `hearthfold-weapon-${asset}`, style, slot, length });
+const illustrated = (style, slot, length, options = {}) =>
+  Object.freeze({ illustrated: true, style, slot, length, grip: 0, handleEnd: 0.075, ...options });
 export const WEAPON_APPEARANCES = Object.freeze({
   dagger: family('dagger', 'dagger', 'hip', 0.3),
   shortsword: family('shortsword', 'sword', 'back', 0.48),
@@ -46,21 +48,18 @@ export const WEAPON_APPEARANCES = Object.freeze({
   'hand-crossbow': family('crossbow', 'hand-crossbow', 'hip', 0.38),
   'light-crossbow': family('crossbow', 'crossbow', 'back', 0.55),
   'heavy-crossbow': family('crossbow', 'crossbow', 'back', 0.72),
-});
-
-const unmappedSlots = Object.freeze({
-  blowgun: 'back',
-  club: 'hip',
-  dart: 'hip',
-  greatclub: 'back',
-  morningstar: 'hip',
-  musket: 'back',
-  pistol: 'hip',
-  rapier: 'back',
-  sickle: 'hip',
-  sling: 'hip',
-  trident: 'back',
-  whip: 'hip',
+  blowgun: illustrated('blowgun', 'back', 0.72),
+  club: illustrated('club', 'hip', 0.43),
+  dart: illustrated('dart', 'hip', 0.23, { handleEnd: 0.03 }),
+  greatclub: illustrated('greatclub', 'back', 0.85),
+  morningstar: illustrated('morningstar', 'hip', 0.5),
+  musket: illustrated('musket', 'back', 0.85, { stowRoll: Math.PI / 2 }),
+  pistol: illustrated('pistol', 'hip', 0.32, { stowRoll: Math.PI / 2 }),
+  rapier: illustrated('rapier', 'back', 0.67),
+  sickle: illustrated('sickle', 'hip', 0.38),
+  sling: illustrated('sling', 'hip', 0.32),
+  trident: illustrated('trident', 'back', 1.12),
+  whip: illustrated('whip', 'hip', 0.42),
 });
 const proficiencyAliases = Object.freeze({
   'crossbows-heavy': 'heavy-crossbow',
@@ -82,9 +81,7 @@ export function weaponAppearanceForEntry(entry) {
 }
 
 export function weaponCarrySlot(entry) {
-  const key = weaponFamily(entry);
-  if (key && Object.hasOwn(WEAPON_APPEARANCES, key)) return WEAPON_APPEARANCES[key].slot;
-  return key && Object.hasOwn(unmappedSlots, key) ? unmappedSlots[key] : null;
+  return WEAPON_APPEARANCES[weaponAppearanceForEntry(entry)]?.slot ?? null;
 }
 
 const styleMounts = new Map(

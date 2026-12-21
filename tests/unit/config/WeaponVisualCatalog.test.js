@@ -14,6 +14,7 @@ test.each([legacy, revised])(
     const weapons = pack.entries.filter((entry) => entry.kind === 'item' && entry.weapon);
     for (const entry of weapons) {
       expect(weaponCarrySlot(entry)).not.toBeNull();
+      expect(weaponAppearanceForEntry(entry)).not.toBeNull();
       const base = weapons.find(
         (other) =>
           !other.name.includes('+') && other.weapon.proficiency === entry.weapon.proficiency
@@ -25,7 +26,7 @@ test.each([legacy, revised])(
       'longsword',
       'shortsword',
       'spear',
-      null,
+      'sling',
     ]);
   }
 );

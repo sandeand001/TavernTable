@@ -211,6 +211,56 @@ test('target-selection previews retain depth-tested rings alongside persistent f
   overlay.dispose();
 });
 
+test('cached recipient rings follow the displayed stance, size and portrait without resizing locations', () => {
+  const scene = new three.Scene();
+  const model = new three.Group();
+  model.rotation.y = Math.PI / 3;
+  model.scale.setScalar(2);
+  model.userData.__ttIndicatorFootprint = { x: -0.5, z: 0.3, scale: 0.8 };
+  const token = { id: 'flyer', world: { x: 4, y: 0, z: 6 }, __threeMesh: model };
+  const gm = {
+    placedTokens: [token],
+    spatial: { tileWorldSize: 2 },
+    token3DAdapter: { getTokenVisual: (t) => t.__threeMesh },
+  };
+  const overlay = new TargetingOverlay(three, scene, gm);
+  overlay.setViewTransform({ position: { x: 10, y: 2, z: -5 }, yaw: -Math.PI / 2, scale: 0.4 });
+  const origin = overlay.group.localToWorld(new three.Vector3(4, 0, 6));
+  model.position.copy(origin);
+  const board = { tileSize: 5, tokens: [token] };
+  const effects = [
+    { kind: 'flight', targetTokenIds: [token.id] },
+    { kind: 'targets', targetTokenIds: [token.id] },
+    { kind: 'point', origin: token.world },
+  ];
+  const update = () => overlay.update(board, null, null, null, effects);
+  update();
+  const [flight, recipient, location] = overlay.group.getObjectsByProperty('isMesh', true);
+  const check = (ring, center, radius) => {
+    const position = ring.getWorldPosition(new three.Vector3());
+    expect(position.x).toBeCloseTo(center.x);
+    expect(position.z).toBeCloseTo(center.z);
+    const edge = ring.localToWorld(new three.Vector3(ring.geometry.parameters.outerRadius, 0, 0));
+    expect(edge.distanceTo(position)).toBeCloseTo(radius);
+  };
+  for (const multiplier of [2, 0.5]) {
+    model.scale.setScalar(multiplier);
+    update();
+    const center = model.localToWorld(new three.Vector3(-0.5, 0, 0.3));
+    for (const ring of [flight, recipient]) check(ring, center, 0.52 * 0.8 * multiplier);
+    check(location, origin, 0.4);
+  }
+  const portrait = new three.Group();
+  portrait.scale.setScalar(2);
+  portrait.userData.__ttTacticalToken = true;
+  token.__threeMesh = portrait;
+  update();
+  expect(overlay.group.getObjectsByProperty('isMesh', true)).toEqual([flight, recipient, location]);
+  check(flight, origin, 0.52 * 2);
+  check(recipient, origin, 0.52 * 2);
+  overlay.dispose();
+});
+
 test('flight indicators follow ground projections without lifting targeting previews out of the air', () => {
   const overlay = new TargetingOverlay(three, new three.Scene());
   const actor = {

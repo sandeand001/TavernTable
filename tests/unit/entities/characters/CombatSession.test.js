@@ -83,14 +83,15 @@ test('drawing a different equipped item survives restore without changing the sa
   expect(library.get(id).visualWeaponId).toBe(bow);
 });
 
-test('unsupported, unequipped and foreign items cannot be drawn or displace a valid choice', () => {
+test('non-weapons, unequipped and foreign items cannot displace the equipped rapier', () => {
   const id = token.characterSheetId;
   const rapier = library.add(id, 'item:rapier', { equip: true });
   const dagger = library.add(id, 'item:dagger', { equip: true });
+  const shield = library.add(id, 'item:shield', { equip: true });
   const spare = library.add(id, 'item:longsword');
   const foreign = library.add(library.create('Other'), 'item:dagger', { equip: true });
   library.edit(id, { visualWeaponId: rapier });
-  for (const invalid of [rapier, spare, foreign]) {
+  for (const invalid of [shield, spare, foreign]) {
     expect(() => session.setWeaponDrawn(token, true, invalid)).toThrow('currently equipped weapon');
     expect(session.weaponCarry(token).drawn).toBe(false);
   }
@@ -99,7 +100,7 @@ test('unsupported, unequipped and foreign items cannot be drawn or displace a va
   library.equip(id, dagger, false);
   session.restore(saved, [token]);
   library.equip(id, dagger, true);
-  expect(session.weaponCarry(token)).toMatchObject({ itemId: dagger, drawn: false });
+  expect(session.weaponCarry(token)).toMatchObject({ itemId: rapier, drawn: false });
   expect(library.get(id).visualWeaponId).toBe(rapier);
 });
 

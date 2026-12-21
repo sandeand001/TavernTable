@@ -155,7 +155,7 @@ async function _create3DToken(tokenEntry, scene, config, { recordOrientation = t
     });
 
     if (config.motionRootName) container.userData.__ttMotionRootName = config.motionRootName;
-    this._registerRootBones(tokenEntry, container);
+    if (config.rig !== 'native-creature') this._registerRootBones(tokenEntry, container);
 
     container.userData.__ttTintMaterials = this._collectTintTargets(container);
     this._positionMesh(container, tokenEntry);
@@ -356,7 +356,7 @@ async function _loadModelTemplate(typeKey, config) {
         animations = Array.isArray(loaded?.animations) ? loaded.animations : [];
       }
       if (!loaded) return null;
-      const rig = cloneHumanoidRig(loaded, three);
+      const rig = config.rig === 'native-creature' ? null : cloneHumanoidRig(loaded, three);
       const templateRoot = new three.Group();
       templateRoot.name = `TokenTemplate:${type}`;
       templateRoot.add(loaded);
@@ -378,6 +378,7 @@ async function _loadModelTemplate(typeKey, config) {
       const desired = span * margin;
       const maxXZ = Math.max(size.x, size.z, 0.0001);
       let scaleFactor = config.scale;
+      if (config.normalization === 'metres') scaleFactor = tileSize / 1.524;
       if (!Number.isFinite(scaleFactor) || scaleFactor <= 0) {
         const extent = config.normalization === 'height' ? Math.max(size.y, 0.0001) : maxXZ;
         scaleFactor = desired / extent;
@@ -472,6 +473,7 @@ function _syncTokenSize(tokenEntry) {
   this._refreshLocomotionTimeScales(tokenEntry);
   mesh.updateMatrixWorld?.(true);
   this._updateSelectionIndicatorTransform(tokenEntry);
+  this._positionBurrowMarker(tokenEntry);
 }
 
 function _applyCommonMetadata(mesh, tokenEntry, options = {}) {

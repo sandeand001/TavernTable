@@ -144,36 +144,70 @@ test('Create Character opens the in-app form and closing returns focus without c
   expect(library.create).not.toHaveBeenCalled();
 });
 
-test('a fresh creature dropdown offers every standard appearance with Mannequin selected', () => {
+test('a fresh creature dropdown groups available models and defaults to Mannequin', () => {
   roster.root.querySelector('[data-create-character]').click();
-  const picker = roster.createForm.querySelector('select[aria-label="Creature type"]');
-  expect(picker).not.toBeNull();
-  expect(picker.selectedOptions[0].textContent).toBe('Mannequin');
+  const picker = roster.createForm.querySelector('[role="combobox"]');
+  expect(picker.value).toBe('Mannequin');
+  picker.click();
   expect(
-    [...picker.options].filter((option) => !option.disabled).map((option) => option.textContent)
-  ).toEqual(['Mannequin', 'Knight', 'Mutant', 'Female Archer', 'Armored Knight', 'Zombie']);
+    [...roster.createForm.querySelectorAll('[role="group"]')].map((group) => [
+      group.getAttribute('aria-label'),
+      [...group.querySelectorAll('[role="option"]')].map((o) => o.textContent),
+    ])
+  ).toEqual([
+    ['Heroes', ['Armored Knight', 'Female Archer', 'Knight', 'Mannequin']],
+    ['Enemies', ['Mutant', 'Zombie']],
+  ]);
 });
 
-test('the creature dropdown adds protected appearances when available and clears a revoked choice', () => {
+test('search survives refresh, uses display names instead of legacy IDs and clears a revoked choice', () => {
   roster.root.querySelector('[data-create-character]').click();
-  const picker = roster.createForm.elements.namedItem('tokenAppearance');
-  picker.value = 'knight';
-  const hasProtectedAssetKeyProvider = jest.fn().mockReturnValue(true);
-  gm.modelAssetCache = { hasProtectedAssetKeyProvider };
+  const input = roster.createForm.querySelector('[role="combobox"]'),
+    field = roster.createForm.elements.tokenAppearance;
+  const hasCharacterModelPack = jest.fn().mockReturnValue(true);
+  gm.modelAssetCache = { hasCharacterModelPack };
   roster.render();
-  expect(picker.value).toBe('knight');
-  expect(
-    [...picker.options]
-      .filter((option) => option.value.startsWith('quaternius-'))
-      .map((option) => option.textContent)
-  ).toEqual(['Elf (female)', 'Elf (male)', 'Orc (female)', 'Orc (male)', 'Imp', 'Puglin']);
+  input.value = '  MoNk ';
+  input.dispatchEvent(new Event('input'));
+  roster.render();
+  const options = () => [...roster.createForm.querySelectorAll('[role="option"]')];
+  expect(options().map((e) => e.textContent)).toEqual(['Monk']);
+  expect(field.value).toBe('');
+  options()[0].click();
+  expect(field.value).toBe('hearthfold-monk');
+  hasCharacterModelPack.mockReturnValue(false);
+  roster.render();
+  expect(field.value).toBe('');
+  expect(input.validity.valueMissing).toBe(true);
+  expect(roster.createForm.textContent).toContain('no longer available');
+  input.click();
+  expect(options().some((e) => e.dataset.id === 'hearthfold-monk')).toBe(false);
+});
 
-  picker.value = 'quaternius-elf-female';
-  hasProtectedAssetKeyProvider.mockReturnValue(false);
+test('filtering by group, no results and Escape do not submit or overwrite the chosen model', () => {
+  roster.root.querySelector('[data-create-character]').click();
+  gm.modelAssetCache = { hasCharacterModelPack: () => true };
   roster.render();
-  expect(picker.querySelector('option[value^="quaternius-"]')).toBeNull();
-  expect(picker.value).toBe('');
-  expect(picker.validity.valueMissing).toBe(true);
+  const input = roster.createForm.querySelector('[role="combobox"]');
+  const filter = (value) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  };
+  const key = (value) =>
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true })
+    );
+  filter('boss');
+  expect(roster.createForm.querySelectorAll('[role="option"]')).toHaveLength(10);
+  filter('misspelled dragon');
+  expect(roster.createForm.textContent).toContain('No matching appearances.');
+  expect(roster.createForm.elements.tokenAppearance.value).toBe('');
+  key('Enter');
+  expect(input.validity.valid).toBe(false);
+  key('Escape');
+  expect(input.value).toBe('Mannequin');
+  expect(roster.createForm.isConnected).toBe(true);
+  expect(library.create).not.toHaveBeenCalled();
 });
 
 test('collapsed PC, NPC and disposition groups survive refreshes and filtering', () => {
@@ -279,12 +313,11 @@ test('a failed appearance save leaves the only known sprite on the map', async (
 });
 
 test('the creature picker names the model Zombie while retaining legacy saved appearance compatibility', async () => {
-  const option = roster.createForm.querySelector(
-    'select[name="tokenAppearance"] option[value="monk"]'
-  );
-  expect(option.label).toBe('Zombie');
+  roster.createForm.querySelector('[role="combobox"]').click();
+  const option = roster.createForm.querySelector('[role="option"][data-id="monk"]');
+  expect(option.textContent).toBe('Zombie');
   roster.createForm.elements.name.value = 'Walker';
-  roster.createForm.elements.tokenAppearance.value = option.value;
+  option.click();
   roster.createForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await settle();
   expect(library.create).toHaveBeenCalledWith(
@@ -374,17 +407,36 @@ test('saved appearances survive a fresh roster and existing tokens remain dragga
 });
 
 test('invalid or inaccessible token choices do not create partial character records', async () => {
-  const hasProtectedAssetKeyProvider = jest.fn().mockReturnValue(true);
-  gm.modelAssetCache = { hasProtectedAssetKeyProvider };
+  const hasCharacterModelPack = jest.fn().mockReturnValue(true);
+  gm.modelAssetCache = { hasCharacterModelPack };
   roster.render();
   roster.createForm.elements.name.value = 'Unavailable';
   roster.createForm.elements.tokenAppearance.value = 'quaternius-elf-female';
-  hasProtectedAssetKeyProvider.mockReturnValue(false);
+  hasCharacterModelPack.mockReturnValue(false);
   roster.createForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await settle();
   expect(library.create).not.toHaveBeenCalled();
   expect(roster.status.textContent).toContain('available creature type');
   expect(GameErrors.input).toHaveBeenCalled();
+});
+
+test('a failed protected model preflight leaves creation open without a partial record', async () => {
+  gm.modelAssetCache = { hasCharacterModelPack: (id) => id === 'hearthfold-v1' };
+  gm.token3DAdapter.prepareTokenAppearance = jest
+    .fn()
+    .mockRejectedValue(new Error('Character model could not be loaded'));
+  roster.root.querySelector('[data-create-character]').click();
+  roster.createForm.elements.name.value = 'Failed model';
+  const search = roster.createForm.querySelector('[role="combobox"]');
+  search.value = 'hero';
+  search.dispatchEvent(new Event('input'));
+  roster.createForm.querySelector('[data-id="hearthfold-cleric"]').click();
+  roster.createForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await settle();
+  expect(gm.token3DAdapter.prepareTokenAppearance).toHaveBeenCalledWith('hearthfold-cleric');
+  expect(library.create).not.toHaveBeenCalled();
+  expect(roster.createStatus.textContent).toContain('could not be loaded');
+  expect(roster.createForm.isConnected).toBe(true);
 });
 
 test('the DM can assign one NPC to several players without changing its character data', async () => {

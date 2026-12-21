@@ -219,8 +219,17 @@ export default class RadialMenu {
     this._applyActiveState(commandId);
   }
 
-  setActionAvailability(availability, { preserveSubmenu = false } = {}) {
-    if (preserveSubmenu && sameJsonValue(this._actionAvailability, availability)) return;
+  setActionAvailability(
+    availability,
+    { preserveSubmenu = false, actions = this._configuredActions } = {}
+  ) {
+    if (
+      preserveSubmenu &&
+      actions === this._lastActions &&
+      sameJsonValue(this._actionAvailability, availability)
+    )
+      return;
+    this._lastActions = actions;
     const submenu = preserveSubmenu && this._activeSubmenu;
     const focused = this.root.ownerDocument.activeElement?.dataset;
     const focusId =
@@ -229,7 +238,7 @@ export default class RadialMenu {
         : null;
     this._actionAvailability = { ...availability };
     this._clearSubmenu();
-    this.actions = this._configuredActions
+    this.actions = actions
       .filter((action) => availability[action.id]?.visible ?? !action.hidden)
       .map((action) =>
         availability[action.id]?.allowed === false
@@ -499,7 +508,7 @@ export default class RadialMenu {
     this._activeSubmenu = { actionId: meta.action.id };
     this._setSegmentRetracted(meta.action.id, true);
     const totalSpan =
-      meta.action.id === 'statuses' || meta.action.id === 'emotes'
+      subActions.length > 1 && (meta.action.id === 'statuses' || meta.action.id === 'emotes')
         ? 360
         : Math.min(360, Math.max(meta.end - meta.start, subActions.length * 24));
     const firstAngle = (meta.start + meta.end - totalSpan) / 2;

@@ -43,6 +43,9 @@ import { preparePlantedStance } from './PlantedAttackStep.js';
 import { usesCarriedWeaponVisual } from './WeaponCarryMotion.js';
 import { prepareMagicMissiles } from './MagicMissiles.js';
 import { prepareSpellPlayback } from './SpellImpactPlayback.js';
+import { nativeCreatureClip } from './NativeCreatureClip.js';
+import { prepareLocomotionHands } from './LocomotionHands.js';
+import { measureIndicatorFootprint } from './CreatureIndicatorFootprint.js';
 
 const EAGER_ANIMATION_BATCH_SIZE = 4;
 const GROUND_LOCOMOTION_KEYS = new Set([
@@ -79,6 +82,7 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
         step.restoreAttackStep = null;
       }
       adapter._restoreWeaponGrip(tokenEntry);
+      hands?.restore();
       const manual = adapter._manualAnimationStates.get(tokenEntry);
       const preparation = manual?.preparation;
       const result = super.update(delta);
@@ -92,8 +96,9 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
           manual.preparation = null;
         }
       }
-      adapter._applyWeaponGrip(tokenEntry);
       const data = adapter._tokenAnimationData.get(tokenEntry);
+      if (!manual && !step && !tokenEntry.openingHold && !tokenEntry.surfaceHold) hands?.apply();
+      adapter._applyWeaponGrip(tokenEntry);
       const recovery = data?.pendingHitRecovery;
       if (recovery && recovery.action.getEffectiveWeight() <= 1e-6) {
         data.pendingHitRecovery = null;
@@ -118,7 +123,10 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
   for (let index = 0; index < eager.length; index += EAGER_ANIMATION_BATCH_SIZE) {
     const batch = await Promise.all(
       eager.slice(index, index + EAGER_ANIMATION_BATCH_SIZE).map(async ([key, descriptor]) => {
-        const clip = await this._resolveAnimationClip(descriptor, null, clipOptions);
+        const clip =
+          config.rig === 'native-creature'
+            ? nativeCreatureClip(templateBundle.animations, descriptor)
+            : await this._resolveAnimationClip(descriptor, null, clipOptions);
         if (!clip) throw new Error(`Configured character animation is unavailable: ${key}`);
         return [key, clip];
       })
@@ -129,6 +137,14 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
     const fallback = this._selectPrimaryClip(templateBundle?.animations);
     if (fallback) loaded.idle = this._cloneClip(fallback);
   }
+  container.userData.__ttIndicatorFootprint = templateBundle.indicatorFootprint ??=
+    measureIndicatorFootprint(
+      templateBundle.template,
+      loaded.idle,
+      templateBundle.tileWorldSize,
+      this._rootBones.get(tokenEntry)
+    );
+  this._updateSelectionIndicatorTransform(tokenEntry);
   const rawTraversalClimb = loaded.climb;
   const preparedClimbs = this._prepareClimbRootMotion(tokenEntry, loaded);
   for (const key of ['climb', 'climbWall', 'climbWallDown', 'climbRecover', 'ledgeHang']) {
@@ -143,6 +159,7 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
     actions[key] = action;
     clips[key] = clip.duration;
   }
+  const hands = prepareLocomotionHands(container, actions);
   const landingContactTimes = {};
   for (const key of ['fall', 'hardLanding', 'fallToRoll', 'proneLanding', 'prone']) {
     const contactTime = animationsConfig[key]?.contactTime;
@@ -153,6 +170,8 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
     landingContactTimes[key] = contactTime;
   }
   const animationData = {
+    nativeCreature: config.rig === 'native-creature',
+    weaponGrips: hands?.weaponGrips,
     mixer,
     actions,
     clips,
@@ -690,6 +709,8 @@ async function _ensureTokenAnimation(tokenEntry, descriptor, { beforeApply } = {
   const data = this._tokenAnimationData.get(tokenEntry);
   if (!data) throw new Error('Creature animations are not ready yet');
   if (data.actions[descriptor.key]) return;
+  if (data.nativeCreature)
+    throw new Error(`This creature has no native ${descriptor.key} animation`);
   let clip = await this._resolveAnimationClip(descriptor, null, data.clipOptions);
   const three = await this._getThree();
   if (this._tokenAnimationData.get(tokenEntry) !== data || !tokenEntry.__threeMesh)

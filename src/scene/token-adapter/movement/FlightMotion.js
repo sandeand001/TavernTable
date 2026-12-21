@@ -176,6 +176,9 @@ function getFlightCommandAvailability(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
     (kind === 'takeoff' ? !flying : flying);
   const unavailable = (reason) => ({ visible, allowed: false, reason });
   if (!visible) return unavailable('This flight command is not available.');
+  const data = this._tokenAnimationData.get(token);
+  if (data?.nativeCreature && !data.actions.fly)
+    return unavailable('This pilot appearance has no native flight animation.');
   if (token.swimActive || token.burrowActive)
     return unavailable('Leave the movement medium before flying.');
   if (this.gameManager.campaignWorld && token.mapId !== this.gameManager.campaignMapId)
@@ -929,6 +932,7 @@ function beginFlightMove(token, points, range = null, { outdoorAccess = false } 
   const job = {
     token,
     flight: true,
+    takingOff: !token.flightActive,
     outdoorAccess,
     physical,
     flightSpeed: movementSpeed(flightCharacter.call(this, token), 'fly'),
@@ -982,7 +986,20 @@ function beginFlightSegment(state, job) {
     duration: Math.max(Math.hypot(dx, point.world.y - start.y, dz) / speed, 0.16),
   };
   state.phase = 'flight';
-  this._setAnimation(state.token, horizontal ? 'fly' : 'hover', {
+  const data = this._tokenAnimationData.get(state.token);
+  let clip = horizontal ? 'fly' : 'hover';
+  if (!horizontal && job.index === 1 && job.takingOff && data.actions.takeoff) clip = 'takeoff';
+  else if (
+    !horizontal &&
+    data.actions.land &&
+    point.world.y < start.y &&
+    Math.abs(
+      point.world.y - groundHeight.call(this, point.gridX, point.gridY, point.world.y, point.world)
+    ) < 1e-7
+  )
+    clip = 'land';
+  if (clip === 'takeoff' || clip === 'land') state.flightMotion.duration = data.clips[clip];
+  this._setAnimation(state.token, clip, {
     fadeIn: 0.25,
     fadeOut: 0.25,
   });

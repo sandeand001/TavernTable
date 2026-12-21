@@ -766,7 +766,10 @@ export default class CloudAccountConnection {
       (!isCloudAccessScope(accessScope) ||
         !(
           (method === 'GET' &&
-            resource === `campaigns/${accessScope.campaignId}/participant-access`) ||
+            responseType === 'json' &&
+            ['participant-access', 'character-model-packs'].some(
+              (suffix) => resource === `campaigns/${accessScope.campaignId}/${suffix}`
+            )) ||
           (['GET', 'POST'].includes(method) &&
             accessScope.role === 'member' &&
             resource === `campaigns/${accessScope.campaignId}/assigned-characters`) ||

@@ -2445,6 +2445,57 @@ body.right-sidebar-collapsed #game-container {
   display: none;
 }
 
+.appearance-picker {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.appearance-picker-field {
+  display: flex;
+  align-items: stretch;
+}
+
+.appearance-picker-field input {
+  flex: 1;
+  min-width: 0;
+}
+
+.appearance-picker [role='listbox'] {
+  max-height: min(15rem, 32vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--menu-control-color, CanvasText);
+  background: var(--menu-control-background, Canvas);
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+}
+
+.appearance-picker [role='group'] > strong,
+.appearance-picker [role='option'] {
+  display: block;
+  padding: 5px 10px;
+}
+
+.appearance-picker [role='option'] {
+  padding-inline-start: 18px;
+  cursor: pointer;
+}
+
+.appearance-picker [role='option']:hover,
+.appearance-picker [role='option'][data-active] {
+  outline: 2px solid currentcolor;
+  outline-offset: -2px;
+}
+
+.appearance-picker [aria-selected='true']::after {
+  content: ' \2713';
+}
+
+.appearance-picker small:empty {
+  display: none;
+}
+
 /* Biome families use the menu blade's scrollbar. */
 .biome-menu {
   display: grid;

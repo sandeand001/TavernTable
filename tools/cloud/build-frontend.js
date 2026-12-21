@@ -15,6 +15,7 @@ const {
   HUMANOID_MOTION_SHA256,
 } = require('../../src/config/token-adapter/HumanoidMotionDigest.js');
 const { isProtectedAssetFile } = require('../public-files.js');
+const { HEARTHFOLD_CHARACTERS } = require('../../src/config/HearthfoldCharacters.js');
 
 const COMPATIBILITY = Object.freeze({ runtime: 1, participant: 1, privateCache: 1 });
 // Hosting only applies this rewrite when a bookmarked release no longer exists.
@@ -160,7 +161,42 @@ function stringReferences(tree) {
   return references;
 }
 
-async function runtimeAssetSelection(root) {
+async function hearthfoldCharacterHashes(root) {
+  const record = JSON.parse(
+    await fs.readFile(
+      path.join(
+        root,
+        'assets',
+        'animated-sprites',
+        'source-packs',
+        'characters',
+        'HEARTHFOLD-PILOT.json'
+      ),
+      'utf8'
+    )
+  );
+  if (
+    record.id !== 'hearthfold-characters' ||
+    record.inGamePackagingApproved !== true ||
+    !Array.isArray(record.files) ||
+    record.files.length !== HEARTHFOLD_CHARACTERS.length
+  )
+    throw invalid('Missing approved in-game Hearthfold character records');
+  const hashes = new Map();
+  for (const [i, { id, model }] of HEARTHFOLD_CHARACTERS.entries()) {
+    const file = record.files[i];
+    if (
+      file?.assetId !== id ||
+      !validDigest(file.encryptedSha256) ||
+      model.protectedKeyId !== record.keyId
+    )
+      throw invalid('Invalid protected character provenance: ' + id);
+    hashes.set(model.path, file.encryptedSha256);
+  }
+  return hashes;
+}
+
+async function runtimeAssetSelection(root, characterHashes) {
   const references = new Set();
   for (const relative of RUNTIME_ASSET_SOURCES) {
     const text = await fs.readFile(await sourceFile(root, relative), 'utf8');
@@ -169,6 +205,7 @@ async function runtimeAssetSelection(root) {
     ))
       if (value) references.add(value);
   }
+  for (const source of characterHashes.keys()) references.add(source);
   const referenceValues = [...references];
   for (const source of referenceValues.filter((value) => value.startsWith('assets/protected/'))) {
     try {
@@ -349,10 +386,10 @@ async function applicationSources(root, html) {
   }
 }
 
-async function publicAssets(root) {
+async function publicAssets(root, characterHashes) {
   const motion = await fileDigest(await sourceFile(root, HUMANOID_MOTION_FILE));
   if (motion.sha256 !== HUMANOID_MOTION_SHA256) throw invalid('Invalid humanoid motion pack');
-  const runtimeAssets = await runtimeAssetSelection(root);
+  const runtimeAssets = await runtimeAssetSelection(root, characterHashes);
   const selected = new Set(FIXED_ASSETS);
   for (const source of runtimeAssets.files) selected.add(source);
   const manifest = JSON.parse(
@@ -557,12 +594,18 @@ async function buildCloudFrontend({ root, output, runtime }) {
   const runtimeDigest = digest(JSON.stringify(runtime));
   const html = await fs.readFile(await sourceFile(root, 'index.html'), 'utf8');
   const application = await applicationSources(root, html);
-  const assets = await publicAssets(root);
+  const characterHashes = application.sources.has('src/config/HearthfoldCharacters.js')
+    ? await hearthfoldCharacterHashes(root)
+    : new Map();
+  const assets = await publicAssets(root, characterHashes);
   const inputs = new Set(['index.html', ...application.sources, ...assets.files]);
   const files = [];
   for (const source of [...inputs].sort()) {
     const filename = await sourceFile(root, source);
-    files.push({ source, filename, ...(await fileDigest(filename)) });
+    const actual = await fileDigest(filename);
+    if (characterHashes.has(source) && actual.sha256 !== characterHashes.get(source))
+      throw invalid('Protected character failed its recorded integrity check: ' + source);
+    files.push({ source, filename, ...actual });
   }
   const release = digest(
     JSON.stringify({

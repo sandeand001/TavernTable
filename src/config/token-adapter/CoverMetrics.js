@@ -31,31 +31,33 @@ export const COVER_POSES = {
     'assets/protected/quaternius-puglin.ttasset':
       'b805bb008f1791a96673f3876b05019a8b5bceab66b56f26814ac01845be779f',
     'src/config/CharacterCatalog.js':
-      '6f1256740c3ccbb903c151fd8e140a26b1fbbcac0e5a4852cce05036c3e5fa1e',
+      '18e271f478623f391a7b02e5247cf98a431e6015062460fd1ad8c66235cf7085',
     'src/config/HumanoidActionCatalog.js':
-      '6776e515df27749d5386bbb4daaa99abdb315bcf25d3547ded4c733aa3874808',
+      'e6407251c1fee5dcd99b8088b1242fcebff112172e1e28d0af31d41734063afa',
     'src/config/WeaponVisualCatalog.js':
-      'ce20c9f6a8558db95afbec937bcaf62f09f6dc968e3783b83c40a741d95eb98a',
+      'f67f9aeb0b4fcde4e9b53b34c6e84a967586469a2d72c094b32a046e19d937a9',
     'src/config/token-adapter/HumanoidMotionDigest.js':
       'febad3cb9693131c3edef460eba22753b577994ccc4c63735206c0389f3b8010',
     'src/config/token-adapter/MannequinConfig.js':
       '32e48e770a7fa010ca54b11b8aadf2a07e9e0996eebbc19e578aacc1212f06e8',
     'src/scene/token-adapter/AnimationController.js':
-      '1b3b49f27eec739d1f72b3e13fa41cc23f872de3a1cc62374c2fcbb61cc1251e',
+      'a170779da0fd3333ef8366f2bd9e966d365ff1c1f0a1ac2d98a7922f3bd36b6c',
     'src/scene/token-adapter/HumanoidMotionPack.js':
       '098a3c7ccdb08087d6a5268840f9c387c21c223a0fdcfae3e018dce5970c76a9',
     'src/scene/token-adapter/HumanoidRig.js':
       'ce070d51f4202409d3e00a9f30b8f1ba44db9963d0ed726c7e7f483816a13765',
+    'src/scene/token-adapter/LocomotionHands.js':
+      'fcc42b35d999071589a483c3d0134fde9ba5b26f61cc2185f4c7f6449653cb57',
     'src/scene/token-adapter/ManualActionMotion.js':
-      'f3cd5ba10c4a080371c48d577840d455602f427db950b56362bbabd3eecc1eb1',
+      '3cd4ff4bb532cbf591caaa485298d19ad37de155082af4a03146575df7e413f7',
     'src/scene/token-adapter/MeshFactory.js':
-      '84c82267f84857ee106319179d4f5d94984c7be85fe532b13ace0bf25fbf6e72',
+      '637da661d527aabd4a004def5b04dc16b3356913404c79d6df76518a5a609654',
     'src/scene/token-adapter/WeaponVisuals.js':
-      'd2170f49f3ecf96c981089ce4bbd28dd398d9a484c2bba6b783a21d75799bae3',
+      'd4b40d8e7d40c8ea2576ad7f1700ca2f3daf01e4bbc908b16613dbd2fad10f2f',
     'src/scene/token-adapter/spatial/RootMotion.js':
       '9979cf7b4115fb76b016e10077127efcde0b5d0a4c55e5f8f47f173afdd71983',
     'tools/measure-cover-poses.js':
-      'afd5b5a44b0cb0005ecc16e7552a75faee9a541dfcb73b2302d787ed15b9fdff',
+      '678ec336bd2de75d144a4c4d47d0be251a2807c01a3e928278d0778d9b89ce89',
   },
   metrics: {
     mannequin: {

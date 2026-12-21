@@ -19,6 +19,7 @@ const { recoverRoomVisitsAfterCommit } = require('./room-visit-recovery.js');
 const { loadProtectedAssetKeys } = require('./cloud/protected-assets.js');
 const { SceneryModels } = require('./scenery-models.js');
 const { isProtectedAssetId } = require('../src/core/ProtectedAsset.js');
+const { characterPackAvailability } = require('../src/config/CharacterAppearancePacks.js');
 const { receiptPresentations } = require('../src/scene/token-adapter/SavedPlacements.js');
 
 const operations = new Map([
@@ -111,6 +112,7 @@ async function startLocalHost({
   backupRetain = 20,
   publicOrigin = process.env.TAVERNTABLE_PUBLIC_ORIGIN || null,
   development = false,
+  creaturePilot = process.env.TAVERNTABLE_CREATURE_PILOT === '1',
   protectedAssetKeysFile = process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
   sceneryModels: suppliedSceneryModels = null,
 } = {}) {
@@ -140,6 +142,15 @@ async function startLocalHost({
   }
   root = await fs.realpath(root);
   const protectedAssetKeys = await loadProtectedAssetKeys(root, protectedAssetKeysFile);
+  if (
+    creaturePilot &&
+    (publicOrigin ||
+      process.env.NODE_ENV === 'production' ||
+      !protectedAssetKeys?.get('hearthfold-v1'))
+  )
+    throw new Error(
+      'The creature pilot requires a loopback test host with authorized Hearthfold assets.'
+    );
   dataDirectory = path.resolve(dataDirectory);
   const relativeData = path.relative(root, dataDirectory);
   if (
@@ -280,6 +291,7 @@ async function startLocalHost({
         const sessionProfile = (current) => ({
           ...authority.profile(current),
           ...(localKeyAccess && protectedAssetKeys ? { localProtectedAssets: true } : {}),
+          ...(localKeyAccess && creaturePilot ? { creaturePilot: true } : {}),
         });
         if (url.pathname === '/api/session' && request.method === 'GET') {
           if (!session && development && localKeyAccess)
@@ -326,11 +338,12 @@ async function startLocalHost({
           jsonResponse(response, 200, authority.saveAppearance(session, input));
           return;
         }
-        if (url.pathname === '/api/protected-asset-key') {
+        const packList = url.pathname === '/api/character-model-packs';
+        if (packList || url.pathname === '/api/protected-asset-key') {
           if (request.method !== 'POST') throw failure(405, 'Use POST for protected model access');
           if (!localKeyAccess)
             throw failure(403, 'Local protected models require direct loopback access');
-          if (!protectedAssetKeys) {
+          if (!packList && !protectedAssetKeys) {
             jsonResponse(response, 503, { error: 'Local protected-asset keys are not configured' });
             return;
           }
@@ -343,11 +356,12 @@ async function startLocalHost({
             !input ||
             typeof input !== 'object' ||
             Array.isArray(input) ||
-            Object.keys(input).sort().join(',') !== 'campaignId,keyId' ||
+            Object.keys(input).sort().join(',') !==
+              (packList ? 'campaignId' : 'campaignId,keyId') ||
             typeof input.campaignId !== 'string' ||
             !input.campaignId ||
             input.campaignId.length > 100 ||
-            !isProtectedAssetId(input.keyId)
+            (!packList && !isProtectedAssetId(input.keyId))
           )
             throw failure(400, 'Protected model request is invalid');
           if (identity.role === 'player' && identity.campaignId !== input.campaignId)
@@ -360,6 +374,10 @@ async function startLocalHost({
             throw failure(401, 'This session is no longer authorized');
           if (current.role === 'player' && current.campaignId !== input.campaignId)
             throw failure(403, 'This protected model is not available for that campaign');
+          if (packList) {
+            jsonResponse(response, 200, characterPackAvailability(protectedAssetKeys));
+            return;
+          }
           const key = protectedAssetKeys.get(input.keyId);
           if (key === null) throw failure(404, 'The requested protected model key is unavailable');
           jsonResponse(response, 200, { version: 1, keyId: input.keyId, key });

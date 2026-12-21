@@ -1,6 +1,7 @@
 // ── Imports & Logging Helpers ───────────────────────────────────
 import logger, { LOG_CATEGORY } from '../utils/logger/Logger.js';
 import { loadProtectedAsset } from './ProtectedAsset.js';
+import { readCharacterPackAvailability } from '../config/CharacterAppearancePacks.js';
 import { PROTECTED_SCENERY_MODELS } from '../config/assets/BiomeSceneryAssets.js';
 import { HEARTHFOLD_WEAPON_ASSETS } from '../config/assets/HearthfoldWeaponAssets.js';
 
@@ -85,6 +86,8 @@ class ModelAssetCache {
     this._gltfLoaderCtorPromise = null;
     this._protectedAssetKeyProvider = null;
     this._protectedAccessVersion = 0;
+    this._characterPacks = new Set();
+    this.characterPackError = null;
     const base = 'assets/terrain/3d Assets/OBJ';
     this._registry = {
       'common-broadleaf-1': [`${base}/CommonTree_1.obj`],
@@ -449,6 +452,8 @@ class ModelAssetCache {
       throw new Error('Protected model access requires an account-bound key provider');
     this._protectedAssetKeyProvider = provider;
     this._protectedAccessVersion++;
+    this._characterPacks.clear();
+    this.characterPackError = null;
     for (const [key, descriptor] of Object.entries(this._registry)) {
       if (descriptor?.protectedKeyId !== undefined) {
         this._cache.delete(key);
@@ -459,6 +464,25 @@ class ModelAssetCache {
 
   hasProtectedAssetKeyProvider() {
     return this._protectedAssetKeyProvider !== null;
+  }
+
+  hasCharacterModelPack(id) {
+    return this.hasProtectedAssetKeyProvider() && this._characterPacks.has(id);
+  }
+
+  async refreshCharacterModelPacks(load) {
+    const version = this.protectedAccessVersion;
+    try {
+      const available = readCharacterPackAvailability(await load());
+      if (this.protectedAccessVersion !== version) return;
+      this._characterPacks = available;
+      this.characterPackError = null;
+    } catch (error) {
+      if (this.protectedAccessVersion !== version) return;
+      this._characterPacks.clear();
+      this.characterPackError = `Could not check protected character appearances: ${error.message}`;
+      throw error;
+    }
   }
 
   get protectedAccessVersion() {

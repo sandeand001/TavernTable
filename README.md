@@ -211,16 +211,66 @@ Restart the local host after changing server code or bundled resource manifests.
   only record of the creature type, the DM roster saves it before removal.
   If that save fails, the token stays on the map.
   Create a character with a name, a sprite from the **Creature type** dropdown,
-  and a PC/NPC type. Mannequin is selected by default; open the dropdown to
-  see all available appearances.
-  The available appearances include Mannequin, Knight, Mutant, Female Archer,
-  Armored Knight, Zombie, female and male Elves and Orcs, Imp, and Puglin,
-  using one shared humanoid animation and movement pipeline. The six Quaternius
-  appearances require configured protected-model access.
+  and a PC/NPC type. Mannequin is selected by default. Browse **Heroes,
+  Townsfolk, Enemies, Bosses, or Creatures**, or type part of a name or
+  category. Use the arrow keys and **Enter** to choose, or **Escape** to
+  cancel the search. For example, `knight` finds both Knight and Knight
+  (Hearthfold). A category is a browsing aid, not a class or allegiance.
+  With both protected art packs available there are **91 appearances**:
+  the six built-ins, six Quaternius models and all 79 Hearthfold designs.
+  Only available packs are listed; browsing does not load their models.
   NPCs are grouped as Friendly, Neutral or Hostile. The appearance is saved
   before placement and survives reopening and JSON backups.
   The picker shows public appearance names, including **Zombie**, rather than
   exposing legacy internal IDs.
+
+  Humanoids keep empty wrists aligned with the forearm and fingers gently
+  curled at rest and at a walk. Running uses a loose fist. This is shared
+  across appearances and does not replace gestures, climbing poses or the
+  grip of a hand holding equipment.
+
+  **Hearthfold appearances** are available in ordinary authorized local and cloud
+  campaigns, without enabling a review host. The 79 designs include 15 creatures,
+  30 enemies, 10 bosses, 14 townsfolk and 10 heroes. The local sample campaign
+  **Hearthfold all 79 review** puts the entire roster on one saved map:
+  bosses at the back, enemies in the middle, creatures on the left,
+  townsfolk on the right, and heroes in front. The smaller boards remain available.
+  The original review board includes farm animals,
+  wild creatures, three undead models, the mimic, slime and bosses. **Zombie
+  (Hearthfold)** is separate from the existing Zombie. Click a creature, then
+  a free square to move. The giant rat scurries, and the mimic and slime hop.
+  The Giant Snake slithers at both paces: choose **Run** under **Pace** on
+  its character sheet to slither 70% faster. Right-click for species-specific
+  gestures where supplied,
+  such as Wag tail, Peck, Graze or Threat display. Models without expressive
+  clips have no **Emotes** menu. The sample
+  bat and dragon sheets have flight speed: use **Take flight**, click a free
+  square to fly, and **Lower** to land. The dragon is the reviewed forward-flight
+  edit. At rest the wolf takes one gentle breath every three seconds. The
+  dog also breathes slowly, and both keep their tongues inside the lower lip.
+  Their walking, running and gestures retain their authored motion. The 62
+  Hearthfold characters with hands can carry equipped weapons; the 17 without
+  hands do not display them. Appearance does not grant sheet abilities or
+  additional combat animations.
+  Bandit, Cultist and Dark Knight have their own **Hearthfold enemy rig review**
+  board with idle, walk and run. Use **Character Sheet → Pace → Run** to try
+  the faster gait. **Lich** and **Undead Knight** have a separate
+  **Hearthfold boss rig review** board with the same controls. They retain
+  their larger model sizes. **Hearthfold remaining boss review** contains
+  Demon Lord, Forest Guardian, Giant, Goblin Warchief, Golem Titan and
+  Vampire Lord. The Demon Lord and Vampire Lord sample sheets have a 60 ft
+  fly speed: right-click for **Take flight**, click an empty square to fly
+  forward, then **Lower** to land. Picking either appearance on another
+  sheet does not grant flight. **Hearthfold encounter enemy review** contains the
+  Goblin, Kobold, Skeleton, Necromancer and Ogre. All five can walk and run;
+  the Kobold's tail follows its stride and the Ogre has a heavier gait.
+  The **Hearthfold bestiary review**, **Hearthfold townsfolk review**, and
+  **Hearthfold hero review** boards contain the final 19 enemies, 14 townsfolk,
+  and 10 heroes. Gargoyle, Harpy and Imp can flap, fly forward, and land.
+  The Ghost drifts above the floor at both paces and can also fly. Only their
+  review sheets are granted flight; a hero appearance does not choose a class
+  or add equipment.
+  See [pilot setup and provenance](docs/ASSET-INGESTION.md#local-native-creature-pilot).
 - The DM can assign PCs or NPCs to several players, at creation or afterward.
   Players see only assigned roster records. A DM-designated placement area
   allows them to drag an unplaced character onto a valid floor; the DM can also
@@ -1860,20 +1910,21 @@ lets you choose a drawable weapon without changing that preference. A lone
 drawable weapon needs no prompt. Choosing a different back-mounted weapon
 plays its supported draw and stow animations just like drawing the default.
 **Stow weapon** puts that weapon away before showing the default again.
-Hip weapons and bows still switch mounts without a carry animation. Reopening
+Hip weapons and bows switch mounts without a carry animation. Hearthfold
+humanoids also switch directly between their own hand and belt or back joints;
+their native movement clips are not replaced. Reopening
 a campaign restores the saved mount without replaying a draw. Only one weapon
 can be in hand.
 
-Sprites use protected, low-poly Hearthfold models, including distinct long and
+All 36 base weapons in the 2014 Compendium and all 38 in 2024 have sprite
+visuals. Sprites use protected Hearthfold models for 26 types, including distinct long and
 short swords, daggers, axes, spears, polearms, hammers, maces, staves, bows and
 crossbows. A stowed dagger sits against the right rear of the belt, behind the
 resting arm, with its tip angled back along the thigh. Enhanced items share
-the base weapon's appearance. Weapons without
-a matching Hearthfold appearance are identified on the sheet rather than shown
-as an unrelated weapon. Local development hosts need authorized Hearthfold
-model access; the app never serves the purchased source packs as a fallback.
-The unmatched families are blowgun, club, dart, greatclub, morningstar,
-rapier, sickle, sling, trident and whip, plus the 2024 musket and pistol.
+the base weapon's appearance. Blowgun, club, dart, greatclub, morningstar,
+rapier, sickle, sling, trident, whip, and the 2024 musket and pistol use
+original low-poly props that do not need a protected art pack. They are not
+fallbacks for protected models; those still require authorized Hearthfold access.
 
 Successful standing, grounded weapon attacks and spells also play the matching
 visual action after their rules and resource costs are committed. Unarmed
@@ -2281,7 +2332,11 @@ header and read-only check/save buttons instead of editable ability boxes.
   ties and adds or removes combatants; **Take turn now** on a sheet starts a turn
   out of order. On the board, the creature whose turn it is stands in a slowly turning
   white segmented ring, outside the gold selection ring, so the active creature is
-  easy to spot even when another creature is selected. The tracker's **-** button
+  easy to spot even when another creature is selected. Both rings fit the creature's
+  resting feet or body base, not its wingspan, tail, or equipment. Target, spell-recipient,
+  flight, and burrow markers use the same fit. The rings stay steady during animation
+  and resize with the creature; occupied squares, reach, and spell areas do not change.
+  The tracker's **-** button
   minimizes it to the round, whose turn it is and **Next turn**; the choice is
   remembered. When the side panels leave little
   room, the order moves to a second row and **Manage** and **End combat** fold

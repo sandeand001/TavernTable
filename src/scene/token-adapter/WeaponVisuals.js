@@ -8,6 +8,7 @@ import {
 } from '../../config/HumanoidActionCatalog.js';
 import { fitWeaponGrip, weaponHandleSection, fitWeaponHandleGeometry } from './WeaponGripFit.js';
 import { bindAuthoredBow, makeBow, releaseCombatProp } from './CombatProps.js';
+import { makeCompendiumWeapon } from './CompendiumWeaponModels.js';
 import { handGripFrame, setWorldRotation } from './LimbPose.js';
 import {
   advanceWeaponCarry,
@@ -30,6 +31,11 @@ async function prepareWeaponGrip(adapter, token, hand, three) {
   const data = adapter._tokenAnimationData.get(token);
   const side = hand.name;
   const left = side === 'mixamorigLeftHand';
+  if (data.nativeCreature) {
+    const grip = data.weaponGrips?.get(side);
+    if (!grip) throw new Error(`The native rig has no fitted grip for ${side}`);
+    return grip;
+  }
   if (left && !hand.getObjectByName(`${side}Index1`)) return null;
   data.weaponGrips ??= new Map();
   if (data.weaponGrips.has(side)) return data.weaponGrips.get(side);
@@ -55,15 +61,9 @@ async function prepareWeaponGrip(adapter, token, hand, three) {
     });
   }
   if (!pose.length) throw new Error('This character rig has no compatible weapon-grip fingers');
-  // Fit the left-hand socket on the neutral rig, not against a torso the resting hand may cross.
-  const fitRoot = left ? data.templateRoot : token.__threeMesh;
-  const fitHand = left ? fitRoot.getObjectByName(side) : hand;
-  const fitPose = left
-    ? pose.map(({ bone, grip }) => ({ bone: fitHand.getObjectByName(bone.name), grip }))
-    : pose;
   const grip = {
     pose,
-    socket: fitWeaponGrip(fitRoot, fitHand, fitPose, data.templateRoot, three),
+    socket: fitWeaponGrip(token.__threeMesh, hand, pose, data.templateRoot, three),
   };
   data.weaponGrips.set(side, grip);
   return grip;
@@ -302,6 +302,11 @@ function installMounts(state, drawn, dagger) {
   if (!stowedWeaponMount(state.style)) return;
   state.handMount = captureWeaponMount(state.weapon);
   state.stowedMount = stowedMount(state, dagger);
+  const roll = WEAPON_APPEARANCES[state.appearance]?.stowRoll;
+  if (roll)
+    state.stowedMount.quaternion.multiply(
+      new state.three.Quaternion().setFromAxisAngle(new state.three.Vector3(0, 0, 1), roll)
+    );
   seatCarriedWeapon(state, drawn);
 }
 
@@ -376,8 +381,8 @@ function syncTokenWeaponCarry(token) {
   )
     return;
   if (
-    !canAnimateCarry(this, token) ||
     !usesBackCarryMotion(state) ||
+    !canAnimateCarry(this, token) ||
     this._weaponCarryHolds?.has(token.id)
   ) {
     finishCarry(this, token, state, drawn);
@@ -473,14 +478,14 @@ async function _loadWeaponTemplate(path) {
 }
 
 async function loadMountedWeapon(adapter, token, state) {
-  const { mesh, style, appearance } = state;
+  const { mesh, style, appearance, native } = state;
   const current = () =>
     adapter._weaponSlots.get(token)?.get(state.slot) === state && token.__threeMesh === mesh;
   const presented = () => adapter._weaponVisuals.get(token) === state;
   if (style === 'bow' && !appearance) {
-    const hand = mesh.getObjectByName('mixamorigLeftHand');
-    const hips = mesh.getObjectByName('mixamorigHips');
-    const shoulder = mesh.getObjectByName('mixamorigLeftArm');
+    const hand = mesh.getObjectByName(native ? 'hand_l' : 'mixamorigLeftHand');
+    const hips = mesh.getObjectByName(native ? 'pelvis' : 'mixamorigHips');
+    const shoulder = mesh.getObjectByName(native ? 'upperarm_l' : 'mixamorigLeftArm');
     if (!hand?.isBone || !hips?.isBone || !shoulder?.isBone)
       throw new Error('This character cannot hold the bow');
     const three = await adapter._getThree();
@@ -510,22 +515,34 @@ async function loadMountedWeapon(adapter, token, state) {
   }
   const definition = appearance ? WEAPON_APPEARANCES[appearance] : WEAPON_VISUALS[style];
   const cache = adapter.gameManager.modelAssetCache;
-  if (appearance && !cache?.hasProtectedAssetKeyProvider?.())
+  if (definition.asset && !cache?.hasProtectedAssetKeyProvider?.())
     throw new Error(`Cannot display ${appearance}: Hearthfold model access is unavailable`);
-  const [three, template] = await Promise.all([
+  const [three, source] = await Promise.all([
     adapter._getThree(),
-    appearance ? cache.getModel(definition.asset) : adapter._loadWeaponTemplate(definition.path),
+    definition.asset
+      ? cache.getModel(definition.asset)
+      : definition.illustrated
+        ? null
+        : adapter._loadWeaponTemplate(definition.path),
   ]);
   if (!three) throw new Error('Weapon appearances require Three.js');
   if (!current()) return false;
-  if (!template)
+  if (!source && !definition.illustrated)
     throw new Error(`The equipped weapon model is unavailable: ${appearance ?? style}`);
-  const hand = mesh.getObjectByName(style === 'bow' ? 'mixamorigLeftHand' : 'mixamorigRightHand');
+  const hand = mesh.getObjectByName(
+    style === 'bow'
+      ? native
+        ? 'hand_l'
+        : 'mixamorigLeftHand'
+      : native
+        ? 'hand_r'
+        : 'mixamorigRightHand'
+  );
   if (!hand?.isBone) throw new Error('This character rig cannot attach an equipped weapon');
   const gripPose = await prepareWeaponGrip(adapter, token, hand, three);
   if (!current()) return false;
   if (
-    appearance &&
+    definition.asset &&
     (cache !== adapter.gameManager.modelAssetCache ||
       cache.protectedAccessVersion !== state.accessVersion)
   )
@@ -533,6 +550,7 @@ async function loadMountedWeapon(adapter, token, state) {
   mesh.updateMatrixWorld(true);
   const socket = gripPose?.socket;
   const handScale = hand.getWorldScale(new three.Vector3()).y;
+  const template = definition.illustrated ? makeCompendiumWeapon(appearance) : source;
   const bounds = new three.Box3().setFromObject(template);
   const size = bounds.getSize(new three.Vector3());
   const height = appearance ? Math.max(size.x, size.y, size.z) : size.y;
@@ -550,18 +568,27 @@ async function loadMountedWeapon(adapter, token, state) {
       new three.Matrix4().makeBasis(socket.u, socket.axis, socket.normal)
     );
   const tile = adapter.gameManager.spatial.tileWorldSize;
+  const rest = state.templateRoot;
+  // Native art retains its physical proportions, from child-sized rigs to giants.
+  const unit = native
+    ? rest
+        .getObjectByName('neck_01')
+        .getWorldPosition(new three.Vector3())
+        .distanceTo(rest.getObjectByName('pelvis').getWorldPosition(new three.Vector3())) *
+      (1.524 / 0.62)
+    : tile;
   weapon.scale.setScalar(
-    (definition.length * tile * adapter._getTokenSizeMultiplier(token)) / (height * handScale)
+    (definition.length * unit * adapter._getTokenSizeMultiplier(token)) / (height * handScale)
   );
-  const model = template.clone(true);
-  const mount = appearance ? cache.getModelDescriptor(definition.asset)?.equipment : null;
-  if (appearance && (!(mount?.gripRadius > 0) || !(mount.handleEnd > 0)))
+  const model = definition.illustrated ? template : template.clone(true);
+  const mount = definition.asset ? cache.getModelDescriptor(definition.asset)?.equipment : null;
+  if (definition.asset && (!(mount?.gripRadius > 0) || !(mount.handleEnd > 0)))
     throw new Error(`Missing grip measurements for ${appearance}`);
   const axis = mount && new three.Vector3().fromArray(mount.handleAxis);
   let grip = appearance ? 0 : definition.grip;
   const handleEnd = mount?.handleEnd ?? definition.handleEnd;
   if (style === 'greatsword') {
-    const index = hand.getObjectByName('mixamorigRightHandIndex1');
+    const index = hand.getObjectByName(native ? 'index_01_r' : 'mixamorigRightHandIndex1');
     if (!index?.isBone) throw new Error('The greatsword grip needs the leading knuckle joint');
     const knuckleReach = hand
       .worldToLocal(index.getWorldPosition(new three.Vector3()))
@@ -575,7 +602,13 @@ async function loadMountedWeapon(adapter, token, state) {
         radius: mount.gripRadius,
         axis,
       }
-    : weaponHandleSection(template, grip, three);
+    : definition.illustrated
+      ? {
+          center: new three.Vector3(),
+          radius: model.userData.gripRadius,
+          axis: new three.Vector3(0, 1, 0),
+        }
+      : weaponHandleSection(template, grip, three);
   state.three = three;
   if (HEAVY_BLADE_VISUALS.includes(style) || style === 'axe') {
     weapon.userData.gripRotation = weapon.quaternion.toArray();
@@ -585,10 +618,12 @@ async function loadMountedWeapon(adapter, token, state) {
   const girth = socket ? socket.radius / (section.radius * weapon.scale.y) : 1;
   model.traverse((node) => {
     if (!node.isMesh) return;
-    node.geometry = node.geometry.clone();
-    node.material = Array.isArray(node.material)
-      ? node.material.map((material) => material.clone())
-      : node.material.clone();
+    if (!definition.illustrated) {
+      node.geometry = node.geometry.clone();
+      node.material = Array.isArray(node.material)
+        ? node.material.map((material) => material.clone())
+        : node.material.clone();
+    }
     for (const material of Array.isArray(node.material) ? node.material : [node.material])
       if (!appearance && material.isMeshStandardMaterial)
         material.metalness = Math.min(material.metalness, 0.35);
@@ -607,8 +642,8 @@ async function loadMountedWeapon(adapter, token, state) {
   hand.add(weapon);
   state.grip = gripPose;
   if (style === 'bow') {
-    state.bowHips = mesh.getObjectByName('mixamorigHips');
-    state.bowShoulder = mesh.getObjectByName('mixamorigLeftArm');
+    state.bowHips = mesh.getObjectByName(native ? 'pelvis' : 'mixamorigHips');
+    state.bowShoulder = mesh.getObjectByName(native ? 'upperarm_l' : 'mixamorigLeftArm');
     if (gripPose) state.bowWrist = { source: new three.Quaternion(), applied: false };
   }
   installMounts(
@@ -616,7 +651,7 @@ async function loadMountedWeapon(adapter, token, state) {
     presented() && state.wantedDrawn,
     style === 'dagger'
       ? {
-          template: adapter._tokenAnimationData.get(token).templateRoot,
+          template: rest,
           guard: handleEnd - section.center.y,
           radius: section.radius,
           above: handleEnd - bounds.min.y,
@@ -637,12 +672,14 @@ function cancelTransfer(adapter, token, state) {
 
 async function refreshTokenWeapon(token, character = null, { settle = false } = {}) {
   const mesh = token?.__threeMesh;
-  if (!mesh?.userData?.__tt3DToken) return false;
-  mesh.traverse((node) => {
-    if (node.name === 'Puglin_Stick' || node.name === 'Imp_Mace') node.visible = false;
-  });
-  const desired = desiredLoadout(this, token, character);
   const data = this._tokenAnimationData.get(token);
+  if (!mesh?.userData?.__tt3DToken || (data?.nativeCreature && !data.weaponGrips?.size))
+    return false;
+  if (!data?.nativeCreature)
+    mesh.traverse((node) => {
+      if (node.name === 'Puglin_Stick' || node.name === 'Imp_Mace') node.visible = false;
+    });
+  const desired = desiredLoadout(this, token, character);
   if (data)
     data.combatStanceProfile = Object.hasOwn(token, 'publicCombatStance')
       ? token.publicCombatStance
@@ -668,7 +705,8 @@ async function refreshTokenWeapon(token, character = null, { settle = false } = 
       mesh === state.mesh &&
       state.appearance === row.appearance &&
       state.style === (WEAPON_APPEARANCES[row.appearance]?.style ?? row.style) &&
-      (!row.appearance || (state.cache === cache && state.accessVersion === version))
+      (!WEAPON_APPEARANCES[row.appearance]?.asset ||
+        (state.cache === cache && state.accessVersion === version))
     )
       continue;
     if (state === previous) this._restoreWeaponGrip(token);
@@ -682,11 +720,13 @@ async function refreshTokenWeapon(token, character = null, { settle = false } = 
     if (!state) {
       state = {
         mesh,
+        native: !!data?.nativeCreature,
+        templateRoot: data?.templateRoot,
         slot: row.slot,
         appearance: row.appearance,
         style: WEAPON_APPEARANCES[row.appearance]?.style ?? row.style,
         accessVersion: version,
-        cache: row.appearance ? cache : null,
+        cache: WEAPON_APPEARANCES[row.appearance]?.asset ? cache : null,
         transition: null,
       };
       slots.set(row.slot, state);

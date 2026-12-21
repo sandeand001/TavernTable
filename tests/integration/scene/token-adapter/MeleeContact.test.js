@@ -702,6 +702,8 @@ test.each([
   ['combat-ranged-bow', 'bow', 'arrow', 'hit', {}],
   ['combat-ranged-bow', 'bow', 'arrow', 'miss', {}],
   ['combat-ranged-throw', 'dagger', 'thrown', 'hit', { projectileWeapon: 'dagger' }],
+  ['combat-ranged-throw', 'dart', 'thrown', 'hit', { projectileWeapon: 'dart' }],
+  ['combat-ranged-throw', 'trident', 'thrown', 'hit', { projectileWeapon: 'trident' }],
   ['combat-ranged-throw', 'handaxe', 'thrown', 'hit', { projectileWeapon: 'handaxe' }],
   ['combat-ranged-throw', 'handaxe', 'thrown', 'miss', { projectileWeapon: 'handaxe' }],
   ['combat-ranged-throw', null, 'thrown', 'hit', { projectileWeapon: 'javelin' }],

@@ -13,8 +13,8 @@ import { prepareTokenIndicator } from './SelectionEffects.js';
 
 // ── Constants ───────────────────────────────────────────────
 
-const INNER_RADIUS = 0.5;
-const OUTER_RADIUS = 0.61;
+const INNER_RADIUS = 0.485;
+const OUTER_RADIUS = 0.55;
 const ARC_COUNT = 4;
 const ARC_GAP = Math.PI / 9;
 const SPIN_PER_SECOND = 0.6;
@@ -81,7 +81,7 @@ function buildTurnRing(three) {
   // Board picking skips decorations, so the wider ring never steals clicks from neighbors.
   ring.userData.__ttTokenDecoration = true;
   const backing = new three.Mesh(
-    new three.RingGeometry(INNER_RADIUS - 0.025, OUTER_RADIUS + 0.025, 64),
+    new three.RingGeometry(INNER_RADIUS - 0.015, OUTER_RADIUS + 0.015, 64),
     new three.MeshBasicMaterial({
       color: 0x0b1220,
       transparent: true,

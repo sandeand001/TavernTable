@@ -1,12 +1,15 @@
 import { targetRelation, areaPlacement } from '../../rules/targeting/geometry.js';
 import { targetStatus, affectedAreaTargets } from '../../rules/targeting/assessment.js';
+import { TARGET_RING_RATIO } from '../token-adapter/CreatureIndicatorFootprint.js';
 
 const COLORS = { friendly: 0x60a5fa, hostile: 0xf87171, neutral: 0xfacc15, self: 0x60a5fa };
 
 export default class TargetingOverlay {
-  constructor(three, scene) {
+  constructor(three, scene, gameManager = null) {
     this.three = three;
     this.scene = scene;
+    this.gameManager = gameManager;
+    this.creatureRings = [];
     this.group = new three.Group();
     this.group.name = 'TargetingAndSpellAreas';
     this.group.renderOrder = 6;
@@ -33,6 +36,11 @@ export default class TargetingOverlay {
   }
 
   update(board, actor, profile, selection, effects) {
+    this.updateGeometry(board, actor, profile, selection, effects);
+    this.syncCreatureRings();
+  }
+
+  updateGeometry(board, actor, profile, selection, effects) {
     const passiveSignature =
       actor || profile || selection
         ? null
@@ -50,7 +58,7 @@ export default class TargetingOverlay {
       for (const binding of this.passiveBindings) {
         const token = tokens.get(binding.tokenId);
         const origin = binding.ground ? token.groundWorld || token.world : token.world;
-        binding.mesh.position.set(
+        binding.position.set(
           origin.x + binding.offset.x,
           origin.y + binding.offset.y,
           origin.z + binding.offset.z
@@ -59,6 +67,7 @@ export default class TargetingOverlay {
       return;
     }
     const signature = JSON.stringify({
+      tileSize: board?.tileSize,
       actor,
       profile,
       selection,
@@ -80,11 +89,13 @@ export default class TargetingOverlay {
           if (effect.targetTokenIds.includes(token.id)) {
             const yOffset =
               effect.kind === 'flight' && token.groundWorld ? board.tileSize * 0.015 : 0.025;
-            const mesh = this.ring(
+            const position = this.creatureRing(
+              token.id,
               effect.kind === 'flight' ? token.groundWorld || token.world : token.world,
-              board.tileSize * 0.52,
+              board.tileSize,
               effect.kind === 'flight' ? 0x67e8f9 : 0xa78bfa,
               {
+                radiusRatio: 0.52,
                 depthTest: true,
                 group: indicators,
                 yOffset,
@@ -92,7 +103,7 @@ export default class TargetingOverlay {
             );
             if (passiveSignature !== null)
               this.passiveBindings.push({
-                mesh,
+                position,
                 tokenId: token.id,
                 ground: effect.kind === 'flight',
                 offset: new this.three.Vector3(0, yOffset, 0),
@@ -117,7 +128,7 @@ export default class TargetingOverlay {
       const mesh = this.area(area, spellColor(effect.sourceId), 0.13);
       if (passiveSignature !== null && effect.followCaster)
         this.passiveBindings.push({
-          mesh,
+          position: mesh.position,
           tokenId: effect.casterTokenId,
           ground: false,
           offset: mesh.position
@@ -155,9 +166,10 @@ export default class TargetingOverlay {
           : affected
             ? affected.has(token.id)
             : true;
-      this.ring(
+      this.creatureRing(
+        token.id,
         token.world,
-        board.tileSize * 0.36,
+        board.tileSize,
         selected.has(token.id)
           ? 0x34d399
           : excluded.has(token.id)
@@ -184,6 +196,49 @@ export default class TargetingOverlay {
     group.raycast = () => {};
     this.group.add(group);
     return group;
+  }
+
+  creatureRing(
+    tokenId,
+    origin,
+    tileSize,
+    color,
+    { radiusRatio = TARGET_RING_RATIO, ...style } = {}
+  ) {
+    const mesh = this.ring(origin, tileSize * radiusRatio, color, style);
+    if (!this.gameManager) return mesh.position;
+    const anchor = mesh.position.clone();
+    this.creatureRings.push({ tokenId, mesh, anchor, tileSize });
+    return anchor;
+  }
+
+  syncCreatureRings() {
+    if (!this.creatureRings.length) return;
+    const gm = this.gameManager;
+    const tokens = new Map(gm.placedTokens.map((token) => [token.id, token]));
+    const inverse = (this.viewInverse ??= new this.three.Matrix4())
+      .copy(this.group.matrixWorld)
+      .invert();
+    const basis = (this.indicatorBasis ??= new this.three.Matrix4());
+    for (const { tokenId, mesh, anchor, tileSize } of this.creatureRings) {
+      mesh.position.copy(anchor);
+      const token = tokens.get(tokenId);
+      const visual = token && gm.token3DAdapter?.getTokenVisual?.(token);
+      if (!visual) {
+        mesh.scale.setScalar(1);
+        continue;
+      }
+      visual.updateWorldMatrix(true, false);
+      // The board may use campaign feet while the visual lives in a rotated, map-local view.
+      const m = basis.multiplyMatrices(inverse, visual.matrixWorld).elements;
+      const fit = visual.userData.__ttIndicatorFootprint;
+      const span = fit?.scale ?? (visual.userData.__ttTacticalToken ? 1 : gm.spatial.tileWorldSize);
+      mesh.scale.setScalar((span * Math.hypot(m[0], m[1], m[2])) / tileSize);
+      if (fit) {
+        mesh.position.x += m[0] * fit.x + m[8] * fit.z;
+        mesh.position.z += m[2] * fit.x + m[10] * fit.z;
+      }
+    }
   }
 
   range(origin, distance, color, group = this.group) {
@@ -332,6 +387,7 @@ export default class TargetingOverlay {
   }
 
   clear() {
+    this.creatureRings.length = 0;
     this.signature = '';
     this.passiveSignature = null;
     this.passiveBindings = [];

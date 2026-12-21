@@ -445,17 +445,29 @@ export default class CloudCampaignClientStore {
     return copy(result);
   }
 
+  _requireProtectedIdentity() {
+    this._identity();
+    if (this.connection.account.identity()?.emailVerified !== true)
+      throw failure(
+        403,
+        'email-verification-required',
+        'Verify your email before loading protected models.'
+      );
+  }
+
+  async getCharacterModelPacks(id) {
+    this._requireProtectedIdentity();
+    this._online();
+    const { access } = await this.getParticipantAccess(id);
+    const result = await this._call(this._resource(id, '/character-model-packs'), {
+      accessScope: access,
+    });
+    this._requireProtectedIdentity();
+    return result;
+  }
+
   async getProtectedAssetKey(id, keyId) {
-    const requireVerifiedIdentity = () => {
-      this._identity();
-      if (this.connection.account.identity()?.emailVerified !== true)
-        throw failure(
-          403,
-          'email-verification-required',
-          'Verify your email before loading protected models.'
-        );
-    };
-    requireVerifiedIdentity();
+    this._requireProtectedIdentity();
     this._online();
     const resource = this._resource(id, '/protected-asset-key');
     if (!isProtectedAssetId(keyId))
@@ -488,7 +500,7 @@ export default class CloudCampaignClientStore {
     }
     try {
       const key = await pending;
-      requireVerifiedIdentity();
+      this._requireProtectedIdentity();
       return key;
     } finally {
       if (this.protectedKeyRequests.get(requestId) === pending)

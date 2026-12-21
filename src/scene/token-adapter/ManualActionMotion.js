@@ -1,4 +1,5 @@
 import { getManualAction } from '../../config/HumanoidActionCatalog.js';
+import { supportsVisualAction } from '../../config/CharacterCatalog.js';
 import {
   findCoverWall as physicalCoverWall,
   coverDestination,
@@ -90,6 +91,8 @@ function findCoverWall(token, minimumHeight = 0) {
 function getManualActionAvailability(token, commandId, { approved = false } = {}) {
   const definition = getManualAction(commandId);
   if (!definition) return { allowed: false, reason: 'Unknown creature action.' };
+  if (!supportsVisualAction(token?.type, definition))
+    return { allowed: false, reason: 'This action is not available on this creature rig.' };
   if (
     !approved &&
     this.gameManager.campaignWorld &&

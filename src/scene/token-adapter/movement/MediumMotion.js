@@ -14,6 +14,7 @@ import {
   createPhysicalMediumRange,
 } from '../../../entities/creatures/movement/physicalMediumMovement.js';
 import { TOKEN_3D_MODELS } from '../../../config/token-adapter/MannequinConfig.js';
+import { fitTokenIndicator } from '../CreatureIndicatorFootprint.js';
 
 const epsilon = 1e-7;
 const axes = ['x', 'y', 'z'];
@@ -111,11 +112,21 @@ function createMediumMarker(token, context) {
     mesh.add(marker);
     data.mediumMarker = marker;
   }
-  const point = inFeet(this.getTokenViewPosition(token), context.scale);
-  const ground = context.groundHeight(point) / context.scale;
+  const world = this.getTokenViewPosition(token);
+  const ground = context.groundHeight(inFeet(world, context.scale)) / context.scale;
   if (!Number.isFinite(ground))
     throw new Error('The underground marker lost its native ground projection');
-  data.mediumMarker.position.y = ground - this.getTokenViewPosition(token).y + 0.012;
+  data.mediumMarker.userData.surfaceY = ground + 0.012;
+  this._positionBurrowMarker(token, world);
+}
+
+function positionBurrowMarker(token, world) {
+  const marker = this._tokenAnimationData.get(token)?.mediumMarker;
+  if (!marker) return;
+  const mesh = token.__threeMesh;
+  const point = world ?? this.getTokenViewPosition(token);
+  mesh.worldToLocal(marker.position.set(point.x, marker.userData.surfaceY, point.z));
+  fitTokenIndicator(marker, mesh, this.gameManager.spatial.tileWorldSize, true);
 }
 
 function syncMediumState(token) {
@@ -318,6 +329,7 @@ export function installMediumMotionMethods(prototype) {
   };
   prototype._ensureMediumAnimations = ensureMediumAnimations;
   prototype._advanceMediumMotion = advanceMediumMotion;
+  prototype._positionBurrowMarker = positionBurrowMarker;
   prototype.syncMediumState = syncMediumState;
   prototype._syncMediumVisual = function (token) {
     const mode = getTokenTravelMode(token);

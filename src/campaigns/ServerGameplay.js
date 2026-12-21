@@ -47,7 +47,7 @@ import { movementSpeed } from '../rules/flight.js';
 import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
 import { playerCreatureVisibility } from './CreatureVisibility.js';
 import ServerTargeting from './ServerTargeting.js';
-import { getCharacterDefinition } from '../config/CharacterCatalog.js';
+import { getCharacterDefinition, supportsVisualAction } from '../config/CharacterCatalog.js';
 import { stowedWeaponMount } from '../config/WeaponVisualCatalog.js';
 import { PLAYER_DICE_DEFAULT_COLOR } from '../config/PlayerDiceCatalog.js';
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
@@ -2147,6 +2147,7 @@ export async function executePlayerCommand(
     if (
       !action ||
       action.id !== actionId ||
+      !supportsVisualAction(saved.type, action) ||
       !canPlayerEmote(saved, character, library, runtime.world)
     )
       throw gameplayError(

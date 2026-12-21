@@ -214,7 +214,7 @@ export default class TargetingController {
           if (this.disposed) return;
           const scene = this.gameManager.threeSceneManager?.scene;
           if (!scene?.isScene) throw new Error('Wait for the 3D board before selecting targets');
-          this.overlay = new TargetingOverlay(three, scene);
+          this.overlay = new TargetingOverlay(three, scene, this.gameManager);
         })
         .finally(() => {
           this.overlayLoading = null;

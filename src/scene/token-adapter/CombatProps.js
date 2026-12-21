@@ -214,8 +214,10 @@ export function makeThrownProjectile(style, size, template) {
   } else {
     const metal = new three.MeshStandardMaterial({ color: 0xbfc7cf, metalness: 0.32 });
     const wood = new three.MeshStandardMaterial({ color: 0x86603e });
+    const shaftRadius = style === 'dart' ? 0.023 * length : 0.012 * size;
+    prop.userData.gripRadius = shaftRadius;
     const shaft = new three.Mesh(
-      new three.CylinderGeometry(0.012 * size, 0.012 * size, 0.82 * length, 8),
+      new three.CylinderGeometry(shaftRadius, shaftRadius, 0.82 * length, 8, 16),
       wood
     );
     shaft.position.y = -0.07 * length;
@@ -228,18 +230,44 @@ export function makeThrownProjectile(style, size, template) {
       head.position.y = 0.36 * length;
       prop.add(head);
     } else {
-      for (const x of style === 'trident' ? [-0.045, 0, 0.045] : [0]) {
-        const tip = new three.Mesh(new three.ConeGeometry(0.014 * size, 0.21 * length, 6), metal);
-        tip.position.set(x * size, 0.39 * length, 0);
-        prop.add(tip);
-      }
+      const tip = new three.Mesh(new three.ConeGeometry(0.014 * size, 0.21 * length, 6), metal);
+      tip.position.y = 0.39 * length;
+      prop.add(tip);
       if (style === 'trident') {
-        const crosspiece = new three.Mesh(
-          new three.BoxGeometry(0.1 * size, 0.02 * size, 0.02 * size),
-          metal
-        );
-        crosspiece.position.y = 0.28 * length;
-        prop.add(crosspiece);
+        for (const side of [-1, 1]) {
+          const curve = new three.CatmullRomCurve3(
+            [
+              [0, 0.17],
+              [0.067, 0.21],
+              [0.095, 0.27],
+              [0.095, 0.37],
+            ].map(([x, y]) => new three.Vector3(x * side * length, y * length, 0))
+          );
+          prop.add(
+            new three.Mesh(new three.TubeGeometry(curve, 9, 0.012 * length, 6, false), metal)
+          );
+          const tine = new three.Mesh(
+            new three.ConeGeometry(0.021 * length, 0.12 * length, 5),
+            metal
+          );
+          tine.position.set(side * 0.095 * length, 0.415 * length, 0);
+          prop.add(tine);
+        }
+      }
+      if (style === 'dart') {
+        const feather = new three.MeshStandardMaterial({ color: 0xb7764e, roughness: 0.9 });
+        for (let i = 0; i < 3; i++) {
+          const angle = (i * Math.PI * 2) / 3;
+          const fin = new three.Mesh(new three.IcosahedronGeometry(1), feather);
+          fin.position.set(
+            0.041 * length * Math.cos(angle),
+            -0.345 * length,
+            -0.041 * length * Math.sin(angle)
+          );
+          fin.scale.set(0.07 * length, 0.145 * length, 0.015 * length);
+          fin.rotation.y = angle;
+          prop.add(fin);
+        }
       }
     }
   }

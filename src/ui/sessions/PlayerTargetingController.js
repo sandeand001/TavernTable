@@ -61,6 +61,7 @@ export default class PlayerTargetingController {
         state.observerTokenId !== this.active.token.id
       )
         this.cancel('The host viewpoint or state changed. Choose targets again.');
+      else this.overlay?.syncCreatureRings();
     };
     document.addEventListener('keydown', this.key, true);
     window.addEventListener('mousedown', this.down, true);
@@ -96,7 +97,8 @@ export default class PlayerTargetingController {
     if (!this.overlay)
       this.overlay = new TargetingOverlay(
         this.gameManager.threeSceneManager.three,
-        this.gameManager.threeSceneManager.scene
+        this.gameManager.threeSceneManager.scene,
+        this.gameManager
       );
     return new Promise((resolve) => {
       this.active = {
@@ -444,13 +446,17 @@ export default class PlayerTargetingController {
       );
     } else if (active.profile.kind === 'point' && active.origin)
       this.overlay.ring(active.origin, 1, 0xfbbf24);
+    const indicators = this.overlay.indicatorGroup('ActiveTargetingIndicators');
     for (const target of this.targets())
       if (active.profile.kind !== 'self' || target.id === actor.id)
-        this.overlay.ring(
+        this.overlay.creatureRing(
+          target.id,
           world.toCampaignPosition(target.mapId, target.pose.world),
-          1.8,
-          selected.has(target.id) ? 0x34d399 : 0x64748b
+          5,
+          selected.has(target.id) ? 0x34d399 : 0x64748b,
+          { depthTest: true, group: indicators }
         );
+    this.overlay.syncCreatureRings();
   }
 
   cancel(reason = 'Targeting cancelled. No action or resources were spent.') {

@@ -1,4 +1,5 @@
 import { MANUAL_ACTIONS, RADIAL_EMOTES } from './HumanoidActionCatalog.js';
+import { HEARTHFOLD_CHARACTERS, NATIVE_CREATURE_ACTIONS } from './HearthfoldCharacters.js';
 import { CONDITION_ICONS, conditionLabel } from './ConditionAppearance.js';
 import {
   FLIGHT_ELEVATION_STEPS,
@@ -88,6 +89,19 @@ const DEFAULT_COMMANDS = [
 // NOTE: §4 violation — _registerCommand builds the tree lazily at import time; getTokenCommand is a pure data accessor. Extraction not warranted.
 export const TOKEN_COMMANDS = DEFAULT_COMMANDS;
 
+const nativeCommands = new Map(
+  HEARTHFOLD_CHARACTERS.map(({ id, emotes }) => [
+    id,
+    TOKEN_COMMANDS.filter((action) => action.id !== 'emotes' || emotes.length).map((action) =>
+      action.id === 'emotes' ? { ...action, subActions: emotes } : action
+    ),
+  ])
+);
+
+export function tokenCommandsFor(type) {
+  return nativeCommands.get(type) ?? TOKEN_COMMANDS;
+}
+
 function _registerCommand(map, command) {
   map[command.id] = command;
   if (Array.isArray(command.subActions)) {
@@ -95,7 +109,11 @@ function _registerCommand(map, command) {
   }
 }
 
-const TOKEN_COMMAND_LOOKUP = [...MANUAL_ACTIONS, ...TOKEN_COMMANDS].reduce((map, command) => {
+const TOKEN_COMMAND_LOOKUP = [
+  ...MANUAL_ACTIONS,
+  ...NATIVE_CREATURE_ACTIONS,
+  ...TOKEN_COMMANDS,
+].reduce((map, command) => {
   _registerCommand(map, command);
   return map;
 }, Object.create(null));

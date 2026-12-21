@@ -12,6 +12,7 @@ import { chestFrame, combatArmRig } from './LimbPose.js';
 const stanceKeys = new Set(Object.values(COMBAT_STANCES).map(({ key }) => key));
 
 function desiredStance(adapter, token, data) {
+  if (data.nativeCreature) return null;
   if (
     token.flightActive ||
     token.openingHold ||

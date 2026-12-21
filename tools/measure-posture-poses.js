@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { measureNativePoses } = require('./measure-cover-poses.js');
 const { POSTURE_POSES } = require('../src/config/token-adapter/PostureMetrics.js');
+const { HUMANOID_MOTION_FILE } = require('../src/config/HumanoidActionCatalog.js');
 
 const FAMILIES = {
   prone: ['prone', 'crawl', 'crawlBackward'],
@@ -12,7 +13,11 @@ const IMPLEMENTATION = [
   'src/config/CharacterCatalog.js',
   'src/config/HumanoidActionCatalog.js',
   'src/config/token-adapter/MannequinConfig.js',
+  'src/config/token-adapter/HumanoidMotionDigest.js',
   'src/scene/token-adapter/AnimationController.js',
+  'src/scene/token-adapter/LocomotionHands.js',
+  'src/scene/token-adapter/HumanoidMotionPack.js',
+  HUMANOID_MOTION_FILE,
   'src/scene/token-adapter/HumanoidRig.js',
   'src/scene/token-adapter/MeshFactory.js',
   'src/scene/token-adapter/spatial/RootMotion.js',

@@ -1,5 +1,5 @@
 import * as three from 'three';
-import { WEAPON_VISUALS } from '../../../../src/config/WeaponVisualCatalog.js';
+import { WEAPON_APPEARANCES, WEAPON_VISUALS } from '../../../../src/config/WeaponVisualCatalog.js';
 import {
   createHumanoidFixture,
   installHumanoidAssetFiles,
@@ -15,6 +15,56 @@ afterEach(() => {
   for (const fixture of fixtures.splice(0)) fixture.adapter.disposeMovementRange();
 });
 afterAll(() => restoreFiles());
+
+test('a right hand crossing the torso during first equip still fits the weapon', async () => {
+  const f = await createHumanoidFixture({ animationKeys: ['idle'] });
+  fixtures.push(f);
+  // Force a fresh fit rather than reusing a socket from an earlier pose.
+  f.data.templateRoot = await f.adapter._cloneTemplate(f.data.templateRoot);
+  const hand = f.mesh.getObjectByName('mixamorigRightHand');
+  const chest = f.mesh.getObjectByName('mixamorigSpine2').getWorldPosition(new three.Vector3());
+  hand.position.copy(hand.parent.worldToLocal(chest.clone()));
+  f.token.publicWeaponVisual = 'sword';
+  await f.adapter.refreshTokenWeapon(f.token);
+  expect(f.mesh.getObjectByName('EquippedWeapon').parent).toBe(hand);
+  expect(hand.getWorldPosition(new three.Vector3()).distanceTo(chest)).toBeLessThan(1e-6);
+});
+
+test('illustrated compendium weapons render at their fitted size and move between real carry sockets without a protected pack', async () => {
+  const f = await createHumanoidFixture({ animationKeys: ['idle'] });
+  fixtures.push(f);
+  for (const [appearance, definition] of Object.entries(WEAPON_APPEARANCES).filter(
+    ([, d]) => d.illustrated
+  )) {
+    const row = { appearance, slot: definition.slot, active: true, drawn: true };
+    f.token.publicWeaponLoadout = [row];
+    await f.adapter.refreshTokenWeapon(f.token, null, { settle: true });
+    const held = f.mesh.getObjectByName('EquippedWeapon');
+    expect(held.parent.name).toBe('mixamorigRightHand');
+    held.updateWorldMatrix(true, true);
+    const inverse = held.matrixWorld.clone().invert();
+    const bounds = new three.Box3();
+    held.traverse((node) => {
+      if (!node.isMesh) return;
+      node.geometry.computeBoundingBox();
+      bounds.union(
+        node.geometry.boundingBox.clone().applyMatrix4(inverse.clone().multiply(node.matrixWorld))
+      );
+    });
+    const size = bounds
+      .getSize(new three.Vector3())
+      .multiply(held.getWorldScale(new three.Vector3()));
+    const length = Math.max(size.x, size.y, size.z);
+    expect(length).toBeGreaterThan(definition.length * 0.95);
+    expect(length).toBeLessThan(definition.length * 1.05);
+    row.drawn = false;
+    await f.adapter.refreshTokenWeapon(f.token, null, { settle: true });
+    expect(held.parent.name).toBe(definition.slot === 'hip' ? 'mixamorigHips' : 'mixamorigSpine2');
+  }
+  f.token.publicWeaponLoadout = [];
+  await f.adapter.refreshTokenWeapon(f.token);
+  expect(f.mesh.getObjectByName('EquippedWeapon')).toBeUndefined();
+}, 60000);
 
 test('fitting the battleaxe handle preserves its visible axe head width', async () => {
   const f = await createHumanoidFixture({ type: 'mutant', height: 0, animationKeys: ['idle'] });
