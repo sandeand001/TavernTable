@@ -203,10 +203,13 @@ function solveWeaponGrip(root, hand, pose, three) {
             }
         }
     }
-    if (!best || !(best.radius > epsilon) || best.contactGap > span * 0.025)
-      throw new GripFitUnavailable(
+    if (!best || !(best.radius > epsilon) || best.contactGap > span * 0.025) {
+      const error = new GripFitUnavailable(
         `The closed hand has no clear weapon socket (${outside} exterior samples, ${enclosure}/8 enclosure)`
       );
+      error.occluded = outside === 0;
+      throw error;
+    }
     return best;
   } finally {
     pose.forEach(({ bone }, index) => bone.quaternion.copy(previous[index]));
@@ -214,12 +217,14 @@ function solveWeaponGrip(root, hand, pose, three) {
   }
 }
 
-export function fitWeaponGrip(template, side, pose, three) {
-  // Either animated hand can cross the torso. Fit the shared socket on the neutral rig.
-  const hand = template.getObjectByName(side);
-  const fitPose = pose.map(({ bone, grip }) => ({ bone: hand.getObjectByName(bone.name), grip }));
+export function fitWeaponGrip(root, hand, pose, template, three) {
+  const neutralHand = template.getObjectByName(hand.name);
+  const neutralPose = pose.map(({ bone, grip }) => ({
+    bone: neutralHand.getObjectByName(bone.name),
+    grip,
+  }));
   const authored = pose.map(({ grip }) => grip.clone());
-  const rest = fitPose.map(({ bone }) => bone.quaternion);
+  const rest = neutralPose.map(({ bone }) => bone.quaternion);
   const apply = (amount) =>
     pose.forEach(({ grip }, index) => grip.copy(authored[index]).slerp(rest[index], amount));
   if (!fits.has(template)) fits.set(template, new Map());
@@ -230,16 +235,23 @@ export function fitWeaponGrip(template, side, pose, three) {
     return cached;
   }
   let unavailable;
-  for (const relaxation of [0, 0.15, 0.3, 0.45, 0.6, 0.7]) {
-    apply(relaxation);
-    try {
-      const result = { ...solveWeaponGrip(template, hand, fitPose, three), relaxation };
-      sockets.set(hand.name, result);
-      return result;
-    } catch (error) {
-      if (!(error instanceof GripFitUnavailable)) throw error;
-      unavailable = error;
+  const rigs = [[template, neutralHand, neutralPose]];
+  if (hand.name === 'mixamorigRightHand') rigs.unshift([root, hand, pose]);
+  for (const [rig, wrist, fingers] of rigs) {
+    for (const relaxation of [0, 0.15, 0.3, 0.45, 0.6, 0.7]) {
+      apply(relaxation);
+      try {
+        const result = { ...solveWeaponGrip(rig, wrist, fingers, three), relaxation };
+        sockets.set(hand.name, result);
+        return result;
+      } catch (error) {
+        if (!(error instanceof GripFitUnavailable)) throw error;
+        unavailable = error;
+        // If the resting hand crosses the torso, refit the original grip on the neutral rig.
+        if (rig !== template && error.occluded) break;
+      }
     }
+    if (!unavailable.occluded) throw unavailable;
   }
   throw unavailable;
 }

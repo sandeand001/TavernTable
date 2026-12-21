@@ -63,7 +63,7 @@ async function prepareWeaponGrip(adapter, token, hand, three) {
   if (!pose.length) throw new Error('This character rig has no compatible weapon-grip fingers');
   const grip = {
     pose,
-    socket: fitWeaponGrip(data.templateRoot, side, pose, three),
+    socket: fitWeaponGrip(token.__threeMesh, hand, pose, data.templateRoot, three),
   };
   data.weaponGrips.set(side, grip);
   return grip;
